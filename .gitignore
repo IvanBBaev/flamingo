@@ -1,0 +1,16 @@
+# Secrets
+.env*
+!.env.example
+
+# OS / editor
+.DS_Store
+
+# Build and dependencies
+node_modules/
+dist/
+build/
+
+# Model files and benchmark scratch
+*.gguf
+models/
+.cache/
