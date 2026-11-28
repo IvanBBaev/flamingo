@@ -95,7 +95,7 @@ drop early.
 3. The upstream path has stalled for at least 8 weeks, or upstream has declined it in writing
    (ARC/INF; REL asked for 90 days).
 
-Even then the deliverable is one small upstream PR that the owner writes himself, never a
+Even then the deliverable is one small upstream PR that the owner writes personally, never a
 shipped fork.
 
 ### CP3 — Upstream contribution
@@ -104,7 +104,7 @@ shipped fork.
 
 - tests #33248 and #23440 on Apple silicon and posts the numbers;
 - files issues with `bench` JSON attached;
-- writes at most one small PR himself, which starts as an issue. Candidates are `F_NOCACHE`
+- writes at most one small PR personally, which starts as an issue. Candidates are `F_NOCACHE`
   in the new pread path, or MoE-cache stats in `/metrics`.
 
 Autonomous sessions never post to ggml-org. GTM rates owner-written Apple numbers on #33248 as
