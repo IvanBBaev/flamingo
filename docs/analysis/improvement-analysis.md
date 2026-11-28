@@ -142,8 +142,8 @@ public row.
 
 ### I-6. Owner time is the real budget
 
-**Problem.** The agents' time is cheap. The owner's time is not: he must click
-`sudo purge`, keep the machine quiet, review merges, and write upstream posts himself.
+**Problem.** The agents' time is cheap. The owner's time is not: the owner must click
+`sudo purge`, keep the machine quiet, review merges, and write upstream posts in their own words.
 
 **Change.** Every Phase 0 item says how much owner time it needs. Measurement runs are
 batched into overnight windows under `bench.lock` and need one owner action at the start.

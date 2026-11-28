@@ -78,7 +78,7 @@ These are measurements the gates need, not product code. Each one runs serially 
 | X3 | Parity A/A and cross-path on the same file | F05 | 4 | — |
 | X4 | K2 quality: arms A / B / C, about 100 paired TS / Node tasks, a tool-call slice, McNemar. Two disk passes. | F02, eval harness | 30–40 | Approve downloads (D4) |
 | X5 | Routing-trace capture and offline replay (CP2 criterion 2), only if K1 fails | engine debug output | 4 | — |
-| X6 | Upstream report: #33248 / #23440 numbers on M5, drafted for the owner | F07 rows | 1 | Owner posts in his own words |
+| X6 | Upstream report: #33248 / #23440 numbers on M5, drafted for the owner | F07 rows | 1 | Owner posts in their own words |
 
 ## 4. What was left out, and why
 

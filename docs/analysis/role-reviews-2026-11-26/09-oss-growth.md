@@ -15,7 +15,7 @@ v1 would be about the thirteenth public engine in this niche, not the fifth, and
 with real traction (colibrì, 53.5k stars; Strata, 48.3k stars in 63 days) are not the kind of thing
 v1 is. Its differentiator, expert paging on llama.cpp, is being built upstream now: an expert cache
 was merged in October–November 2026 and the maintainer has said in public that the SSD tier is what
-he wants next. The nearest comparables to v1 (a Mac-only SSD streamer with a 240-point Show HN, and
+they want next. The nearest comparables to v1 (a Mac-only SSD streamer with a 240-point Show HN, and
 a llama.cpp-based SSD streamer with a desktop app) stand at 678 and 1,309 stars. The condition for a
 GO is a change of vehicle: drop the engine fork and build the neutral, reproducible "tok/s at X GB"
 measurement and planning tool in TypeScript, with upstream bug reports as its by-product. Even that
@@ -80,7 +80,7 @@ about 4,600 on 07-12, about 11,500 mid-July (search snippet), more than 28,000 b
 09-08 (two weeks after the Qwen3.8-Flash-Next release), and 55 in November (F4).
 
 Two things matter for a late entrant. First, the author has 123 public repositories and about 50
-Show HN posts between October 2025 and November 2026; all but this one scored 1–55 points, and his
+Show HN posts between October 2025 and November 2026; all but this one scored 1–55 points, and their
 follow-ups after the hit scored 1–48 (F3). The hit was one draw out of fifty by a persistent
 publisher. Second, the growth looks organic on every signal that could be checked; the one direct
 check, inspecting stargazer accounts, was not possible (F5).

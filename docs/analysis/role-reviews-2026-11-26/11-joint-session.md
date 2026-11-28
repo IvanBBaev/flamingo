@@ -112,7 +112,7 @@ the project's best distribution channel.
 
 **Open owner decision.** llama.cpp requires `Assisted-by:` disclosure, and #33248 itself
 discloses AI use. The owner's rule is no AI attribution in git history. SEC and REL hold that
-the owner's rule covers only his own repos, and that in a foreign repo its policy wins. The
+the owner's rule covers only the owner's own repos, and that in a foreign repo its policy wins. The
 owner either writes upstream PRs without assistance or discloses.
 
 ### CP4 — Placement and profiles
