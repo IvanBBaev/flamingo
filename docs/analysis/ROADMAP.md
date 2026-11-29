@@ -35,8 +35,8 @@
 | P0-05 | Run validity, `bench.lock`, real sampler wiring (F03) | mvp-features F03 | `open` | 8 | P0-02, P0-04 |
 | P0-06 | Cache states, eviction and ballast (F04) | mvp-features F04 | `open` | 8 | P0-02, P0-03, P0-04 |
 | P0-07 | Parity column (F05) | mvp-features F05 | `open` | 10 | P0-04 |
-| P0-08 | X1 measurement calibration on the owner's Mac | mvp-features §3 X1 | `blocked-owner` | 3 | P0-05, P0-06 |
-| P0-09 | X2 K1 engine gate + X3 parity runs (12–16 machine h) | mvp-features §3 X2, X3 | `blocked-owner` | 7 | P0-07, P0-08 |
+| P0-08 | X1 measurement calibration on the owner's Mac | mvp-features §3 X1 | `open` | 3 | P0-05, P0-06 |
+| P0-09 | X2 K1 engine gate + X3 parity runs (12–16 machine h) | mvp-features §3 X2, X3 | `open` | 7 | P0-07, P0-08 |
 | P0-15 | K1 decision record | joint session K1 | `open` | 2 | P0-09 |
 | P0-16 | X6 upstream report draft (local-only) | mvp-features §3 X6 | `open` | 1 | P0-09 |
 | W0-02 | Owner: accept ADRs, choose the name (D3), confirm the licence; rename if needed | ADR 0001–0009 | done | 1 | — |
