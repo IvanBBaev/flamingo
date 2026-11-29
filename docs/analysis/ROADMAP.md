@@ -39,7 +39,7 @@
 | P0-09 | X2 K1 engine gate + X3 parity runs (12–16 machine h) | mvp-features §3 X2, X3 | `blocked-owner` | 7 | P0-07, P0-08 |
 | P0-15 | K1 decision record | joint session K1 | `open` | 2 | P0-09 |
 | P0-16 | X6 upstream report draft (local-only) | mvp-features §3 X6 | `open` | 1 | P0-09 |
-| W0-02 | Owner: accept ADRs, choose the name (D3), confirm the licence; rename if needed | ADR 0001–0009 | `blocked-owner` | 1 | — |
+| W0-02 | Owner: accept ADRs, choose the name (D3), confirm the licence; rename if needed | ADR 0001–0009 | done | 1 | — |
 | W0-01 | Contracts v1 freeze | data-contracts §1 | `open` | 6 | P0-15, W0-02 |
 | W1-01 | Bench migration to contracts v1 | data-contracts §1 | `open` | 4 | W0-01 |
 | W1-02 | `engine-llama` + FakeEngine lifecycle (F18) | mvp-features F18 | `open` | 10 | W0-01 |
