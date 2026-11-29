@@ -182,8 +182,9 @@ Every session follows [ADR 0009](../architecture/adr/0009-parallel-build-protoco
 4. Never download a model and never run a real engine on Metal unless the story is a
    measurement story the owner has unblocked.
 5. `pnpm gate` green → commit `<ID>: <summary>` with one `AC:` line per acceptance
-   criterion → a separate commit that changes only this story's status cell to
-   `done <sha>` → `start.mjs merge --gate "pnpm gate" --worktree <path>`.
+   criterion → a separate commit that changes only this story's status cell to exactly
+   `done` (the progress script accepts nothing else; the sha lives in the commit and in
+   the History line) → `start.mjs merge --gate "pnpm gate" --worktree <path>`.
 6. On a rebase conflict in this file, keep both status edits.
 7. Never push. Never touch `CLAUDE.md`, `WORKLOG.md`, `.claude/` or `docs/ai/` in a commit.
 
