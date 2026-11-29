@@ -6,7 +6,7 @@
 > then work in parallel without touching the same file. Measurements on the Mac are serial
 > and need the owner's go-ahead (D4). The critical path is about 79 h plus machine time.
 >
-> Working name `memfit` (D3 pending). Architecture: [docs/architecture/](../architecture/README.md).
+> Name `memfit` (D3, decided in W0-02). Architecture: [docs/architecture/](../architecture/README.md).
 > Features: [mvp-features.md](mvp-features.md). Build protocol:
 > [ADR 0009](../architecture/adr/0009-parallel-build-protocol.md).
 
@@ -243,7 +243,7 @@ Unless stated otherwise the gate is `pnpm gate`.
     `pages.yml` (builds `apps/site`, deploys to Pages on `main`). Pin actions by SHA;
     `permissions:` minimal per job.
   - `.gitignore` with `node_modules/`, `dist/`, `results/local/`, `.env*` except
-    `.env.example`. `LICENSE` (Apache-2.0, pending W0-02) and `NOTICE`.
+    `.env.example`. `LICENSE` (Apache-2.0, confirmed in W0-02) and `NOTICE`.
   - esbuild bundle `dist/memfit.mjs` from `apps/cli`.
 - **AC:**
   1. `pnpm gate` is green on a clean clone.

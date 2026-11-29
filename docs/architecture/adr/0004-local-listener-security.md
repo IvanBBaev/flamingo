@@ -1,6 +1,6 @@
 # ADR 0004 — Our process owns the only reachable listener
 
-- **Status:** Proposed (accepted in W0-02)
+- **Status:** Accepted (2026-11-29, W0-02)
 - **Date:** 2026-11-28
 - **Sources:** synthesis S-12; SEC-2, SEC-3, SEC-F1; joint session (ARC + SEC)
 

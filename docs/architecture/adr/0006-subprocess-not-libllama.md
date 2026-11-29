@@ -1,6 +1,6 @@
 # ADR 0006 — Engines are subprocesses, never linked libraries
 
-- **Status:** Proposed (accepted in W0-02)
+- **Status:** Accepted (2026-11-29, W0-02)
 - **Date:** 2026-11-28
 - **Sources:** joint session (ARC, QA); QA-F2, QA-F3, ARC-F7
 

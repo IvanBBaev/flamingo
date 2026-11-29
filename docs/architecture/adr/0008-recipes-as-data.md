@@ -1,6 +1,6 @@
 # ADR 0008 — Engine adapters for `bench` are data, not code
 
-- **Status:** Proposed (accepted in W0-02)
+- **Status:** Accepted (2026-11-29, W0-02)
 - **Date:** 2026-11-28
 - **Sources:** improvement I-2; GTM-F2, RED-F1, RED-F4, GTM-F8
 

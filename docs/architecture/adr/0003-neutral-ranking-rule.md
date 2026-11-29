@@ -1,6 +1,6 @@
 # ADR 0003 — A neutral, deterministic ranking rule for `plan`
 
-- **Status:** Proposed (accepted in W0-02)
+- **Status:** Accepted (2026-11-29, W0-02)
 - **Date:** 2026-11-28
 - **Sources:** joint session CP1; improvement I-3; GTM-F6, MLR-F2 risks
 

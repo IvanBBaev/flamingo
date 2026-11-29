@@ -1,6 +1,6 @@
 # Architecture
 
-Architecture of `memfit` (working name, D3 pending) for the v0.1.0 MVP. Read in this order:
+Architecture of `memfit` (name decided in W0-02, D3) for the v0.1.0 MVP. Read in this order:
 
 1. [overview.md](overview.md) — layers, process models, packages and their dependency graph,
    repository layout, tech stack, gate, data flow, cross-cutting rules.
@@ -11,7 +11,7 @@ Architecture of `memfit` (working name, D3 pending) for the v0.1.0 MVP. Read in 
 
 ## Decision records
 
-All are **Proposed** until the owner accepts them in roadmap item W0-02.
+All nine were **Accepted** by the owner on 2026-11-29 (roadmap item W0-02).
 
 | ADR | Decision |
 |---|---|

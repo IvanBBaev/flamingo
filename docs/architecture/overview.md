@@ -2,8 +2,7 @@
 
 > Concept: [improvement-analysis.md](../analysis/improvement-analysis.md) (concept v2).
 > Features: [mvp-features.md](../analysis/mvp-features.md). Decisions: [adr/](adr/).
-> Working name `memfit` (D3 pending). Package scope and binary name follow D3. The rename
-> is a mechanical step in W0-02.
+> Name `memfit` (D3, decided 2026-11-29 in W0-02). Package scope `@memfit/*`, binary `memfit`.
 
 ## 1. What the system is
 

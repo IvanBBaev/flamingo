@@ -1,6 +1,6 @@
 # ADR 0007 — Licence and reuse policy
 
-- **Status:** Proposed (accepted in W0-02; project licence confirmed by the owner)
+- **Status:** Accepted (2026-11-29, W0-02; Apache-2.0 confirmed by the owner)
 - **Date:** 2026-11-28
 - **Sources:** synthesis S-9; SEC-1; improvement §6 contamination risk
 

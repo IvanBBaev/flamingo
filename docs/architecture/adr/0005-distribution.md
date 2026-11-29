@@ -1,6 +1,6 @@
 # ADR 0005 — Distribution through an own Homebrew tap, pure JS
 
-- **Status:** Proposed (accepted in W0-02; tap name follows D3)
+- **Status:** Accepted (2026-11-29, W0-02; D3 = `memfit`, so the tap is named after it)
 - **Date:** 2026-11-28
 - **Sources:** joint session CP5; synthesis S-13, S-14; REL-F1, REL-F3, SEC-F5
 

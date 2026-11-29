@@ -1,6 +1,6 @@
 # ADR 0002 — The memory metric and how it is measured
 
-- **Status:** Proposed (accepted in W0-02; calibrated by X1 / P0-08)
+- **Status:** Accepted (2026-11-29, W0-02; calibrated by X1 / P0-08)
 - **Date:** 2026-11-28
 - **Sources:** joint session CP6; QA §5.3; improvement I-1; synthesis S-4
 
