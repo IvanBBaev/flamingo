@@ -20,11 +20,11 @@
 | | |
 |---|---|
 | Release target | `v0.1.0 — public bench + plan launch` (current version: none, pre-code) |
-| Progress | **0 %** — 0 h of 184 h earned |
-| Remaining | **184 h** Opus 5.5 (169 h agent-ready once dependencies clear, 15 h blocked on the owner) |
-| Blocked by | D4 (Phase 0 downloads and machine time); W0-02 (ADR acceptance, D3 name, licence); launch go-ahead |
+| Progress | **0.5 %** — 1 h of 184 h earned |
+| Remaining | **183 h** Opus 5.5 (179 h agent-ready once dependencies clear, 4 h blocked on the owner) |
+| Blocked by | launch go-ahead (W2-02); P0-08 / P0-09 need the owner at the Mac (D4 given for X1–X3) |
 | Calibration | Estimates from [mvp-features.md §2](mvp-features.md) (per-feature Opus 5.5 h); no finished items yet |
-| Updated | 2026-11-28 at `a5b007f` |
+| Updated | 2026-11-29 at `4bd5aac` |
 
 | ID | Item | Source | Status | Est h | Depends on |
 |---|---|---|---|---|---|
@@ -59,6 +59,7 @@
 
 ### History
 - 2026-11-28 `a5b007f` — 0 %, 184 h left (first run; 28 items from mvp-features.md and the architecture docs; post-launch track kept outside the release table)
+- 2026-11-29 `4bd5aac` — 0.5 %, 183 h left (+0.5 pp; W0-02 done: ADRs accepted, D3 = memfit, Apache-2.0; D4 given for X1–X3, so P0-08 / P0-09 open; P0-01 in progress in another session)
 <!-- release-progress:end -->
 
 ## 1. Post-launch track (target v0.2.0: K2 + supervised run path)
