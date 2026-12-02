@@ -11,7 +11,7 @@ import {
   type FakeEngineOptions,
 } from '@memfit/engine-fake';
 import { cachePhase } from '../phases/cache/index.ts';
-import { parityPhase } from '../phases/parity/index.ts';
+import type { ParityPhase } from '../phases/parity/index.ts';
 import { validityPhase } from '../phases/validity/index.ts';
 import { fakeSampler, type Sampler } from '../sampling/index.ts';
 import { WORKLOADS, type WorkloadName } from '../workloads/index.ts';
@@ -99,6 +99,10 @@ function collaborators(overrides: Partial<BenchCollaborators>): BenchCollaborato
     ...overrides,
   };
 }
+
+/** Stands in for the parity phase so the order test does not depend on a reference store. */
+const notRunParity: ParityPhase = () =>
+  Promise.resolve({ status: 'not-run', reason: 'parity: not run' });
 
 const DECODE = 1000;
 const PREFILL = 50_000;
@@ -225,7 +229,7 @@ describe('runner', () => {
         },
         parity: (context) => {
           calls.push(`parity ${context.flags.parity} sampling=${sampling}`);
-          return parityPhase(context);
+          return notRunParity(context);
         },
       }),
     );

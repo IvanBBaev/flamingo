@@ -194,7 +194,18 @@ export async function runBench(
         stopSampling.abort();
         memory = await sampled;
       }
-      parity = await c.parity({ ...context, apiBase, logprobs: session.logprobs });
+      // Without --parity the comparison is not requested: no call, no reason, no parity field.
+      parity = flags.parity
+        ? await c.parity({
+            ...context,
+            apiBase,
+            logprobs: session.logprobs,
+            recipeId: session.recipeId,
+            engineVersion: session.version ?? 'unknown',
+            argv: engine.argv.map((arg) => redactHome(arg, c.home)),
+            modelSha256: model.sha256,
+          })
+        : undefined;
     } finally {
       await engine.stop();
     }
@@ -202,7 +213,7 @@ export async function runBench(
     const reasons: string[] = [];
     if (validity.status === 'not-run') reasons.push(validity.reason);
     if (cache.status === 'not-run') reasons.push(cache.reason);
-    if (parity.status === 'not-run') reasons.push(parity.reason);
+    if (parity?.status === 'not-run') reasons.push(parity.reason);
     if (capMib !== undefined && cache.status === 'not-run') {
       reasons.push(`enforcement: ${flags.enforcedGb} GB requested, not applied`);
     }
@@ -229,7 +240,7 @@ export async function runBench(
             },
           );
     const parityReport: ParityReport | undefined =
-      parity.status === 'done' ? parity.report : undefined;
+      parity?.status === 'done' ? parity.report : undefined;
 
     const record = buildRecord({
       createdAt: c.timestamp(),
@@ -257,6 +268,7 @@ export async function runBench(
     });
     records.push(record);
     paths.push(await c.writeRecord(flags.out, record));
+    if (parity?.status === 'done') await parity.onSealed?.(record.id);
   }
   return { records, paths, skipped };
 }

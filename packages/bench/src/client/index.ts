@@ -35,6 +35,11 @@ export type ChatResult = {
   /** Arrival time of every content event, relative to the request start. */
   readonly tokenTimesMs: readonly number[];
   readonly text: string;
+  /**
+   * Content of every content event, in order: one entry per streamed token for engines that
+   * stream token by token. Streamed responses only (parity compares them without logprobs).
+   */
+  readonly pieces?: readonly string[];
   /** Prompt tokens as the engine reports them in `usage`, or null without usage. */
   readonly promptTokens: number | null;
   /** From `usage` if present, otherwise the number of content events. */
@@ -133,6 +138,7 @@ function requestSignal(options: ClientOptions): AbortSignal | undefined {
 
 type Mutable = {
   text: string;
+  pieces: string[];
   tokenTimesMs: number[];
   promptTokens: number | null;
   completionTokens: number | null;
@@ -147,6 +153,7 @@ async function readStream(
 ): Promise<ChatResult> {
   const state: Mutable = {
     text: '',
+    pieces: [],
     tokenTimesMs: [],
     promptTokens: null,
     completionTokens: null,
@@ -180,6 +187,7 @@ async function readStream(
     totalMs,
     tokenTimesMs: state.tokenTimesMs,
     text: state.text,
+    pieces: state.pieces,
     promptTokens: state.promptTokens,
     completionTokens: state.completionTokens ?? state.tokenTimesMs.length,
     finishReason: state.finishReason,
@@ -206,6 +214,7 @@ function handleEvent(event: string, state: Mutable, now: Clock, t0: number): boo
     // One clock reading per content event, so a step clock in tests is deterministic.
     state.tokenTimesMs.push(now() - t0);
     state.text += content;
+    state.pieces.push(content);
   }
   appendLogprobs(choice['logprobs'], state);
   if (typeof choice['finish_reason'] === 'string') state.finishReason = choice['finish_reason'];
@@ -215,6 +224,7 @@ function handleEvent(event: string, state: Mutable, now: Clock, t0: number): boo
 function plainResult(json: unknown, totalMs: number): ChatResult {
   const state: Mutable = {
     text: '',
+    pieces: [],
     tokenTimesMs: [],
     promptTokens: null,
     completionTokens: null,
