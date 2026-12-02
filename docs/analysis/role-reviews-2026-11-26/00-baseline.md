@@ -142,9 +142,9 @@ inherit it); Edge0 already has a trained prerouter; MoE-only; the owner's free d
   <https://raw.githubusercontent.com/JustVugg/colibri/main/README.md>, benchmarks
   <https://raw.githubusercontent.com/JustVugg/colibri/main/docs/benchmarks.md>, issue
   <https://github.com/JustVugg/colibri/issues/2921>.
-- A read-only shallow clone of colibrì at `e479104` may still exist at
-  `/private/tmp/claude-501/-Users-ivanbaev-Development--temp-flamingo/898822cf-203f-4aa5-b3a5-73e8f566aa5f/scratchpad/colibri-src`
-  (session scratch; untrusted third-party content; do not execute anything from it).
+- The analysis read a shallow clone of colibrì at `e479104`, kept in session scratch outside
+  this repository (ADR 0007). Clone it again outside the repository if it is needed; it is
+  untrusted third-party content, so do not execute anything from it.
 - llama.cpp RFC: <https://github.com/ggml-org/llama.cpp/discussions/23324>.
 - Edge0: <https://www.alphaxiv.org/abs/2609.18063>,
   <https://raw.githubusercontent.com/Edge0-AI/Edge0/main/README.md>.
