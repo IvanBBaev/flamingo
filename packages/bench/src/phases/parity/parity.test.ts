@@ -12,6 +12,8 @@ import {
   type FakeEngineOptions,
 } from '@memfit/engine-fake';
 import { fakeSampler } from '../../sampling/index.ts';
+import { fakeBallastTools, refusingRun } from '../cache/fakes.ts';
+import { createCachePhase, type CachePhase } from '../cache/index.ts';
 import {
   defaultCollaborators,
   runBench,
@@ -27,6 +29,7 @@ import {
   PARITY_MAX_TOKENS,
   PARITY_PROMPT_SHA256,
   PARITY_PROMPTS,
+  REFERENCE_NOT_ESTABLISHED,
   SELF_REFERENCE,
   type ParityContext,
   type ParityOutcome,
@@ -89,6 +92,8 @@ function context(
     },
     workload: 'decode-8k',
     cacheState,
+    // The cache phase reached the requested state unless a test says otherwise.
+    establishedCacheState: cacheState,
     host: HOST,
     modelPath: model,
     apiBase: `${handle.url}/v1`,
@@ -207,6 +212,34 @@ describe('parity phase against FakeEngine', () => {
     );
   });
 
+  it('a reference run whose state was not established is not run and replaces nothing', async () => {
+    const storeDir = join(dir, 'unestablished');
+    const handle = await engine({ seed: 7 });
+    await seedReference(storeDir, handle);
+    const phase = createParityPhase({ storeDir, requestTimeoutMs: 2000 });
+    // Not reached (`warm` instead), and not known at all (the cache phase did not run). The
+    // unreachable address shows that no request is sent: a request would give another reason.
+    const unreachable = { apiBase: 'http://127.0.0.1:1/v1' };
+    const { establishedCacheState: _unknown, ...unknown } = context(handle, 'reference');
+    for (const unestablished of [
+      context(handle, 'reference', { ...unreachable, establishedCacheState: 'warm' }),
+      { ...unknown, ...unreachable },
+    ]) {
+      expect(await phase(unestablished)).toEqual({
+        status: 'not-run',
+        reason: REFERENCE_NOT_ESTABLISHED,
+      });
+    }
+    expect(await readdir(storeDir)).toHaveLength(1);
+    const saved = await loadReference(storeDir, {
+      recipeId: 'fake-engine',
+      modelSha256: MODEL_SHA,
+      ctx: 32768,
+      promptSha256: PARITY_PROMPT_SHA256,
+    });
+    expect(saved?.recordId).toBe(REFERENCE_ID);
+  });
+
   it('an unreachable engine is a reason, not a crash', async () => {
     const storeDir = join(dir, 'unreachable');
     const handle = await engine({ seed: 7 });
@@ -240,6 +273,16 @@ function fakeOpener(options: FakeEngineOptions): OpenEngine {
     });
 }
 
+/** A cache phase that reaches whatever state is asked for, without touching the host. */
+const establishedCache: CachePhase = (context) =>
+  Promise.resolve({
+    status: 'done',
+    report: {
+      cache: { state: context.cacheState, residencyBeforePct: null, method: 'none' },
+      enforcement: { mode: 'unenforced', freeBytes: context.freeBytes },
+    },
+  });
+
 function collaborators(storeDir: string, options: FakeEngineOptions): BenchCollaborators {
   return {
     ...defaultCollaborators(),
@@ -251,7 +294,7 @@ function collaborators(storeDir: string, options: FakeEngineOptions): BenchColla
     lockPath: join(dir, 'bench.lock'),
     warn: () => undefined,
     validity: () => Promise.resolve({ status: 'not-run', reason: 'validity: not run' }),
-    cache: () => Promise.resolve({ status: 'not-run', reason: 'cache: not run' }),
+    cache: establishedCache,
     parity: createParityPhase({ storeDir }),
   };
 }
@@ -301,6 +344,55 @@ describe('parity in the runner', () => {
     expect(record?.validity['reasons']).not.toEqual(
       expect.arrayContaining([expect.stringMatching(/^parity/)]),
     );
+  });
+
+  it('a reference run that did not reach the reference state saves no reference', async () => {
+    const storeDir = join(dir, 'runner-unestablished-store');
+    const first = await runBench(
+      {
+        flags: benchFlags(join(dir, 'runner-unestablished-ref'), {
+          parity: true,
+          cache: 'reference',
+        }),
+        command: ['memfit', 'bench', '--parity'],
+      },
+      collaborators(storeDir, { seed: 3 }),
+    );
+    const referenceRecord = first.records[0];
+    if (referenceRecord === undefined) throw new Error('no record');
+
+    // The real cache phase on a host without vmtouch (HOST): `reference` cannot be verified.
+    for (const cache of [
+      createCachePhase({ run: refusingRun, ballast: () => fakeBallastTools() }),
+      (): ReturnType<CachePhase> =>
+        Promise.resolve({ status: 'not-run', reason: 'cache: not run' }),
+    ]) {
+      const run = await runBench(
+        {
+          flags: benchFlags(join(dir, 'runner-unestablished'), {
+            parity: true,
+            cache: 'reference',
+          }),
+          command: ['memfit', 'bench', '--parity'],
+        },
+        { ...collaborators(storeDir, { seed: 4 }), cache },
+      );
+      const record = run.records[0];
+      expect(record?.parity).toBeUndefined();
+      expect(record?.validity.status).toBe('INVALID');
+      expect(record?.validity['reasons']).toEqual(
+        expect.arrayContaining([expect.stringMatching(/^cache: /), REFERENCE_NOT_ESTABLISHED]),
+      );
+    }
+
+    expect(await readdir(storeDir)).toHaveLength(1);
+    const saved = await loadReference(storeDir, {
+      recipeId: 'fake-engine',
+      modelSha256: referenceRecord.model.sha256,
+      ctx: 32768,
+      promptSha256: PARITY_PROMPT_SHA256,
+    });
+    expect(saved?.recordId).toBe(referenceRecord.id);
   });
 
   it('without --parity the comparison is not called and adds no field or reason', async () => {

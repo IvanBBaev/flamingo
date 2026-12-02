@@ -244,6 +244,9 @@ async function runLocked(
             engineVersion: session.version ?? 'unknown',
             argv: engine.argv.map((arg) => redactHome(arg, c.home)),
             modelSha256: model.sha256,
+            // What the cache phase reached, not what was asked for: only a run that really is
+            // in the `reference` state may become the parity reference.
+            ...(cache.status === 'done' ? { establishedCacheState: cache.report.cache.state } : {}),
           })
         : undefined;
     } finally {

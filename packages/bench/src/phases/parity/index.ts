@@ -14,6 +14,10 @@
  *   prompt hash; the default directory is `~/.memfit/parity/`, outside `results/rows/**`.
  *   Any other run loads the reference by key and reports its record id; no reference means
  *   `not-run` with a reason that says to run `--cache reference --parity` first.
+ * - A reference is the engine's own fully resident run, so a run that asked for `reference`
+ *   counts as one only if the cache phase established that state. If it did not (no
+ *   `vmtouch`, the file did not become resident, the cache phase did not run), the parity
+ *   phase is `not-run`: no request is sent and no stored reference is replaced.
  * - A/A bound: `aaBoundPct = 100 - top1AgreementPct` of the reference's two passes, i.e. the
  *   share of token positions on which two identical requests to the same engine state
  *   disagree. A run reports the bound of the reference it was compared with.
@@ -27,7 +31,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ParityReport } from '@memfit/contracts';
 import { chatCompletion } from '../../client/index.ts';
-import type { PhaseContext } from '../../runner/types.ts';
+import type { CacheStateName, PhaseContext } from '../../runner/types.ts';
 import {
   compareOutputs,
   countParityTokens,
@@ -63,6 +67,11 @@ export type ParityContext = PhaseContext & {
   /** Recorded argv of the running engine (home shown as `~`, no port). */
   readonly argv: readonly string[];
   readonly modelSha256: string;
+  /**
+   * The cache state the cache phase established for this run; it differs from the requested
+   * `cacheState` when that one could not be reached. Absent when the cache phase did not run.
+   */
+  readonly establishedCacheState?: CacheStateName;
 };
 
 /**
@@ -99,6 +108,10 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
 
 const NOT_COMPARABLE = 'parity: the engine returned no tokens in a comparable form';
 
+/** Reason of a `--cache reference` run whose `reference` state was not established. */
+export const REFERENCE_NOT_ESTABLISHED =
+  'parity: the reference cache state was not established; no reference saved';
+
 /** Builds the parity phase with an injectable store directory. */
 export function createParityPhase(options: ParityPhaseOptions = {}): ParityPhase {
   const timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -112,6 +125,9 @@ export function createParityPhase(options: ParityPhaseOptions = {}): ParityPhase
     };
     try {
       if (context.cacheState === 'reference') {
+        if (context.establishedCacheState !== 'reference') {
+          return { status: 'not-run', reason: REFERENCE_NOT_ESTABLISHED };
+        }
         return await runReference(context, key, storeDir, timeoutMs);
       }
       return await runAgainstReference(context, key, storeDir, timeoutMs);
