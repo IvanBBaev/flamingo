@@ -1,0 +1,42 @@
+{
+  "schema": "memfit.recipe/0",
+  "id": "llama-cpp-pr33248",
+  "engine": "llama.cpp (llama-server, PR 33248 disk-backed MoE host cache)",
+  "licence": "MIT",
+  "homepage": "https://github.com/ggml-org/llama.cpp/pull/33248",
+  "install": {
+    "hint": "In a llama.cpp clone, check out the head of PR 33248 (draft; branch moe-disk-offload), then build llama-server as for master: cmake -B build, then cmake --build build --config Release --target llama-server. Launch and probe with the checkout as the working directory."
+  },
+  "versionProbe": {
+    "argv": ["build/bin/llama-server", "--version"],
+    "pattern": "version: (\\S+)"
+  },
+  "launch": {
+    "argv": [
+      "build/bin/llama-server",
+      "--model",
+      "${model}",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "${port}",
+      "--ctx-size",
+      "${ctx}",
+      "--moe-cache-mib",
+      "${capMib}",
+      "--moe-cache-host-mib",
+      "512",
+      "--metrics"
+    ]
+  },
+  "health": { "path": "/health", "readyStatus": 200, "timeoutMs": 600000 },
+  "api": { "kind": "openai-chat", "basePath": "/v1", "logprobs": true },
+  "metrics": { "path": "/metrics" },
+  "versions": "head of PR 33248 (draft, open as of 2026-12-02)",
+  "source": [
+    "https://github.com/ggml-org/llama.cpp/pull/33248",
+    "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md",
+    "https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md",
+    "https://github.com/ggml-org/llama.cpp/blob/master/LICENSE"
+  ]
+}

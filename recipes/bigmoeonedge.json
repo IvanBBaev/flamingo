@@ -1,0 +1,39 @@
+{
+  "schema": "memfit.recipe/0",
+  "id": "bigmoeonedge",
+  "engine": "BigMoeOnEdge (bmoe-server)",
+  "licence": "Apache-2.0",
+  "homepage": "https://github.com/Helldez/BigMoeOnEdge",
+  "install": {
+    "hint": "Install a release from https://github.com/Helldez/BigMoeOnEdge/releases (the README's one-line installer or the macOS arm64 archive) so that bmoe-server is on PATH."
+  },
+  "versionProbe": {
+    "argv": ["bmoe-server", "--version"],
+    "pattern": "(\\d+\\.\\d+\\.\\d+)"
+  },
+  "launch": {
+    "argv": [
+      "bmoe-server",
+      "-m",
+      "${model}",
+      "-c",
+      "${ctx}",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "${port}",
+      "--cache-mb",
+      "${capMib}"
+    ]
+  },
+  "health": { "path": "/health", "readyStatus": 200, "timeoutMs": 600000 },
+  "api": { "kind": "openai-chat", "basePath": "/v1", "logprobs": true },
+  "metrics": { "path": "/metrics" },
+  "versions": ">=0.51.1 <0.52.0",
+  "source": [
+    "https://github.com/Helldez/BigMoeOnEdge/blob/main/README.md",
+    "https://github.com/Helldez/BigMoeOnEdge/blob/main/docs/server-api.md",
+    "https://github.com/Helldez/BigMoeOnEdge/blob/main/docs/settings.md",
+    "https://github.com/Helldez/BigMoeOnEdge/releases"
+  ]
+}

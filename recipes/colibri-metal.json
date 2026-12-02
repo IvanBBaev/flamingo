@@ -1,0 +1,40 @@
+{
+  "schema": "memfit.recipe/0",
+  "id": "colibri-metal",
+  "engine": "colibri (coli serve, Metal backend)",
+  "licence": "Apache-2.0",
+  "homepage": "https://github.com/JustVugg/colibri",
+  "install": {
+    "hint": "Unpack the macOS arm64 archive from https://github.com/JustVugg/colibri/releases (its engines are built with METAL=1; Python 3 runs the coli launcher) and check it with python3 coli info. A GGUF file is imported first with ./coli import <file.gguf>, which writes a .colibri model directory next to it; the model value is that directory. Launch and probe with the unpacked directory as the working directory."
+  },
+  "versionProbe": {
+    "argv": ["./coli", "--version"],
+    "pattern": "(\\d+\\.\\d+\\.\\d+)"
+  },
+  "launch": {
+    "argv": [
+      "./coli",
+      "serve",
+      "--model",
+      "${model}",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "${port}",
+      "--ctx",
+      "${ctx}"
+    ],
+    "env": { "COLI_METAL": "1" }
+  },
+  "health": { "path": "/health", "readyStatus": 200, "timeoutMs": 600000 },
+  "api": { "kind": "openai-chat", "basePath": "/v1", "logprobs": true },
+  "metrics": { "path": "/metrics" },
+  "versions": ">=2.2.0 <2.3.0",
+  "source": [
+    "https://github.com/JustVugg/colibri/blob/main/README.md",
+    "https://github.com/JustVugg/colibri/blob/main/docs/api.md",
+    "https://github.com/JustVugg/colibri/blob/main/docs/metal.md",
+    "https://github.com/JustVugg/colibri/blob/main/docs/gguf.md",
+    "https://github.com/JustVugg/colibri/releases"
+  ]
+}

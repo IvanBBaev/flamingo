@@ -1,0 +1,41 @@
+{
+  "schema": "memfit.recipe/0",
+  "id": "llama-cpp-master",
+  "engine": "llama.cpp (llama-server, master built from source)",
+  "licence": "MIT",
+  "homepage": "https://github.com/ggml-org/llama.cpp",
+  "install": {
+    "hint": "Clone ggml-org/llama.cpp and build llama-server from master with CMake (Metal is on by default on macOS): cmake -B build, then cmake --build build --config Release --target llama-server. Launch and probe with the checkout as the working directory."
+  },
+  "versionProbe": {
+    "argv": ["build/bin/llama-server", "--version"],
+    "pattern": "version: (\\S+)"
+  },
+  "launch": {
+    "argv": [
+      "build/bin/llama-server",
+      "--model",
+      "${model}",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "${port}",
+      "--ctx-size",
+      "${ctx}",
+      "--cpu-moe",
+      "--moe-cache-mib",
+      "${capMib}",
+      "--metrics"
+    ]
+  },
+  "health": { "path": "/health", "readyStatus": 200, "timeoutMs": 600000 },
+  "api": { "kind": "openai-chat", "basePath": "/v1", "logprobs": true },
+  "metrics": { "path": "/metrics" },
+  "versions": "master builds that have --moe-cache-mib (PR 29887, merged 2026-10-07)",
+  "source": [
+    "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md",
+    "https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md",
+    "https://github.com/ggml-org/llama.cpp/pull/29887",
+    "https://github.com/ggml-org/llama.cpp/blob/master/LICENSE"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema": "memfit.recipe/0",
+  "id": "fake-health",
+  "engine": "test fixture (health-server.mjs)",
+  "licence": "Apache-2.0",
+  "homepage": "https://example.com/fixture",
+  "install": { "hint": "Test fixture; nothing to install." },
+  "versionProbe": {
+    "argv": ["node", "health-server.mjs", "--version"],
+    "pattern": "fake-health version (\\S+)"
+  },
+  "launch": {
+    "argv": ["node", "health-server.mjs", "--port", "${port}", "--ready-after-ms", "300"],
+    "env": { "FIXTURE_CTX": "${ctx}" }
+  },
+  "health": { "path": "/health", "readyStatus": 200, "timeoutMs": 15000 },
+  "api": { "kind": "openai-chat", "basePath": "/v1", "logprobs": false },
+  "versions": "fixture",
+  "source": ["https://example.com/fixture"]
+}

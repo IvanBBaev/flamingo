@@ -1,0 +1,129 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`expandRecipe (AC2) > expands bigmoeonedge 1`] = `
+{
+  "argv": [
+    "bmoe-server",
+    "-m",
+    "/models/Qwen3-30B-A3B-Q4_K_M.gguf",
+    "-c",
+    "32768",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18080",
+    "--cache-mb",
+    "6144",
+  ],
+  "env": {},
+  "uses": [
+    "model",
+    "port",
+    "ctx",
+    "capMib",
+  ],
+}
+`;
+
+exports[`expandRecipe (AC2) > expands colibri-metal 1`] = `
+{
+  "argv": [
+    "./coli",
+    "serve",
+    "--model",
+    "/models/Qwen3-30B-A3B-Q4_K_M.gguf",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18080",
+    "--ctx",
+    "32768",
+  ],
+  "env": {
+    "COLI_METAL": "1",
+  },
+  "uses": [
+    "model",
+    "port",
+    "ctx",
+  ],
+}
+`;
+
+exports[`expandRecipe (AC2) > expands llama-cpp-brew 1`] = `
+{
+  "argv": [
+    "llama-server",
+    "--model",
+    "/models/Qwen3-30B-A3B-Q4_K_M.gguf",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18080",
+    "--ctx-size",
+    "32768",
+    "--metrics",
+  ],
+  "env": {},
+  "uses": [
+    "model",
+    "port",
+    "ctx",
+  ],
+}
+`;
+
+exports[`expandRecipe (AC2) > expands llama-cpp-master 1`] = `
+{
+  "argv": [
+    "build/bin/llama-server",
+    "--model",
+    "/models/Qwen3-30B-A3B-Q4_K_M.gguf",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18080",
+    "--ctx-size",
+    "32768",
+    "--cpu-moe",
+    "--moe-cache-mib",
+    "6144",
+    "--metrics",
+  ],
+  "env": {},
+  "uses": [
+    "model",
+    "port",
+    "ctx",
+    "capMib",
+  ],
+}
+`;
+
+exports[`expandRecipe (AC2) > expands llama-cpp-pr33248 1`] = `
+{
+  "argv": [
+    "build/bin/llama-server",
+    "--model",
+    "/models/Qwen3-30B-A3B-Q4_K_M.gguf",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18080",
+    "--ctx-size",
+    "32768",
+    "--moe-cache-mib",
+    "6144",
+    "--moe-cache-host-mib",
+    "512",
+    "--metrics",
+  ],
+  "env": {},
+  "uses": [
+    "model",
+    "port",
+    "ctx",
+    "capMib",
+  ],
+}
+`;

@@ -1,0 +1,38 @@
+{
+  "schema": "memfit.recipe/0",
+  "id": "llama-cpp-brew",
+  "engine": "llama.cpp (llama-server, Homebrew build)",
+  "licence": "MIT",
+  "homepage": "https://github.com/ggml-org/llama.cpp",
+  "install": {
+    "hint": "brew install llama.cpp (puts llama-server on PATH)"
+  },
+  "versionProbe": {
+    "argv": ["llama-server", "--version"],
+    "pattern": "version: (\\S+)"
+  },
+  "launch": {
+    "argv": [
+      "llama-server",
+      "--model",
+      "${model}",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "${port}",
+      "--ctx-size",
+      "${ctx}",
+      "--metrics"
+    ]
+  },
+  "health": { "path": "/health", "readyStatus": 200, "timeoutMs": 600000 },
+  "api": { "kind": "openai-chat", "basePath": "/v1", "logprobs": true },
+  "metrics": { "path": "/metrics" },
+  "versions": ">=1.1.0 <1.2.0",
+  "source": [
+    "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md",
+    "https://github.com/ggml-org/llama.cpp/releases",
+    "https://formulae.brew.sh/formula/llama.cpp",
+    "https://github.com/ggml-org/llama.cpp/blob/master/LICENSE"
+  ]
+}
