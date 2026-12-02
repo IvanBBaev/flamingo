@@ -1,0 +1,336 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { memorySeriesSchema } from '@memfit/contracts';
+import { describe, expect, it } from 'vitest';
+import {
+  achievedHz,
+  buildSeries,
+  joinSamples,
+  sampleFootprint,
+  seriesLabels,
+} from '../src/index.ts';
+import { fakeTools, fixture, missing, ok, systemAnswer } from './helpers.ts';
+
+const CF_EPOCH_OFFSET_S = 978_307_200;
+
+type RawSample = {
+  start_time: { wall_time_s: number };
+  processes: Array<{ pid: number; auxiliary: { phys_footprint: number } }>;
+};
+
+/** The 3-process / 30-sample fixture, summed independently of the parser under test. */
+function expectedFromFixture() {
+  const raw = JSON.parse(fixture('footprint-sample-3proc.json.txt')) as { samples: RawSample[] };
+  const tree = new Set([49271, 49273, 49274]);
+  const rows = raw.samples.map((sample) => ({
+    wallMs: (sample.start_time.wall_time_s + CF_EPOCH_OFFSET_S) * 1000,
+    sum: sample.processes
+      .filter((p) => tree.has(p.pid))
+      .reduce((total, p) => total + p.auxiliary.phys_footprint, 0),
+  }));
+  const first = rows[0];
+  const last = rows.at(-1);
+  if (first === undefined || last === undefined) throw new Error('empty fixture');
+  return {
+    rows,
+    startMs: first.wallMs,
+    endMs: last.wallMs,
+    peak: Math.max(...rows.map((r) => r.sum)),
+  };
+}
+
+const PS_TREE = fixture('ps-pid-ppid.txt');
+
+describe('AC1: peak and series for 3 processes over 30 samples', () => {
+  const expected = expectedFromFixture();
+
+  it('the fixture really has 3 processes, 30 samples and a peak mid-run', () => {
+    expect(expected.rows).toHaveLength(30);
+    expect(expected.peak).toBe(208291136);
+    expect(expected.rows.at(-1)?.sum).toBeLessThan(expected.peak);
+  });
+
+  it('sampleFootprint returns every sample, the summed tree and the peak', async () => {
+    const { tools, calls } = fakeTools({
+      startMs: expected.startMs,
+      executable: (path) => path === '/usr/bin/footprint',
+      footprintJson: fixture('footprint-sample-3proc.json.txt'),
+      answer: (file, args) =>
+        file === '/bin/ps' ? ok(PS_TREE) : (systemAnswer(file, args) ?? missing(file)),
+    });
+    const series = await sampleFootprint(49271, {
+      intervalMs: 100,
+      durationMs: expected.endMs - expected.startMs,
+      runStartMs: expected.startMs,
+      tools,
+    });
+
+    expect(memorySeriesSchema.parse(series)).toEqual(series);
+    expect(series.source).toBe('footprint');
+    expect(series.residency).toBe('unknown');
+    expect(series.samples).toHaveLength(30);
+    expect(series.samples.map((s) => s.footprintBytes)).toEqual(expected.rows.map((r) => r.sum));
+    expect(series.peakCp6Bytes).toBe(208291136);
+    expect(series.hz).toBeGreaterThanOrEqual(9.5);
+    expect(series.samples[0]).toMatchObject({
+      tMs: 0,
+      modelResidentBytes: null,
+      swapUsedBytes: Math.round(10406.81 * 1024 ** 2),
+      compressedBytes: 749829 * 16384,
+      pressure: 'warn',
+    });
+    // footprint was started once, for the whole tree, slightly faster than 0.1 s.
+    expect(calls.filter((c) => c.file === '/usr/bin/footprint')).toEqual([
+      { file: '/usr/bin/footprint', args: ['--sample', '0.095', '49271', '49273', '49274'] },
+    ]);
+  });
+
+  it('pure helpers: peak includes model residency, hz from the time span', () => {
+    const ticks = [
+      {
+        wallMs: 1000,
+        swapUsedBytes: 1,
+        compressedBytes: 2,
+        pressure: 'normal' as const,
+        modelResidentBytes: 50,
+      },
+      {
+        wallMs: 1150,
+        swapUsedBytes: 3,
+        compressedBytes: 4,
+        pressure: 'warn' as const,
+        modelResidentBytes: 70,
+      },
+    ];
+    const samples = joinSamples(
+      [
+        { wallMs: 1100, footprintBytes: 100 },
+        { wallMs: 1000, footprintBytes: 10 },
+        { wallMs: 1200, footprintBytes: 90 },
+        { wallMs: 990, footprintBytes: 5 },
+      ],
+      ticks,
+      1000,
+    );
+    expect(samples.map((s) => [s.tMs, s.footprintBytes, s.modelResidentBytes, s.pressure])).toEqual(
+      [
+        [0, 5, 50, 'normal'],
+        [0, 10, 50, 'normal'],
+        [100, 100, 50, 'normal'],
+        [200, 90, 70, 'warn'],
+      ],
+    );
+    const series = buildSeries('footprint', 'vmtouch', samples);
+    expect(series.peakCp6Bytes).toBe(160);
+    expect(series.hz).toBe(15);
+    expect(achievedHz([])).toBe(0);
+    expect(joinSamples([{ wallMs: 1, footprintBytes: 1 }], [], 0)).toEqual([]);
+  });
+});
+
+describe('AC2: fallbacks are labelled and never throw', () => {
+  const TOP_TREE = '50102 1\n50103 50102\n50104 50102\n';
+  const base = (file: string, args: readonly string[]) => {
+    if (file === '/bin/ps' && args.includes('-A')) return ok(TOP_TREE);
+    return systemAnswer(file, args);
+  };
+
+  it('no footprint: top -stats mem, labelled rss-proxy', async () => {
+    const warnings: string[] = [];
+    const { tools, calls } = fakeTools({
+      startMs: 1_000_000,
+      answer: (file, args) =>
+        base(file, args) ??
+        (file === '/usr/bin/top' ? ok(fixture('top-3proc.txt')) : missing(file)),
+    });
+    const series = await sampleFootprint(50102, {
+      intervalMs: 100,
+      durationMs: 300,
+      tools,
+      onWarning: (m) => warnings.push(m),
+    });
+    expect(series.source).toBe('top');
+    expect(seriesLabels(series)).toEqual(['rss-proxy', 'residency-unknown']);
+    expect(series.samples).toHaveLength(4);
+    expect(series.peakCp6Bytes).toBe((602 + 26) * 1024 ** 2 + 1040 * 1024);
+    expect(warnings.some((w) => w.includes('footprint not found'))).toBe(true);
+    expect(calls.find((c) => c.file === '/usr/bin/top')?.args).toEqual([
+      '-l',
+      '1',
+      '-stats',
+      'pid,mem',
+      '-pid',
+      '50102',
+      '-pid',
+      '50103',
+      '-pid',
+      '50104',
+    ]);
+  });
+
+  it('no footprint and no top: ps RSS, labelled rss-proxy', async () => {
+    const { tools } = fakeTools({
+      startMs: 1_000_000,
+      answer: (file, args) =>
+        base(file, args) ??
+        (file === '/bin/ps' && args.includes('pid=,rss=')
+          ? ok(fixture('ps-rss-3proc.txt'))
+          : missing(file)),
+    });
+    const series = await sampleFootprint(50102, { intervalMs: 100, durationMs: 200, tools });
+    expect(series.source).toBe('rss-proxy');
+    expect(seriesLabels(series)).toEqual(['rss-proxy', 'residency-unknown']);
+    expect(series.peakCp6Bytes).toBe((375568 + 4816 + 224) * 1024);
+    expect(memorySeriesSchema.safeParse(series).success).toBe(true);
+  });
+
+  it('model file without vmtouch: residency-unknown and null residency', async () => {
+    const warnings: string[] = [];
+    const { tools } = fakeTools({
+      startMs: 1_000_000,
+      executable: (path) => path === '/usr/bin/footprint',
+      footprintJson: fixture('footprint-oneshot.json.txt'),
+      answer: (file, args) => base(file, args) ?? missing(file),
+    });
+    const series = await sampleFootprint(50102, {
+      intervalMs: 100,
+      durationMs: 100,
+      modelFile: '/models/m.gguf',
+      tools,
+      onWarning: (m) => warnings.push(m),
+    });
+    expect(series.source).toBe('footprint');
+    expect(series.residency).toBe('unknown');
+    expect(seriesLabels(series)).toEqual(['residency-unknown']);
+    expect(series.samples.every((s) => s.modelResidentBytes === null)).toBe(true);
+    expect(warnings).toContain('vmtouch not found; model residency is unknown');
+  });
+
+  it('vmtouch present: residency counted into the CP6 peak, no labels', async () => {
+    const { tools, calls } = fakeTools({
+      startMs: 1_000_000,
+      executable: (path) => path === '/usr/bin/footprint' || path === '/opt/homebrew/bin/vmtouch',
+      footprintJson: fixture('footprint-oneshot.json.txt'),
+      answer: (file, args) =>
+        base(file, args) ??
+        (file === '/opt/homebrew/bin/vmtouch'
+          ? ok(fixture('vmtouch-synthetic.txt'))
+          : missing(file)),
+    });
+    const series = await sampleFootprint(50102, {
+      intervalMs: 100,
+      durationMs: 100,
+      modelFile: '/models/m.gguf',
+      tools,
+    });
+    expect(seriesLabels(series)).toEqual([]);
+    expect(series.samples[0]?.modelResidentBytes).toBe(348 * 16384);
+    expect(series.peakCp6Bytes).toBe(631194464 + 26935728 + 1065200 + 348 * 16384);
+    expect(calls.find((c) => c.file === '/opt/homebrew/bin/vmtouch')?.args).toEqual([
+      '/models/m.gguf',
+    ]);
+  });
+
+  it('every tool missing: an empty rss-proxy series and warnings, no throw', async () => {
+    const warnings: string[] = [];
+    const { tools } = fakeTools({ startMs: 0, answer: (file) => missing(file) });
+    const series = await sampleFootprint(123, {
+      intervalMs: 100,
+      durationMs: 200,
+      modelFile: '/models/m.gguf',
+      tools,
+      onWarning: (m) => warnings.push(m),
+    });
+    expect(series).toEqual({
+      source: 'rss-proxy',
+      residency: 'unknown',
+      hz: 0,
+      samples: [],
+      peakCp6Bytes: 0,
+    });
+    expect(seriesLabels(series)).toEqual(['rss-proxy', 'residency-unknown']);
+    expect(warnings.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('footprint fails at runtime: empty footprint series with a warning', async () => {
+    const warnings: string[] = [];
+    const { tools } = fakeTools({
+      startMs: 0,
+      executable: (path) => path === '/usr/bin/footprint',
+      footprintJson: null,
+      answer: (file, args) => base(file, args) ?? missing(file),
+    });
+    const series = await sampleFootprint(50102, {
+      intervalMs: 100,
+      durationMs: 100,
+      tools,
+      onWarning: (m) => warnings.push(m),
+    });
+    expect(series.samples).toEqual([]);
+    expect(warnings.some((w) => w.startsWith('footprint produced no samples'))).toBe(true);
+  });
+
+  it('unreadable pressure is recorded as warn so the run never looks clean', async () => {
+    const { tools } = fakeTools({
+      startMs: 0,
+      executable: (path) => path === '/usr/bin/footprint',
+      footprintJson: fixture('footprint-oneshot.json.txt'),
+      answer: (file) => (file === '/bin/ps' ? ok(TOP_TREE) : ok('')),
+    });
+    const series = await sampleFootprint(50102, { intervalMs: 100, durationMs: 0, tools });
+    expect(series.samples[0]).toMatchObject({
+      pressure: 'warn',
+      swapUsedBytes: 0,
+      compressedBytes: 0,
+    });
+  });
+
+  it('stops on abort and when the root process exits', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { tools } = fakeTools({ startMs: 0, answer: (file) => missing(file) });
+    await expect(
+      sampleFootprint(1, { intervalMs: 100, signal: controller.signal, tools }),
+    ).resolves.toBeDefined();
+    const gone = fakeTools({ startMs: 0, answer: (file) => missing(file) });
+    await expect(
+      sampleFootprint(1, { intervalMs: 100, tools: { ...gone.tools, isAlive: () => false } }),
+    ).resolves.toBeDefined();
+  });
+});
+
+describe('AC4: argv arrays only', () => {
+  it('every tool call is a file plus a string array', async () => {
+    const { tools, calls } = fakeTools({
+      startMs: 0,
+      executable: (path) => path !== '/usr/bin/footprint',
+      answer: (file, args) => systemAnswer(file, args) ?? missing(file),
+    });
+    await sampleFootprint(50102, {
+      intervalMs: 100,
+      durationMs: 100,
+      modelFile: '/m b.gguf',
+      tools,
+    });
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(call.file.startsWith('/') || call.file === 'vmtouch').toBe(true);
+      expect(Array.isArray(call.args)).toBe(true);
+      expect(call.args.every((arg) => typeof arg === 'string')).toBe(true);
+    }
+    // A path with a space stays one argument.
+    expect(calls.some((c) => c.args.includes('/m b.gguf'))).toBe(true);
+  });
+
+  it('the sources never use a shell, exec or execSync', () => {
+    const dir = new URL('../src/', import.meta.url);
+    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) =>
+      f.endsWith('.ts'),
+    );
+    for (const file of files) {
+      const text = readFileSync(new URL(file, dir), 'utf8');
+      expect(text, file).not.toMatch(/shell\s*:/);
+      expect(text, file).not.toMatch(/(?<![.\w])exec(Sync)?\(/);
+      expect(text, file).not.toMatch(/\bexecFileSync\(|\bspawnSync\(/);
+    }
+  });
+});

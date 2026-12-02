@@ -1,0 +1,97 @@
+import type { MemorySample, MemorySeries } from '@memfit/contracts';
+
+/** System-wide values read at one poll (all already resolved; no gaps). */
+export type SystemTick = {
+  /** Unix epoch milliseconds. */
+  readonly wallMs: number;
+  readonly swapUsedBytes: number;
+  readonly compressedBytes: number;
+  readonly pressure: MemorySample['pressure'];
+  readonly modelResidentBytes: number | null;
+};
+
+/** The engine tree's footprint at one instant. */
+export type FootprintPoint = { readonly wallMs: number; readonly footprintBytes: number };
+
+/**
+ * Joins footprint points with system ticks: each point takes the latest tick at or before it
+ * (the first tick if none is earlier). Points without any tick are dropped. `tMs` is measured
+ * from `runStartMs` and clamped at zero.
+ */
+export function joinSamples(
+  points: readonly FootprintPoint[],
+  ticks: readonly SystemTick[],
+  runStartMs: number,
+): MemorySample[] {
+  const sortedTicks = [...ticks].sort((a, b) => a.wallMs - b.wallMs);
+  const first = sortedTicks[0];
+  if (first === undefined) return [];
+  const samples: MemorySample[] = [];
+  let index = 0;
+  for (const point of [...points].sort((a, b) => a.wallMs - b.wallMs)) {
+    while (
+      index + 1 < sortedTicks.length &&
+      (sortedTicks[index + 1]?.wallMs ?? 0) <= point.wallMs
+    ) {
+      index++;
+    }
+    const tick = sortedTicks[index] ?? first;
+    samples.push({
+      tMs: Math.max(0, point.wallMs - runStartMs),
+      footprintBytes: point.footprintBytes,
+      modelResidentBytes: tick.modelResidentBytes,
+      swapUsedBytes: tick.swapUsedBytes,
+      compressedBytes: tick.compressedBytes,
+      pressure: tick.pressure,
+    });
+  }
+  return samples;
+}
+
+/** CP6 peak: max over samples of footprint plus model-resident bytes (0 when unknown). */
+export function peakCp6Bytes(samples: readonly MemorySample[]): number {
+  let peak = 0;
+  for (const sample of samples) {
+    peak = Math.max(peak, sample.footprintBytes + (sample.modelResidentBytes ?? 0));
+  }
+  return peak;
+}
+
+/** Achieved rate: intervals per second between the first and the last sample (0 if < 2). */
+export function achievedHz(samples: readonly MemorySample[]): number {
+  const first = samples[0];
+  const last = samples.at(-1);
+  if (first === undefined || last === undefined || samples.length < 2) return 0;
+  const spanMs = last.tMs - first.tMs;
+  if (spanMs <= 0) return 0;
+  return Math.round(((samples.length - 1) * 1000 * 100) / spanMs) / 100;
+}
+
+/** Builds a series from its samples, computing `hz` and `peakCp6Bytes`. */
+export function buildSeries(
+  source: MemorySeries['source'],
+  residency: MemorySeries['residency'],
+  samples: readonly MemorySample[],
+): MemorySeries {
+  return {
+    source,
+    residency,
+    hz: achievedHz(samples),
+    samples: [...samples],
+    peakCp6Bytes: peakCp6Bytes(samples),
+  };
+}
+
+/** BenchRecord labels a series implies (ADR 0002 §5, data-contracts §3.3). */
+export type SeriesLabel = 'rss-proxy' | 'residency-unknown';
+
+/**
+ * Labels for a series: any footprint source other than `footprint` (the `top` fallback or the
+ * RSS proxy) is `rss-proxy`; residency without `vmtouch` is `residency-unknown`.
+ */
+export function seriesLabels(series: Pick<MemorySeries, 'source' | 'residency'>): SeriesLabel[] {
+  const labels: SeriesLabel[] = [];
+  if (series.source !== 'footprint') labels.push('rss-proxy');
+  if (series.residency !== 'vmtouch') labels.push('residency-unknown');
+  return labels;
+}

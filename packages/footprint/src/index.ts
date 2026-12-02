@@ -1,14 +1,38 @@
-// Skeleton (P0-01). P0-02 replaces these stubs.
-import { notImplemented, type MemorySeries } from '@memfit/contracts';
-
-export type SampleOptions = {
-  /** Sampling interval in milliseconds. */
-  readonly intervalMs: number;
-  /** Stops sampling when aborted. */
-  readonly signal?: AbortSignal;
-};
-
-/** Samples the physical footprint of a process tree until `signal` aborts. */
-export function sampleFootprint(_pid: number, _options: SampleOptions): Promise<MemorySeries> {
-  return notImplemented('footprint.sampleFootprint');
-}
+// @memfit/footprint — the CP6 memory sampler (ADR 0002, data-contracts §3.1).
+export {
+  defaultTools,
+  FOOTPRINT_INTERVAL_FACTOR,
+  sampleFootprint,
+  TOOL_PATHS,
+  type SampleOptions,
+  type SamplerTools,
+} from './sampler.ts';
+export {
+  achievedHz,
+  buildSeries,
+  joinSamples,
+  peakCp6Bytes,
+  seriesLabels,
+  type FootprintPoint,
+  type SeriesLabel,
+  type SystemTick,
+} from './series.ts';
+export { parseFootprintJson, treeFootprint, type FootprintTick } from './parse/footprint-json.ts';
+export { parsePsPairs, parsePsRss, processTree } from './parse/ps.ts';
+export { parseTopMem } from './parse/top.ts';
+export {
+  parsePressureLevel,
+  parseSwapUsage,
+  parseVmStat,
+  parseVmtouch,
+  type Pressure,
+  type VmStat,
+} from './parse/system.ts';
+export {
+  runCommand,
+  startFootprint,
+  type FootprintRecorder,
+  type RunCommand,
+  type RunResult,
+  type StartFootprint,
+} from './run.ts';

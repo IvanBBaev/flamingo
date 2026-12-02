@@ -1,12 +1,33 @@
 import { z } from 'zod';
 
-/** v0 marker: placeholder until P0-02 freezes this contract (data-contracts §2). */
+/** v0 marker (data-contracts §1, §3.1). Owned by P0-02 during Phase 0. */
 export const MEMORY_CONTRACT_VERSION = 0;
 
-/** Placeholder schema; P0-02 replaces it with the frozen shape. */
-export const memorySampleSchema = z.looseObject({});
+const bytes = z.number().int().nonnegative();
+
+/** One sample of the CP6 metric and its context (ADR 0002, data-contracts §3.1). */
+export const memorySampleSchema = z.strictObject({
+  /** Milliseconds since run start. */
+  tMs: z.number().nonnegative(),
+  /** Summed `phys_footprint` of the engine process tree. */
+  footprintBytes: bytes,
+  /** Resident pages of the model file (vmtouch); `null` when residency is unknown. */
+  modelResidentBytes: bytes.nullable(),
+  swapUsedBytes: bytes,
+  compressedBytes: bytes,
+  /** Kernel memory pressure level. */
+  pressure: z.enum(['normal', 'warn', 'critical']),
+});
 export type MemorySample = z.infer<typeof memorySampleSchema>;
 
-/** Placeholder schema; P0-02 replaces it with the frozen shape. */
-export const memorySeriesSchema = z.looseObject({});
+/** A sampled run: the samples, the tools that produced them and the CP6 peak. */
+export const memorySeriesSchema = z.strictObject({
+  source: z.enum(['footprint', 'top', 'rss-proxy']),
+  residency: z.enum(['vmtouch', 'unknown']),
+  /** Achieved sampling rate, not the requested one. */
+  hz: z.number().nonnegative(),
+  samples: z.array(memorySampleSchema),
+  /** Max over samples of `footprintBytes + modelResidentBytes`. */
+  peakCp6Bytes: bytes,
+});
 export type MemorySeries = z.infer<typeof memorySeriesSchema>;

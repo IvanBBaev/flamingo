@@ -1,0 +1,6 @@
+hw.memsize: 25769803776
+machdep.cpu.brand_string: Apple M5
+hw.perflevel0.physicalcpu: 4
+hw.perflevel1.physicalcpu: 6
+iogpu.wired_limit_mb: 0
+vm.swapusage: total = 14336.00M  used = 13741.06M  free = 594.94M  (encrypted)

@@ -1,0 +1,2 @@
+vm.swapusage: total = 11264.00M  used = 10406.81M  free = 857.19M  (encrypted)
+kern.memorystatus_vm_pressure_level: 2

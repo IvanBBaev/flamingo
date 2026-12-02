@@ -1,0 +1,13 @@
++-o AGXAcceleratorG17G  <class AGXAcceleratorG17G, id 0x100000000, registered, matched, active, busy 0 (717 ms), retain 57>
+    {
+      "IOMatchedAtBoot" = Yes
+      "MetalPluginClassName" = "AGXG17GDevice"
+      "MetalPluginName" = "AGXMetalG17G"
+      "IONameMatched" = "gpu,t8142"
+      "model" = "Apple M5"
+      "CFBundleIdentifier" = "com.apple.AGXG17G"
+      "gpu-core-count" = 10
+      "IOProviderClass" = "AppleARMIODevice"
+      "IOClass" = "AGXAcceleratorG17G"
+    }
+    
