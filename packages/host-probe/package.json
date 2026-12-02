@@ -1,0 +1,19 @@
+{
+  "name": "@memfit/host-probe",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Chip, RAM, swap, disk, wire limit, Metal and installed engines.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@memfit/contracts": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

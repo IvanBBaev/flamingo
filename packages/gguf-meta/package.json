@@ -1,0 +1,19 @@
+{
+  "name": "@memfit/gguf-meta",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Bounds-checked GGUF header and tensor-index reader; memory breakdown.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@memfit/contracts": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

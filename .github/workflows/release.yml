@@ -1,0 +1,63 @@
+# Release (ADR 0005 §2): a version tag builds the bundle, attests its provenance and creates
+# the GitHub release. No secret value lives in this repository: the job uses its own
+# GITHUB_TOKEN, and the optional tap bump reads a GitHub Secret by name.
+#
+# Contract with packaging/homebrew/release.mjs (W2-01 writes it). MEMFIT_VERSION is the tag
+# without its leading "v"; `pnpm gate` has already built dist/memfit.mjs with it.
+#
+#   node packaging/homebrew/release.mjs
+#     writes dist/release/assets/*  every file to attest and attach (bundle, sha256, formula)
+#            dist/release/notes.md  the release notes
+#
+#   node packaging/homebrew/release.mjs --tap-bump
+#     runs only when the repository variable HOMEBREW_TAP (owner/repo) is set;
+#     reads HOMEBREW_TAP, GH_TOKEN (the secret HOMEBREW_TAP_TOKEN, scoped to the tap) and
+#     dist/release/, and opens the formula bump pull request in the tap.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the GitHub release
+      id-token: write # sign the provenance attestation
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: corepack enable
+      - name: Version from the tag
+        run: echo "MEMFIT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - run: pnpm gate
+      - run: node packaging/homebrew/release.mjs
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/release/assets/*
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" dist/release/assets/*
+          --verify-tag --title "$GITHUB_REF_NAME" --notes-file dist/release/notes.md
+      - name: Tap bump
+        if: vars.HOMEBREW_TAP != ''
+        env:
+          HOMEBREW_TAP: ${{ vars.HOMEBREW_TAP }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: node packaging/homebrew/release.mjs --tap-bump

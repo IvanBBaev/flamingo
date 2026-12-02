@@ -9,8 +9,14 @@
 node_modules/
 dist/
 build/
+coverage/
+*.tsbuildinfo
+packages/contracts/schema/
 
-# Model files and benchmark scratch
+# Local bench runs (committed rows live in results/rows/)
+results/local/
+
+# Model files and benchmark scratch (root only; packages/models is source)
 *.gguf
-models/
+/models/
 .cache/

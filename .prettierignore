@@ -1,0 +1,8 @@
+# Prose is formatted by hand; Prettier checks code, config and data only.
+*.md
+pnpm-lock.yaml
+node_modules/
+dist/
+coverage/
+packages/contracts/schema/
+results/local/

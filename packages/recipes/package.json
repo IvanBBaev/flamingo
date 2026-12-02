@@ -1,0 +1,22 @@
+{
+  "name": "@memfit/recipes",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Load and validate engine recipes; generic launch, health wait, version probe.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@memfit/contracts": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@memfit/engine-fake": "workspace:*"
+  }
+}

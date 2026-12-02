@@ -1,0 +1,40 @@
+# Nightly engine compatibility (ADR 0005 §3): the engine contract test against the newest
+# Homebrew llama.cpp, on CPU with a tiny GGUF. A red run means a flag or API changed upstream.
+# What this job provides to scripts/nightly-compat.mjs is listed at the top of that script.
+name: nightly-compat
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly-compat
+  cancel-in-progress: true
+
+jobs:
+  compat:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      MEMFIT_REAL_ENGINE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Newest Homebrew llama.cpp
+        run: |
+          brew update
+          brew install llama.cpp
+          brew list --versions llama.cpp
+      - run: node scripts/nightly-compat.mjs

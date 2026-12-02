@@ -1,0 +1,36 @@
+{
+  "name": "@memfit/cli",
+  "version": "0.1.0-dev",
+  "private": true,
+  "description": "The memfit command-line binary.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "node ../../scripts/bundle.mjs"
+  },
+  "dependencies": {
+    "@memfit/bench": "workspace:*",
+    "@memfit/connect": "workspace:*",
+    "@memfit/contracts": "workspace:*",
+    "@memfit/engine-llama": "workspace:*",
+    "@memfit/footprint": "workspace:*",
+    "@memfit/gateway": "workspace:*",
+    "@memfit/gguf-meta": "workspace:*",
+    "@memfit/host-probe": "workspace:*",
+    "@memfit/models": "workspace:*",
+    "@memfit/net": "workspace:*",
+    "@memfit/planner": "workspace:*",
+    "@memfit/recipes": "workspace:*",
+    "@memfit/results": "workspace:*",
+    "@memfit/supervisor": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@memfit/engine-fake": "workspace:*"
+  }
+}

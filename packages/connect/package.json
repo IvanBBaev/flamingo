@@ -1,0 +1,22 @@
+{
+  "name": "@memfit/connect",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Agent recipes, dry-run diff, backup, atomic write and undo.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@memfit/contracts": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@memfit/engine-fake": "workspace:*"
+  }
+}

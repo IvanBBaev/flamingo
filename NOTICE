@@ -1,0 +1,7 @@
+memfit
+Copyright 2026 The memfit authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It contains no third-party source code. Any code reused under ADR 0007 keeps its
+original notice here and is listed in docs/third-party.md.

@@ -1,0 +1,21 @@
+{
+  "name": "@memfit/models",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Catalogue, verified pull, model store, import by link, free-space guard.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@memfit/contracts": "workspace:*",
+    "@memfit/gguf-meta": "workspace:*",
+    "@memfit/net": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

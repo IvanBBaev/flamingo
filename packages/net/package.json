@@ -1,0 +1,19 @@
+{
+  "name": "@memfit/net",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The only module that opens outbound connections; --offline; call log.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@memfit/contracts": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@memfit/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Types and zod schemas, one file per contract; canonical JSON and hashing.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "node scripts/export-json-schema.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

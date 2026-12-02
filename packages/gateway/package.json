@@ -1,0 +1,22 @@
+{
+  "name": "@memfit/gateway",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Loopback listener, auth, allow-lists, streaming proxy.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@memfit/contracts": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@memfit/engine-fake": "workspace:*"
+  }
+}
