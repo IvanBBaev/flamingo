@@ -29,7 +29,7 @@
 | ID | Item | Source | Status | Est h | Depends on |
 |---|---|---|---|---|---|
 | P0-01 | Skeleton: workspace, every package, contract file, CLI stub, script and workflow pre-created | ADR 0009 §3 | `done` | 8 | — |
-| P0-02 | `footprint` sampler + `host-probe` subset (F01) | mvp-features F01 | `open` | 12 | P0-01 |
+| P0-02 | `footprint` sampler + `host-probe` subset (F01) | mvp-features F01 | `done` | 12 | P0-01 |
 | P0-03 | `recipes` package, schema and the first five recipes (F06) | mvp-features F06 | `done` | 8 | P0-01 |
 | P0-04 | Bench runner, record, minimal FakeEngine, phase stubs (F02, F07) | mvp-features F02, F07 | `open` | 17 | P0-01 |
 | P0-05 | Run validity, `bench.lock`, real sampler wiring (F03) | mvp-features F03 | `open` | 8 | P0-02, P0-04 |
