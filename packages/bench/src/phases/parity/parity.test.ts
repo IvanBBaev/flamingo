@@ -247,6 +247,9 @@ function collaborators(storeDir: string, options: FakeEngineOptions): BenchColla
     probeHost: () => Promise.resolve(HOST),
     sampler: fakeSampler,
     home: dir,
+    // The default is the machine-wide `~/.memfit/bench.lock`; a test never takes that one.
+    lockPath: join(dir, 'bench.lock'),
+    warn: () => undefined,
     validity: () => Promise.resolve({ status: 'not-run', reason: 'validity: not run' }),
     cache: () => Promise.resolve({ status: 'not-run', reason: 'cache: not run' }),
     parity: createParityPhase({ storeDir }),
