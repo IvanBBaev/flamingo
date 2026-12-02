@@ -33,7 +33,7 @@
 | P0-03 | `recipes` package, schema and the first five recipes (F06) | mvp-features F06 | `done` | 8 | P0-01 |
 | P0-04 | Bench runner, record, minimal FakeEngine, phase stubs (F02, F07) | mvp-features F02, F07 | `done` | 17 | P0-01 |
 | P0-05 | Run validity, `bench.lock`, real sampler wiring (F03) | mvp-features F03 | `done` | 8 | P0-02, P0-04 |
-| P0-06 | Cache states, eviction and ballast (F04) | mvp-features F04 | `open` | 8 | P0-02, P0-03, P0-04 |
+| P0-06 | Cache states, eviction and ballast (F04) | mvp-features F04 | `done` | 8 | P0-02, P0-03, P0-04 |
 | P0-07 | Parity column (F05) | mvp-features F05 | `done` | 10 | P0-04 |
 | P0-08 | X1 measurement calibration on the owner's Mac | mvp-features §3 X1 | `open` | 3 | P0-05, P0-06 |
 | P0-09 | X2 K1 engine gate + X3 parity runs (12–16 machine h) | mvp-features §3 X2, X3 | `open` | 7 | P0-07, P0-08 |
