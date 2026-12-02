@@ -75,7 +75,7 @@ the machine is free.
 | ID | Item | Source | Status | Est h | Depends on |
 |---|---|---|---|---|---|
 | P0-11 | K2 evaluation harness | mvp-features §3 X4 | `open` | 8 | P0-04 |
-| P0-12 | K2 task set (~100 own TS / Node tasks) | mvp-features §3 X4 | `open` | 10 | P0-01 |
+| P0-12 | K2 task set (~100 own TS / Node tasks) | mvp-features §3 X4 | `done` | 10 | P0-01 |
 | P0-13 | X4 K2 run (30–40 machine h) | mvp-features §3 X4 | `blocked-owner` | 6 | P0-09, P0-11, P0-12 |
 | P0-17 | K2 decision record | joint session K2 | `open` | 2 | P0-13 |
 | W2-03 | Supervisor, `run` / `serve` (F19 part 2) | mvp-features F19 | `open` | 10 | P0-17, W1-02, W1-05, W1-06 |
