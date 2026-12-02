@@ -20,11 +20,11 @@
 | | |
 |---|---|
 | Release target | `v0.1.0 — public bench + plan launch` (current version: none, pre-code) |
-| Progress | **25 %** — 46 h of 184 h earned |
-| Remaining | **138 h** Opus 5.5 (134 h agent-ready once dependencies clear, 4 h blocked on the owner) |
+| Progress | **39.1 %** — 72 h of 184 h earned |
+| Remaining | **112 h** Opus 5.5 (108 h agent-ready once dependencies clear, 4 h blocked on the owner) |
 | Blocked by | launch go-ahead (W2-02); P0-08 / P0-09 need the owner at the Mac (D4 given for X1–X3) |
 | Calibration | Estimates from [mvp-features.md §2](mvp-features.md) (per-feature Opus 5.5 h); P0-01 (8 h) is done, its actual time was not measured (two sessions); P0-03 (8 h) took about 9 minutes, P0-02 (12 h) about 14 minutes and P0-04 (17 h) about 23 minutes of one session each, so agent-only stories run roughly 30 to 50 times faster than estimated; the estimates are kept as relative weights, because rescaling only the open rows would lift the percentage with no work done; P0-08, P0-09 and W2-02 are bound by machine and owner time, not by agent speed |
-| Updated | 2026-12-02 at `dcfacb8` |
+| Updated | 2026-12-02 at `8918d95` |
 
 | ID | Item | Source | Status | Est h | Depends on |
 |---|---|---|---|---|---|
@@ -64,6 +64,7 @@
 - 2026-12-02 `b4ec5a7` — 9.2 %, 167 h left (+4.3 pp; P0-03 done: recipes package and the first five recipes merged, gate green with 85 tests; no re-estimates)
 - 2026-12-02 `2c26f88` — 15.8 %, 155 h left (+6.6 pp; P0-02 done: footprint sampler and host-probe hardware / memory subset merged, gate green, real-tool check within 0.7 % of `footprint <pid>`; no re-estimates)
 - 2026-12-02 `dcfacb8` — 25 %, 138 h left (+9.2 pp; P0-04 done: bench runner, sealed bench record and minimal FakeEngine merged, gate green with 178 tests, medians within about 2 % of FakeEngine's scripted rates; P0-05, P0-06, P0-07 and P0-11 are unblocked; no re-estimates: the three timed stories ran 30 to 50 times under their estimates, which stay as relative weights)
+- 2026-12-02 `8918d95` — 39.1 %, 112 h left (+14.1 pp; P0-05, P0-06 and P0-07 done: run validity with `bench.lock` and the real sampler, cache states with the `--enforced` ballast, and the parity column are merged, gate green with 450 tests; the cache and ballast paths ran only against fakes, real `vmtouch` and `llama-server --mlock` are first exercised in P0-08; post-launch P0-11 is merged too, outside this table; next are the owner-run P0-08 and P0-09; no re-estimates)
 <!-- release-progress:end -->
 
 ## 1. Post-launch track (target v0.2.0: K2 + supervised run path)
