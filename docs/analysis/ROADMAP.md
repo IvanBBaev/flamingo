@@ -20,11 +20,11 @@
 | | |
 |---|---|
 | Release target | `v0.1.0 — public bench + plan launch` (current version: none, pre-code) |
-| Progress | **4.9 %** — 9 h of 184 h earned |
-| Remaining | **175 h** Opus 5.5 (171 h agent-ready once dependencies clear, 4 h blocked on the owner) |
+| Progress | **9.2 %** — 17 h of 184 h earned |
+| Remaining | **167 h** Opus 5.5 (163 h agent-ready once dependencies clear, 4 h blocked on the owner) |
 | Blocked by | launch go-ahead (W2-02); P0-08 / P0-09 need the owner at the Mac (D4 given for X1–X3) |
-| Calibration | Estimates from [mvp-features.md §2](mvp-features.md) (per-feature Opus 5.5 h); P0-01 (8 h) is done, its actual time was not measured (two sessions) |
-| Updated | 2026-12-02 at `de96538` |
+| Calibration | Estimates from [mvp-features.md §2](mvp-features.md) (per-feature Opus 5.5 h); P0-01 (8 h) is done, its actual time was not measured (two sessions); P0-03 (8 h) took about 9 minutes of one session, a single data point, so the open estimates are kept until P0-02 and P0-04 report |
+| Updated | 2026-12-02 at `b4ec5a7` |
 
 | ID | Item | Source | Status | Est h | Depends on |
 |---|---|---|---|---|---|
@@ -61,6 +61,7 @@
 - 2026-11-28 `a5b007f` — 0 %, 184 h left (first run; 28 items from mvp-features.md and the architecture docs; post-launch track kept outside the release table)
 - 2026-11-29 `4bd5aac` — 0.5 %, 183 h left (+0.5 pp; W0-02 done: ADRs accepted, D3 = memfit, Apache-2.0; D4 given for X1–X3, so P0-08 / P0-09 open; P0-01 in progress in another session)
 - 2026-12-02 `de96538` — 4.9 %, 175 h left (+4.4 pp; P0-01 done: skeleton merged, gate green on a clean export of the tree; P0-02, P0-03, P0-04 and post-launch P0-12 are unblocked)
+- 2026-12-02 `b4ec5a7` — 9.2 %, 167 h left (+4.3 pp; P0-03 done: recipes package and the first five recipes merged, gate green with 85 tests; no re-estimates)
 <!-- release-progress:end -->
 
 ## 1. Post-launch track (target v0.2.0: K2 + supervised run path)
