@@ -197,12 +197,19 @@ async function runLocked(
     const loadAvg1 = c.loadAvg1();
 
     const validity = await c.validity({ ...context, freeBytes, loadAvg1 });
-    const cache = await c.cache(context);
+    const cache = await c.cache({ ...context, freeBytes, warn: c.warn });
+    // The `--enforced` ballast goes after the engine, however the launch or the run ends.
+    const releaseBallast = cache.status === 'done' ? cache.report.release : undefined;
 
-    const engine = await session.launch(
-      { model: modelPath, ctx: flags.ctx, ...(capMib === undefined ? {} : { capMib }) },
-      signal,
-    );
+    const engine = await session
+      .launch(
+        { model: modelPath, ctx: flags.ctx, ...(capMib === undefined ? {} : { capMib }) },
+        signal,
+      )
+      .catch(async (error: unknown) => {
+        await releaseBallast?.();
+        throw error;
+      });
     const apiBase = joinUrl(engine.baseUrl, session.basePath);
     const stopSampling = new AbortController();
     let memory: MemorySeries;
@@ -240,12 +247,17 @@ async function runLocked(
           })
         : undefined;
     } finally {
-      await engine.stop();
+      try {
+        await engine.stop();
+      } finally {
+        await releaseBallast?.();
+      }
     }
 
     const reasons: string[] = [];
     if (validity.status === 'not-run') reasons.push(validity.reason);
     if (cache.status === 'not-run') reasons.push(cache.reason);
+    if (cache.status === 'done') reasons.push(...(cache.report.reasons ?? []));
     if (parity?.status === 'not-run') reasons.push(parity.reason);
     if (capMib !== undefined && cache.status === 'not-run') {
       reasons.push(`enforcement: ${flags.enforcedGb} GB requested, not applied`);

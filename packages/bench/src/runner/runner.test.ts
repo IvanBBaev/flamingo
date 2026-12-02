@@ -10,7 +10,8 @@ import {
   startFakeEngine,
   type FakeEngineOptions,
 } from '@memfit/engine-fake';
-import { cachePhase } from '../phases/cache/index.ts';
+import { fakeBallastTools, refusingRun } from '../phases/cache/fakes.ts';
+import { createCachePhase, type CachePhase } from '../phases/cache/index.ts';
 import type { ParityPhase } from '../phases/parity/index.ts';
 import { fakeSampler, type Sampler } from '../sampling/index.ts';
 import { WORKLOADS, type WorkloadName } from '../workloads/index.ts';
@@ -97,9 +98,14 @@ function collaborators(overrides: Partial<BenchCollaborators>): BenchCollaborato
     home: dir,
     lockPath: join(dir, 'bench.lock'),
     warn: () => undefined,
+    cache: createCachePhase({ run: refusingRun, ballast: () => fakeBallastTools() }),
     ...overrides,
   };
 }
+
+/** Stands in for the cache phase so the order test does not depend on the host's tools. */
+const notRunCache: CachePhase = () =>
+  Promise.resolve({ status: 'not-run', reason: 'cache: not run' });
 
 /** Stands in for the parity phase so the order test does not depend on a reference store. */
 const notRunParity: ParityPhase = () =>
@@ -227,7 +233,7 @@ describe('runner', () => {
         },
         cache: (context) => {
           calls.push(`cache ${context.cacheState}`);
-          return cachePhase(context);
+          return notRunCache(context);
         },
         parity: (context) => {
           calls.push(`parity ${context.flags.parity} sampling=${sampling}`);
