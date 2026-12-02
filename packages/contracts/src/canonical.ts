@@ -85,12 +85,13 @@ export function canonicalSha256(value: unknown): string {
 
 type PlainRecord = Readonly<Record<string, unknown>>;
 
+/**
+ * Copies `record` without `fields`. `Object.fromEntries` defines every key as an own data
+ * property; an assignment would treat a key named `__proto__` as the prototype setter and
+ * either lose the member or leave a non-plain object.
+ */
 function omit(record: PlainRecord, fields: readonly string[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, member] of Object.entries(record)) {
-    if (!fields.includes(key)) out[key] = member;
-  }
-  return out;
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !fields.includes(key)));
 }
 
 export type RecordIdOptions = {

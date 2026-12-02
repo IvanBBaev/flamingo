@@ -82,6 +82,21 @@ describe('hashing', () => {
     expect(recordId({ a: 1, b: { c: 2, d: 3 } })).toBe(recordId({ b: { d: 3, c: 2 }, a: 1 }));
   });
 
+  it('treats a key named __proto__ as an ordinary member', () => {
+    // Regression: fast-check seed -1295985778 found `{"__proto__":{}}`.
+    const withObject: Record<string, unknown> = JSON.parse('{"a":1,"__proto__":{"x":1}}');
+    const withNumber: Record<string, unknown> = JSON.parse('{"a":1,"__proto__":5}');
+    expect(recordId(withObject)).toBe(sha256Hex('{"__proto__":{"x":1},"a":1}'));
+    expect(recordId(withNumber)).toBe(sha256Hex('{"__proto__":5,"a":1}'));
+    expect(recordId(withNumber)).not.toBe(recordId({ a: 1 }));
+    expect(recordHash(withObject)).toBe(sha256Hex('{"__proto__":{"x":1},"a":1}'));
+
+    const sealed = sealRecord(withObject);
+    expect(Object.getPrototypeOf(sealed)).toBe(Object.prototype);
+    expect(Object.keys(sealed).sort()).toEqual(['__proto__', 'a', 'hash', 'id']);
+    expect(verifySeal(sealed)).toEqual({ idOk: true, hashOk: true });
+  });
+
   it('leaves id, hash and omitted fields out of the id', () => {
     const base = { model: 'm', tokens: 10 };
     expect(recordId({ ...base, id: 'x', hash: 'y' })).toBe(recordId(base));
