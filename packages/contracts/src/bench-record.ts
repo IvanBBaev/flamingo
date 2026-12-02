@@ -1,10 +1,90 @@
 import { z } from 'zod';
+import { cacheStateSchema, enforcementReportSchema } from './cache-state.ts';
+import { hostReportSchema } from './host-report.ts';
+import { memorySeriesSchema } from './memory.ts';
+import { parityReportSchema } from './parity.ts';
+import { validityReportSchema } from './validity.ts';
 
-/** v0 marker: placeholder until P0-04 freezes this contract (data-contracts §2). */
+/** v0 marker: Phase 0 shape of a bench record (data-contracts §3.3). */
 export const BENCH_RECORD_CONTRACT_VERSION = 0;
 
 export const BENCH_RECORD_SCHEMA_ID = 'memfit.bench-record/0';
 
-/** Placeholder schema; P0-04 replaces it with the frozen shape. */
-export const benchRecordSchema = z.looseObject({ schema: z.literal('memfit.bench-record/0') });
+/** The Phase 0 workloads (story P0-04). */
+export const benchWorkloadNameSchema = z.enum([
+  'decode-8k',
+  'decode-32k',
+  'prefill-cold-12k',
+  'ttft-warm-16k',
+  'sustained',
+]);
+export type BenchWorkloadName = z.infer<typeof benchWorkloadNameSchema>;
+
+/** Labels a record can carry; `phase0` marks every row written during Phase 0. */
+export const benchLabelSchema = z.enum([
+  'enforced',
+  'unenforced',
+  'rss-proxy',
+  'residency-unknown',
+  'simulated-16GB',
+  'community',
+  'phase0',
+]);
+export type BenchLabel = z.infer<typeof benchLabelSchema>;
+
+const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, 'lower-case hex sha256');
+const nonNegative = z.number().nonnegative();
+
+export const benchResultsSchema = z.strictObject({
+  median: nonNegative,
+  min: nonNegative,
+  max: nonNegative,
+  spreadPct: nonNegative,
+  unit: z.enum(['tok/s', 'ms']),
+  perRep: z.array(nonNegative).min(1),
+});
+export type BenchResults = z.infer<typeof benchResultsSchema>;
+
+/**
+ * One workload on one engine, model and host. `id` covers everything but `id`, `hash` and
+ * `createdAt` (the timestamp is excluded by contract, so identical runs share an id);
+ * `hash` covers everything but `hash`. Unknown fields are rejected.
+ */
+export const benchRecordSchema = z.strictObject({
+  schema: z.literal(BENCH_RECORD_SCHEMA_ID),
+  id: sha256Schema,
+  createdAt: z.iso.datetime({ offset: true }),
+  /** The exact argv that produced the record, home directory shown as `~`. */
+  command: z.array(z.string()).min(1),
+  host: hostReportSchema,
+  engine: z.strictObject({
+    recipeId: z.string().min(1),
+    version: z.string().min(1),
+    argv: z.array(z.string()).min(1),
+  }),
+  model: z.strictObject({
+    file: z.string().min(1),
+    sha256: sha256Schema,
+    sizeBytes: z.int().nonnegative(),
+    quant: z.string().min(1),
+    arch: z.string().min(1),
+  }),
+  workload: z.strictObject({
+    name: benchWorkloadNameSchema,
+    promptSha256: sha256Schema,
+    maxTokens: z.int().positive(),
+    repetitions: z.int().positive(),
+  }),
+  cache: cacheStateSchema,
+  enforcement: enforcementReportSchema,
+  results: benchResultsSchema,
+  memory: memorySeriesSchema,
+  parity: parityReportSchema.optional(),
+  validity: validityReportSchema,
+  labels: z.array(benchLabelSchema),
+  hash: sha256Schema,
+});
 export type BenchRecord = z.infer<typeof benchRecordSchema>;
+
+/** Top-level fields left out of `id` in addition to `id` and `hash` (data-contracts §4). */
+export const BENCH_RECORD_ID_OMIT = ['createdAt'] as const;

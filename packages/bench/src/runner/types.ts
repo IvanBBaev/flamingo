@@ -1,0 +1,38 @@
+import type { HostReport } from '@memfit/contracts';
+import type { WorkloadName } from '../workloads/index.ts';
+
+/** Cache states a run can ask for (data-contracts §3.4). */
+export const CACHE_STATES = ['cold', 'warm', 'uncached', 'reference'] as const;
+export type CacheStateName = (typeof CACHE_STATES)[number];
+
+/** Every `memfit bench` flag, parsed once and handed to the runner and every phase. */
+export type BenchFlags = {
+  readonly recipe: string;
+  readonly model: string;
+  readonly ctx: number;
+  readonly reps: number;
+  /** Overrides each workload's default cache state. */
+  readonly cache?: CacheStateName;
+  /** `--enforced <GB>`: memory cap in GB (1 GB = 1024 MiB). */
+  readonly enforcedGb?: number;
+  readonly parity: boolean;
+  readonly out: string;
+  /** Run only these workloads (all by default). */
+  readonly workloads?: readonly WorkloadName[];
+};
+
+/** What a phase hook returns: either it ran and produced its report, or why it did not run. */
+export type PhaseOutcome<T> =
+  | { readonly status: 'done'; readonly report: T }
+  | { readonly status: 'not-run'; readonly reason: string };
+
+/** What every phase sees about the workload it is called for. */
+export type PhaseContext = {
+  readonly flags: BenchFlags;
+  readonly workload: WorkloadName;
+  readonly cacheState: CacheStateName;
+  readonly host: HostReport;
+  /** Absolute path of the model file. */
+  readonly modelPath: string;
+  readonly signal?: AbortSignal;
+};

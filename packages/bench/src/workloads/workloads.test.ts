@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import type { ChatResult } from '../client/index.ts';
+import {
+  buildPrompt,
+  fitsContext,
+  measure,
+  promptSha256,
+  summarize,
+  WORKLOAD_NAMES,
+  WORKLOADS,
+  workloadPrompts,
+} from './index.ts';
+
+function result(partial: Partial<ChatResult>): ChatResult {
+  return {
+    ttftMs: 100,
+    totalMs: 200,
+    tokenTimesMs: [],
+    text: '',
+    promptTokens: null,
+    completionTokens: 0,
+    finishReason: 'length',
+    logprobs: null,
+    ...partial,
+  };
+}
+
+describe('workloads', () => {
+  it('defines the five Phase 0 workloads', () => {
+    expect(WORKLOAD_NAMES).toEqual([
+      'decode-8k',
+      'decode-32k',
+      'prefill-cold-12k',
+      'ttft-warm-16k',
+      'sustained',
+    ]);
+    for (const name of WORKLOAD_NAMES) expect(WORKLOADS[name].name).toBe(name);
+  });
+
+  it('builds deterministic prompts of an exact length', () => {
+    const prompt = buildPrompt('decode-8k-r1', 8000);
+    expect(prompt.split(' ')).toHaveLength(8000);
+    expect(buildPrompt('decode-8k-r1', 8000)).toBe(prompt);
+    expect(buildPrompt('decode-8k-r2', 8000)).not.toBe(prompt);
+  });
+
+  it('adds a warm-up prompt for warm workloads only', () => {
+    const warm = workloadPrompts(WORKLOADS['decode-8k'], 3);
+    expect(warm.warmup).not.toBeNull();
+    expect(new Set(warm.reps).size).toBe(3);
+    expect(workloadPrompts(WORKLOADS['prefill-cold-12k'], 3).warmup).toBeNull();
+    expect(workloadPrompts(WORKLOADS['decode-8k'], 3, 'cold').warmup).toBeNull();
+    expect(promptSha256(warm)).toBe(promptSha256(workloadPrompts(WORKLOADS['decode-8k'], 3)));
+    expect(promptSha256(warm)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('checks the context size', () => {
+    expect(fitsContext(WORKLOADS['decode-32k'], 32768)).toBe(true);
+    expect(fitsContext(WORKLOADS['decode-32k'], 16384)).toBe(false);
+    expect(fitsContext(WORKLOADS['decode-8k'], 16384)).toBe(true);
+  });
+
+  it('measures decode, prefill and TTFT', () => {
+    const decode = result({ tokenTimesMs: [100, 110, 120, 130, 140] });
+    expect(measure(WORKLOADS['decode-8k'], decode)).toBe(100);
+    expect(
+      measure(WORKLOADS['prefill-cold-12k'], result({ promptTokens: 12000, ttftMs: 240 })),
+    ).toBe(50_000);
+    expect(measure(WORKLOADS['ttft-warm-16k'], result({ ttftMs: 321.5 }))).toBe(321.5);
+    expect(() => measure(WORKLOADS.sustained, result({ tokenTimesMs: [5] }))).toThrow(/two/);
+  });
+
+  it('summarises repetitions', () => {
+    expect(summarize([10, 30, 20], 'tok/s')).toEqual({
+      median: 20,
+      min: 10,
+      max: 30,
+      spreadPct: 100,
+      unit: 'tok/s',
+      perRep: [10, 30, 20],
+    });
+    expect(summarize([1, 2, 3, 4], 'ms').median).toBe(2.5);
+    expect(() => summarize([], 'ms')).toThrow();
+  });
+});

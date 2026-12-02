@@ -1,0 +1,70 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Recipe } from '@memfit/contracts';
+import { FAKE_ENGINE_BIN, FAKE_ENGINE_RECIPE } from '@memfit/engine-fake';
+import { loadRecipe } from '@memfit/recipes';
+import { chatCompletion, getStatus, joinUrl } from '../client/index.ts';
+import { freeLoopbackPort, openRecipeEngine, recordedArgv } from './engine.ts';
+
+/** The fixture names bin.mjs relative to the repository root. */
+const REPO_ROOT = resolve(dirname(FAKE_ENGINE_BIN), '..', '..');
+
+let dir: string;
+let model: string;
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'memfit-bench-engine-'));
+  model = join(dir, 'dummy.gguf');
+  await writeFile(model, 'dummy');
+});
+
+afterAll(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe('recipe engine', () => {
+  it('the FakeEngine fixture recipe passes the strict recipe schema', async () => {
+    const recipe = await loadRecipe(FAKE_ENGINE_RECIPE);
+    expect(recipe.id).toBe('fake-engine');
+  });
+
+  it('records the argv with ${port} left as a placeholder', async () => {
+    const recipe: Recipe = await loadRecipe(FAKE_ENGINE_RECIPE);
+    const argv = recordedArgv(recipe, { model: '/m.gguf', ctx: 4096, port: 4242 });
+    expect(argv).toContain('${port}');
+    expect(argv).not.toContain('4242');
+    expect(argv).toContain('/m.gguf');
+    expect(argv).toContain('4096');
+  });
+
+  it('picks a free loopback port', async () => {
+    const port = await freeLoopbackPort();
+    expect(port).toBeGreaterThan(0);
+  });
+
+  it('probes, launches, serves and stops FakeEngine from the fixture recipe', async () => {
+    const session = await openRecipeEngine(FAKE_ENGINE_RECIPE, { cwd: REPO_ROOT });
+    expect(session).toMatchObject({
+      recipeId: 'fake-engine',
+      version: '0.0.0',
+      basePath: '/v1',
+      logprobs: true,
+    });
+    const engine = await session.launch({ model, ctx: 4096 });
+    try {
+      expect(engine.pid).toBeGreaterThan(0);
+      expect(engine.argv).toContain('${port}');
+      expect(await getStatus(joinUrl(engine.baseUrl, '/health'))).toBe(200);
+      const result = await chatCompletion(joinUrl(engine.baseUrl, session.basePath), {
+        prompt: 'one two three',
+        maxTokens: 4,
+      });
+      expect(result.completionTokens).toBe(4);
+    } finally {
+      await engine.stop();
+    }
+    expect(await getStatus(joinUrl(engine.baseUrl, '/health'))).toBe(0);
+  }, 30_000);
+});

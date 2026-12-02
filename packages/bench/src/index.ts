@@ -1,12 +1,12 @@
-// Skeleton (P0-01). P0-04 replaces these stubs.
-import { notImplemented, type BenchRecord } from '@memfit/contracts';
-
-export type BenchOptions = {
-  readonly recipe: string;
-  readonly model: string;
-};
-
-/** Runs every workload and returns the sealed record. */
-export function runBench(_options: BenchOptions): Promise<BenchRecord> {
-  return notImplemented('bench.runBench');
-}
+/**
+ * `@memfit/bench`: workloads, runner, record writer and the phase hooks (validity, cache,
+ * parity) of `memfit bench`.
+ */
+export * from './client/index.ts';
+export * from './workloads/index.ts';
+export * from './record/index.ts';
+export * from './sampling/index.ts';
+export * from './runner/index.ts';
+export * from './phases/validity/index.ts';
+export * from './phases/cache/index.ts';
+export * from './phases/parity/index.ts';

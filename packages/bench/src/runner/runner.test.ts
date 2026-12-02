@@ -1,0 +1,295 @@
+import { spawn } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { benchRecordSchema, verifySeal, type HostReport } from '@memfit/contracts';
+import {
+  fakeEngineArgs,
+  FAKE_ENGINE_BIN,
+  startFakeEngine,
+  type FakeEngineOptions,
+} from '@memfit/engine-fake';
+import { cachePhase } from '../phases/cache/index.ts';
+import { parityPhase } from '../phases/parity/index.ts';
+import { validityPhase } from '../phases/validity/index.ts';
+import { fakeSampler, type Sampler } from '../sampling/index.ts';
+import { WORKLOADS, type WorkloadName } from '../workloads/index.ts';
+import {
+  defaultCollaborators,
+  runBench,
+  type BenchCollaborators,
+  type BenchFlags,
+  type OpenEngine,
+} from './index.ts';
+
+/** HostReport as in data-contracts §3.5. */
+const HOST: HostReport = {
+  schema: 'memfit.host-report/0',
+  chip: 'Apple M5',
+  cores: { perf: 4, eff: 6, gpu: 10 },
+  memBytes: 24 * 2 ** 30,
+  wireLimitBytes: 18 * 2 ** 30,
+  swapUsedBytes: 512 * 2 ** 20,
+  macos: '26.1',
+  power: 'ac',
+  thermal: 'nominal',
+  diskFreeBytes: 200 * 2 ** 30,
+  macClass: 'M5-24GB',
+  engines: [],
+  tools: { footprint: true, vmtouch: null, llamaServer: null },
+};
+
+let dir = '';
+let model = '';
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'memfit-runner-'));
+  model = join(dir, 'dummy-Q4_K_M.gguf');
+  await writeFile(model, 'not a real model');
+});
+afterAll(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+/** Opens "recipes" as FakeEngine child processes with the given rates. */
+function fakeOpener(options: FakeEngineOptions, calls: string[] = []): OpenEngine {
+  return (recipePath) =>
+    Promise.resolve({
+      recipeId: 'fake-engine',
+      version: '0.0.0-fake',
+      basePath: '/v1',
+      logprobs: true,
+      async launch(values) {
+        calls.push(`launch ${recipePath.endsWith('fake.json')}`);
+        const engineOptions = { ...options, ctx: values.ctx };
+        const handle = await startFakeEngine(engineOptions, { spawn });
+        return {
+          baseUrl: handle.url,
+          pid: handle.pid,
+          // Fixed argv (no port) so identical runs give identical records.
+          argv: ['node', FAKE_ENGINE_BIN, ...fakeEngineArgs(engineOptions)],
+          async stop() {
+            calls.push('stop');
+            await handle.stop();
+          },
+        };
+      },
+    });
+}
+
+function flags(out: string, extra: Partial<BenchFlags> = {}): BenchFlags {
+  return {
+    recipe: join(dir, 'fake.json'),
+    model,
+    ctx: 32768,
+    reps: 3,
+    parity: false,
+    out,
+    ...extra,
+  };
+}
+
+function collaborators(overrides: Partial<BenchCollaborators>): BenchCollaborators {
+  return {
+    ...defaultCollaborators(),
+    openEngine: fakeOpener({}),
+    probeHost: () => Promise.resolve(HOST),
+    sampler: fakeSampler,
+    home: dir,
+    ...overrides,
+  };
+}
+
+const DECODE = 1000;
+const PREFILL = 50_000;
+
+describe('runner', () => {
+  it('AC1: measures every workload within 5 % of the FakeEngine rates', async () => {
+    const out = join(dir, 'ac1');
+    const run = await runBench(
+      { flags: flags(out), command: ['memfit', 'bench', '--model', model] },
+      collaborators({ openEngine: fakeOpener({ decodeRate: DECODE, prefillRate: PREFILL }) }),
+    );
+    expect(run.skipped).toEqual([]);
+    expect(run.records.map((record) => record.workload.name)).toEqual([
+      'decode-8k',
+      'decode-32k',
+      'prefill-cold-12k',
+      'ttft-warm-16k',
+      'sustained',
+    ]);
+    const expected: Record<WorkloadName, number> = {
+      'decode-8k': DECODE,
+      'decode-32k': DECODE,
+      'prefill-cold-12k': PREFILL,
+      'ttft-warm-16k': (WORKLOADS['ttft-warm-16k'].promptWords / PREFILL) * 1000,
+      sustained: DECODE,
+    };
+    for (const record of run.records) {
+      expect(benchRecordSchema.safeParse(record).success).toBe(true);
+      expect(verifySeal(record, { omit: ['createdAt'] })).toEqual({ idOk: true, hashOk: true });
+      const target = expected[record.workload.name];
+      const deviation = Math.abs(record.results.median - target) / target;
+      expect(deviation, `${record.workload.name} median ${record.results.median}`).toBeLessThan(
+        0.05,
+      );
+      expect(record.results.perRep).toHaveLength(3);
+      expect(record.labels).toContain('phase0');
+      expect(record.command).toEqual(['memfit', 'bench', '--model', '~/dummy-Q4_K_M.gguf']);
+      expect(record.model.quant).toBe('Q4_K_M');
+    }
+    const files = await readdir(out);
+    expect(files.sort()).toEqual(run.records.map((record) => `${record.id}.json`).sort());
+    const first = run.records[0];
+    if (first === undefined) throw new Error('no record');
+    expect(JSON.parse(await readFile(join(out, `${first.id}.json`), 'utf8'))).toEqual(first);
+  }, 60_000);
+
+  it('AC2: identical inputs give identical ids; only createdAt differs', async () => {
+    const stepClock = (): (() => number) => {
+      let t = 0;
+      return () => (t += 1);
+    };
+    const once = async (createdAt: string) =>
+      runBench(
+        {
+          flags: flags(join(dir, 'ac2'), { workloads: ['sustained', 'prefill-cold-12k'] }),
+          command: ['memfit', 'bench'],
+        },
+        collaborators({
+          openEngine: fakeOpener({ decodeRate: 20_000, prefillRate: 1_000_000 }),
+          now: stepClock(),
+          timestamp: () => createdAt,
+          // Free memory and load are inputs of the record; identical runs see identical values.
+          freeMemory: () => 8 * 2 ** 30,
+          loadAvg1: () => 1.25,
+        }),
+      );
+    const a = await once('2026-12-01T10:00:00.000Z');
+    const b = await once('2026-12-02T12:00:00.000Z');
+    expect(b.records.map((record) => record.id)).toEqual(a.records.map((record) => record.id));
+    for (const [i, record] of b.records.entries()) {
+      expect(record.hash).not.toBe(a.records[i]?.hash);
+    }
+  }, 30_000);
+
+  it('AC3: calls the phases in order and records that they did not run', async () => {
+    const calls: string[] = [];
+    let sampling = false;
+    const sampler: Sampler = (pid, options) => {
+      calls.push(`sampler start ${pid > 0}`);
+      sampling = true;
+      return new Promise((resolve) => {
+        options.signal?.addEventListener('abort', () => {
+          sampling = false;
+          calls.push('sampler stop');
+          resolve({
+            source: 'footprint',
+            residency: 'vmtouch',
+            hz: 10,
+            samples: [
+              {
+                tMs: 0,
+                footprintBytes: 1000,
+                modelResidentBytes: 16,
+                swapUsedBytes: 0,
+                compressedBytes: 0,
+                pressure: 'normal',
+              },
+            ],
+            peakCp6Bytes: 1016,
+          });
+        });
+      });
+    };
+    const run = await runBench(
+      {
+        flags: flags(join(dir, 'ac3'), {
+          workloads: ['sustained'],
+          cache: 'cold',
+          enforcedGb: 12,
+          parity: true,
+        }),
+        command: ['memfit', 'bench'],
+      },
+      collaborators({
+        openEngine: fakeOpener({ decodeRate: 20_000 }, calls),
+        sampler,
+        validity: (context) => {
+          calls.push(`validity ${context.workload} ${context.flags.enforcedGb}`);
+          return validityPhase(context);
+        },
+        cache: (context) => {
+          calls.push(`cache ${context.cacheState}`);
+          return cachePhase(context);
+        },
+        parity: (context) => {
+          calls.push(`parity ${context.flags.parity} sampling=${sampling}`);
+          return parityPhase(context);
+        },
+      }),
+    );
+    expect(calls).toEqual([
+      'validity sustained 12',
+      'cache cold',
+      'launch true',
+      'sampler start true',
+      'sampler stop',
+      'parity true sampling=false',
+      'stop',
+    ]);
+    const record = run.records[0];
+    expect(record?.validity).toEqual({
+      status: 'INVALID',
+      reasons: [
+        'validity: not run',
+        'cache: not run',
+        'parity: not run',
+        'enforcement: 12 GB requested, not applied',
+      ],
+      preflight: {
+        acPower: true,
+        thermal: 'nominal',
+        freeBytes: expect.any(Number) as number,
+        swapStartBytes: 512 * 2 ** 20,
+        loadAvg1: expect.any(Number) as number,
+      },
+    });
+    expect(record?.cache).toEqual({ state: 'cold', residencyBeforePct: null, method: 'none' });
+    expect(record?.enforcement).toMatchObject({ mode: 'unenforced' });
+    expect(record?.parity).toBeUndefined();
+    expect(record?.labels).toEqual(['unenforced', 'phase0']);
+    expect(record?.memory.peakCp6Bytes).toBe(1016);
+  });
+
+  it('skips workloads that do not fit the context and stops the engine on failure', async () => {
+    const calls: string[] = [];
+    const run = await runBench(
+      { flags: flags(join(dir, 'skip'), { ctx: 4096, workloads: ['decode-8k'] }), command: ['m'] },
+      collaborators({ openEngine: fakeOpener({}, calls) }),
+    );
+    expect(run).toEqual({ records: [], paths: [], skipped: ['decode-8k'] });
+    expect(calls).toEqual([]);
+
+    await expect(
+      runBench(
+        // FakeEngine's own context is smaller than the prompt, so the request fails with 400.
+        {
+          flags: flags(join(dir, 'fail'), { ctx: 2048, workloads: ['sustained'] }),
+          command: ['m'],
+        },
+        collaborators({
+          openEngine: (path) =>
+            fakeOpener(
+              {},
+              calls,
+            )(path).then((session) => ({
+              ...session,
+              launch: (values) => session.launch({ ...values, ctx: 32 }),
+            })),
+        }),
+      ),
+    ).rejects.toThrow(/HTTP 400/);
+    expect(calls).toEqual(['launch true', 'stop']);
+  });
+});

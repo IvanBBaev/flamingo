@@ -1,0 +1,35 @@
+{
+  "schema": "memfit.recipe/0",
+  "id": "fake-engine",
+  "engine": "FakeEngine (packages/engine-fake, test double)",
+  "licence": "Apache-2.0",
+  "homepage": "https://example.com/memfit-fake-engine",
+  "install": {
+    "hint": "Test fixture; nothing to install. Launch and probe with the repository root as the working directory."
+  },
+  "versionProbe": {
+    "argv": ["node", "packages/engine-fake/bin.mjs", "--version"],
+    "pattern": "memfit-fake-engine version (\\S+)"
+  },
+  "launch": {
+    "argv": [
+      "node",
+      "--disable-warning=ExperimentalWarning",
+      "packages/engine-fake/bin.mjs",
+      "--port",
+      "${port}",
+      "--ctx",
+      "${ctx}",
+      "--model",
+      "${model}",
+      "--decode-rate",
+      "1000",
+      "--prefill-rate",
+      "50000"
+    ]
+  },
+  "health": { "path": "/health", "readyStatus": 200, "timeoutMs": 15000 },
+  "api": { "kind": "openai-chat", "basePath": "/v1", "logprobs": true },
+  "versions": "fixture",
+  "source": ["https://example.com/memfit-fake-engine"]
+}
