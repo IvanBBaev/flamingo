@@ -6,6 +6,7 @@ export * from './client/index.ts';
 export * from './workloads/index.ts';
 export * from './record/index.ts';
 export * from './sampling/index.ts';
+export * from './lock/index.ts';
 export * from './runner/index.ts';
 export * from './phases/validity/index.ts';
 export * from './phases/cache/index.ts';

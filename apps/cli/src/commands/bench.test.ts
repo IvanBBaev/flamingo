@@ -1,6 +1,8 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defaultCollaborators, fakeSampler, type BenchCollaborators } from '@memfit/bench';
 import { benchRecordSchema, type HostReport } from '@memfit/contracts';
@@ -34,11 +36,15 @@ function capture(): CliIo & { out: string; err: string } {
   return io;
 }
 
-/** Real recipe engine and FakeEngine; the host probe and sampler stay fakes (no live host state). */
+/**
+ * Real recipe engine and FakeEngine; the host probe and sampler stay fakes (no live host
+ * state) and bench.lock lives in the temp dir, never in the real `~/.memfit`.
+ */
 const command = createBenchCommand((): BenchCollaborators => ({
   ...defaultCollaborators(),
   probeHost: () => Promise.resolve(HOST),
   sampler: fakeSampler,
+  lockPath: join(dir, 'bench.lock'),
 }));
 
 let dir: string;
@@ -88,6 +94,7 @@ describe('parseBenchArgs', () => {
         '--parity',
         '--out',
         'o',
+        '--wait',
       ]),
     ).toEqual({
       recipe: 'r.json',
@@ -98,6 +105,7 @@ describe('parseBenchArgs', () => {
       enforcedGb: 10.5,
       parity: true,
       out: 'o',
+      wait: true,
     });
   });
 
@@ -182,5 +190,134 @@ describe('memfit bench', () => {
     }
     expect(names.sort()).toEqual(Object.keys(expected).sort());
     expect(io.out.trim().split('\n')).toHaveLength(5);
+  }, 60_000);
+
+  it('exits 2 naming the holder PID while another bench holds bench.lock', async () => {
+    const lockPath = join(dir, 'bench.lock');
+    // The parent of this test process is alive for the whole test.
+    await writeFile(lockPath, JSON.stringify({ pid: process.ppid, startedAt: 'earlier' }));
+    try {
+      const io = capture();
+      const args = ['--recipe', recipe, '--model', model, '--out', join(dir, 'busy')];
+      expect(await command.run(args, io)).toBe(EXIT.usage);
+      expect(io.err).toContain(`PID ${process.ppid}`);
+      expect(io.err).toContain('--wait');
+      expect(io.out).toBe('');
+    } finally {
+      await rm(lockPath, { force: true });
+    }
+  });
+});
+
+/** Starts `memfit bench` in its own Node process with HOME redirected to a temp dir. */
+function benchProcess(
+  home: string,
+  args: readonly string[],
+): { pid: number; done: Promise<{ code: number | null; stdout: string; stderr: string }> } {
+  // The driver runs the real command with the fake host probe and sampler; bench.lock comes
+  // from the default collaborators, i.e. `$HOME/.memfit/bench.lock`.
+  const driver = [
+    "import { defaultCollaborators, fakeSampler } from '@memfit/bench';",
+    "import { createBenchCommand } from './src/commands/bench.ts';",
+    'const { host, args } = JSON.parse(process.env.MEMFIT_TEST_BENCH);',
+    'const command = createBenchCommand(() => ({',
+    '  ...defaultCollaborators(),',
+    '  probeHost: () => Promise.resolve(host),',
+    '  sampler: fakeSampler,',
+    '}));',
+    'const io = { stdout: (t) => process.stdout.write(t), stderr: (t) => process.stderr.write(t) };',
+    'process.exitCode = await command.run(args, io);',
+  ].join('\n');
+  const child = spawn(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', driver],
+    {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      env: { ...process.env, HOME: home, MEMFIT_TEST_BENCH: JSON.stringify({ host: HOST, args }) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (text: string) => (stdout += text));
+  child.stderr.setEncoding('utf8').on('data', (text: string) => (stderr += text));
+  const done = new Promise<{ code: number | null; stdout: string; stderr: string }>(
+    (resolve, reject) => {
+      child.on('error', reject);
+      child.on('close', (code) => resolve({ code, stdout, stderr }));
+    },
+  );
+  return { pid: child.pid ?? 0, done };
+}
+
+describe('memfit bench: bench.lock across processes (ADR 0002 §6)', () => {
+  let home = '';
+  let slowRecipe = '';
+  beforeAll(async () => {
+    home = await mkdtemp(join(tmpdir(), 'memfit-cli-lock-'));
+    // FakeEngine takes 2 s to load, so the first bench holds the lock while the second starts.
+    const fixture = JSON.parse(await readFile(recipe, 'utf8')) as {
+      launch: { argv: string[] };
+    };
+    fixture.launch.argv = [
+      ...fixture.launch.argv.map((arg) => (arg === '1000' ? '20000' : arg)),
+      '--load-ms',
+      '2000',
+    ];
+    await mkdir(join(home, 'recipes'));
+    slowRecipe = join(home, 'recipes', 'fake-engine.json');
+    await writeFile(slowRecipe, JSON.stringify(fixture));
+  });
+  afterAll(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  const args = (out: string, extra: readonly string[] = []) => [
+    '--recipe',
+    slowRecipe,
+    '--model',
+    model,
+    '--ctx',
+    '2048',
+    '--reps',
+    '1',
+    '--out',
+    join(home, out),
+    ...extra,
+  ];
+
+  it('AC1: of two concurrent benches exactly one runs and the other exits 2', async () => {
+    const runs = [benchProcess(home, args('a')), benchProcess(home, args('b'))];
+    const results = await Promise.all(runs.map((run) => run.done));
+    const codes = results.map((result) => result.code);
+    expect([...codes].sort(), JSON.stringify(results)).toEqual([EXIT.ok, EXIT.usage]);
+    const winner = codes.indexOf(EXIT.ok);
+    const loser = 1 - winner;
+    expect(results[loser]?.stderr).toContain(`PID ${runs[winner]?.pid}`);
+    expect(results[loser]?.stdout).toBe('');
+    expect(results[winner]?.stdout).toContain('sustained');
+    expect(await readdir(join(home, winner === 0 ? 'a' : 'b'))).toHaveLength(1);
+    await expect(readdir(join(home, loser === 0 ? 'a' : 'b'))).rejects.toThrow(/ENOENT/);
+    // The winner released the lock on its way out.
+    expect(await readdir(join(home, '.memfit'))).toEqual([]);
+  }, 60_000);
+
+  it('AC1: with --wait the second bench waits and runs after the first', async () => {
+    await mkdir(join(home, '.memfit'), { recursive: true });
+    const runs = [
+      benchProcess(home, args('wait-a', ['--wait'])),
+      benchProcess(home, args('wait-b', ['--wait'])),
+    ];
+    const results = await Promise.all(runs.map((run) => run.done));
+    expect(
+      results.map((result) => result.code),
+      JSON.stringify(results),
+    ).toEqual([EXIT.ok, EXIT.ok]);
+    const waited = results.findIndex((result) => result.stderr.includes('waiting for'));
+    expect(waited, JSON.stringify(results)).toBeGreaterThanOrEqual(0);
+    expect(results[waited]?.stderr).toContain(`PID ${runs[1 - waited]?.pid}`);
+    expect(await readdir(join(home, 'wait-a'))).toHaveLength(1);
+    expect(await readdir(join(home, 'wait-b'))).toHaveLength(1);
+    expect(await readdir(join(home, '.memfit'))).toEqual([]);
   }, 60_000);
 });

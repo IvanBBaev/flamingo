@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import {
+  BenchLockBusyError,
   CACHE_STATES,
   defaultCollaborators,
   fitsContext,
@@ -26,6 +27,7 @@ export const BENCH_USAGE = [
   '  --enforced <GB>    Memory cap in GB (1 GB = 1024 MiB)',
   '  --parity           Run the parity phase',
   `  --out <dir>        Directory for the records (default ${BENCH_DEFAULTS.out})`,
+  '  --wait             Wait for another running bench instead of exiting 2',
   '  -h, --help         Show this help',
   '',
 ].join('\n');
@@ -65,6 +67,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
         enforced: { type: 'string' },
         parity: { type: 'boolean' },
         out: { type: 'string' },
+        wait: { type: 'boolean' },
       },
     }));
   } catch (error) {
@@ -107,6 +110,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     ...(enforcedGb === undefined ? {} : { enforcedGb }),
     parity: values['parity'] === true,
     out: text('out') ?? BENCH_DEFAULTS.out,
+    ...(values['wait'] === true ? { wait: true } : {}),
   };
 }
 
@@ -133,7 +137,7 @@ export function createBenchCommand(
       try {
         const run = await runBench(
           { flags, command: ['memfit', 'bench', ...args] },
-          collaborators(),
+          { ...collaborators(), warn: (message) => io.stderr(`memfit bench: ${message}\n`) },
         );
         for (const name of run.skipped) {
           io.stderr(`memfit bench: skipped ${name}, it does not fit --ctx ${flags.ctx}\n`);
@@ -149,7 +153,8 @@ export function createBenchCommand(
         return EXIT.ok;
       } catch (error) {
         io.stderr(`memfit bench: ${(error as Error).message}\n`);
-        return EXIT.failure;
+        // Another bench holds bench.lock (ADR 0002 §6): a usage conflict, not a failed run.
+        return error instanceof BenchLockBusyError ? EXIT.usage : EXIT.failure;
       }
     },
   };

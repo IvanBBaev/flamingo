@@ -12,7 +12,6 @@ import {
 } from '@memfit/engine-fake';
 import { cachePhase } from '../phases/cache/index.ts';
 import type { ParityPhase } from '../phases/parity/index.ts';
-import { validityPhase } from '../phases/validity/index.ts';
 import { fakeSampler, type Sampler } from '../sampling/index.ts';
 import { WORKLOADS, type WorkloadName } from '../workloads/index.ts';
 import {
@@ -96,6 +95,8 @@ function collaborators(overrides: Partial<BenchCollaborators>): BenchCollaborato
     probeHost: () => Promise.resolve(HOST),
     sampler: fakeSampler,
     home: dir,
+    lockPath: join(dir, 'bench.lock'),
+    warn: () => undefined,
     ...overrides,
   };
 }
@@ -196,7 +197,8 @@ describe('runner', () => {
                 tMs: 0,
                 footprintBytes: 1000,
                 modelResidentBytes: 16,
-                swapUsedBytes: 0,
+                // Swap as at the start (HOST): no in-run swap delta.
+                swapUsedBytes: 512 * 2 ** 20,
                 compressedBytes: 0,
                 pressure: 'normal',
               },
@@ -221,7 +223,7 @@ describe('runner', () => {
         sampler,
         validity: (context) => {
           calls.push(`validity ${context.workload} ${context.flags.enforcedGb}`);
-          return validityPhase(context);
+          return Promise.resolve({ status: 'not-run', reason: 'validity: not run' });
         },
         cache: (context) => {
           calls.push(`cache ${context.cacheState}`);

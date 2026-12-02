@@ -21,22 +21,33 @@ export const DEFAULT_SAMPLE_INTERVAL_MS = 100;
  * Sampler that takes no samples and reports an RSS proxy with unknown residency (the record
  * labels it as such). For tests, and for hosts where sampling is not wanted.
  */
-export const fakeSampler: Sampler = (_pid, options) =>
-  new Promise((resolve) => {
-    const series: MemorySeries = {
-      source: 'rss-proxy',
-      residency: 'unknown',
-      hz: 0,
-      samples: [],
-      peakCp6Bytes: 0,
-    };
-    const signal = options.signal;
-    if (signal === undefined || signal.aborted) {
-      resolve(series);
-      return;
-    }
-    signal.addEventListener('abort', () => resolve(series), { once: true });
-  });
+export const fakeSampler: Sampler = seriesSampler({
+  source: 'rss-proxy',
+  residency: 'unknown',
+  hz: 0,
+  samples: [],
+  peakCp6Bytes: 0,
+});
 
-/** The real CP6 sampler from `@memfit/footprint`; it never throws for a missing tool. */
+/**
+ * Sampler fake that returns a given series once sampling stops (tests inject swap growth or
+ * pressure this way). `series` may depend on the engine PID.
+ */
+export function seriesSampler(series: MemorySeries | ((pid: number) => MemorySeries)): Sampler {
+  return (pid, options) =>
+    new Promise((resolve) => {
+      const done = () => resolve(typeof series === 'function' ? series(pid) : series);
+      const signal = options.signal;
+      if (signal === undefined || signal.aborted) {
+        done();
+        return;
+      }
+      signal.addEventListener('abort', done, { once: true });
+    });
+}
+
+/**
+ * The real CP6 sampler from `@memfit/footprint` (`/usr/bin/footprint`, `sysctl`, `vm_stat`,
+ * `vmtouch`); it never throws for a missing tool. The runner's default.
+ */
 export const footprintSampler: Sampler = (pid, options) => sampleFootprint(pid, options);

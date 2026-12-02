@@ -4,7 +4,13 @@ import type { BenchRecord, HostReport, MemorySeries, ParityReport } from '@memfi
 import { defaultClock, joinUrl, type Clock } from '../client/index.ts';
 import { cachePhase, type CachePhase, type CacheReport } from '../phases/cache/index.ts';
 import { parityPhase, type ParityPhase } from '../phases/parity/index.ts';
-import { validityPhase, type ValidityPhase } from '../phases/validity/index.ts';
+import { acquireBenchLock, defaultLockPath } from '../lock/index.ts';
+import {
+  inRunReasons,
+  validityPhase,
+  withReasons,
+  type ValidityPhase,
+} from '../phases/validity/index.ts';
 import {
   buildRecord,
   deriveLabels,
@@ -15,7 +21,7 @@ import {
   type ModelInfo,
 } from '../record/index.ts';
 import { probeHost } from '@memfit/host-probe';
-import { DEFAULT_SAMPLE_INTERVAL_MS, fakeSampler, type Sampler } from '../sampling/index.ts';
+import { DEFAULT_SAMPLE_INTERVAL_MS, footprintSampler, type Sampler } from '../sampling/index.ts';
 import {
   fitsContext,
   runWorkload,
@@ -82,6 +88,10 @@ export type BenchCollaborators = {
   readonly cache: CachePhase;
   readonly parity: ParityPhase;
   readonly requestTimeoutMs: number;
+  /** `bench.lock` path (ADR 0002 §6); one bench run per machine. */
+  readonly lockPath: string;
+  /** Warnings that do not stop the run (stale lock taken over, waiting for the lock). */
+  readonly warn: (message: string) => void;
 };
 
 export type BenchRunOptions = {
@@ -102,13 +112,13 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
  * The real collaborators: recipes from `@memfit/recipes`, the host from `@memfit/host-probe`,
- * wall and monotonic clocks. The sampler is the fake until P0-05 wires `footprintSampler`.
+ * wall and monotonic clocks, the `footprint` CP6 sampler and `~/.memfit/bench.lock`.
  */
 export function defaultCollaborators(): BenchCollaborators {
   return {
     openEngine: (recipePath) => openRecipeEngine(recipePath),
     probeHost: () => probeHost(),
-    sampler: fakeSampler,
+    sampler: footprintSampler,
     sampleIntervalMs: DEFAULT_SAMPLE_INTERVAL_MS,
     now: defaultClock,
     timestamp: () => new Date().toISOString(),
@@ -121,7 +131,30 @@ export function defaultCollaborators(): BenchCollaborators {
     cache: cachePhase,
     parity: parityPhase,
     requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+    lockPath: defaultLockPath(homedir()),
+    warn: (message) => process.stderr.write(`memfit bench: ${message}\n`),
   };
+}
+
+/**
+ * Runs `memfit bench` under `bench.lock`: a second run waits (`flags.wait`) or fails with
+ * `BenchLockBusyError`. The lock is released when the run ends, however it ends.
+ */
+export async function runBench(
+  options: BenchRunOptions,
+  collaborators: BenchCollaborators,
+): Promise<BenchRun> {
+  const lock = await acquireBenchLock({
+    path: collaborators.lockPath,
+    wait: options.flags.wait === true,
+    onWarning: collaborators.warn,
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  });
+  try {
+    return await runLocked(options, collaborators);
+  } finally {
+    await lock.release();
+  }
 }
 
 /**
@@ -129,7 +162,7 @@ export function defaultCollaborators(): BenchCollaborators {
  * engine launch, sampler start, warm-up and repetitions, sampler stop, parity phase, engine
  * stop, then one sealed record written to `flags.out`.
  */
-export async function runBench(
+async function runLocked(
   options: BenchRunOptions,
   collaborators: BenchCollaborators,
 ): Promise<BenchRun> {
@@ -224,21 +257,18 @@ export async function runBench(
             cache: { state: cacheState, residencyBeforePct: null, method: 'none' },
             enforcement: { mode: 'unenforced', freeBytes },
           };
+    // In-run rule (ADR 0002 §2): swap delta 0 and pressure `normal` while sampling.
+    reasons.push(...inRunReasons(memory, host.swapUsedBytes));
     const validityReport =
-      validity.status === 'done' && reasons.length === 0
-        ? validity.report
-        : invalidValidity(
-            validity.status === 'done'
-              ? [...stringList(validity.report['reasons']), ...reasons]
-              : reasons,
-            {
-              acPower: host.power === 'ac',
-              thermal: host.thermal,
-              freeBytes,
-              swapStartBytes: host.swapUsedBytes,
-              loadAvg1,
-            },
-          );
+      validity.status === 'done'
+        ? withReasons(validity.report, reasons)
+        : invalidValidity(reasons, {
+            acPower: host.power === 'ac',
+            thermal: host.thermal,
+            freeBytes,
+            swapStartBytes: host.swapUsedBytes,
+            loadAvg1,
+          });
     const parityReport: ParityReport | undefined =
       parity?.status === 'done' ? parity.report : undefined;
 
@@ -271,10 +301,4 @@ export async function runBench(
     if (parity?.status === 'done') await parity.onSealed?.(record.id);
   }
   return { records, paths, skipped };
-}
-
-function stringList(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === 'string')
-    : [];
 }
