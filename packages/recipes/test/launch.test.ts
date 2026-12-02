@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Recipe } from '@memfit/contracts';
-import { launchRecipe, loadRecipe, probeVersion } from '../src/index.ts';
-import { FIXTURES, freePort, isAlive } from './helpers.ts';
+import { createEngineGuard, launchRecipe, loadRecipe, probeVersion } from '../src/index.ts';
+import { fakeGuardHost, FIXTURES, freePort, isAlive } from './helpers.ts';
 
 // AC3 uses this package's own fixture server (test/fixtures/health-server.mjs), launched as a
 // real child process through a fixture recipe, not packages/engine-fake.
@@ -93,6 +93,73 @@ describe('launchRecipe (AC3)', () => {
       ),
     ).rejects.toThrow(/launch aborted/);
     await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+  });
+});
+
+/** A guard host that really signals process groups, and only records a signal to itself. */
+const realGroupKills = () =>
+  fakeGuardHost({
+    onKill: (pid, signal) => {
+      if (pid < 0) process.kill(pid, signal);
+    },
+  });
+
+describe('launchRecipe under the engine guard', () => {
+  it('a healthy engine does not outlive an interrupted process', async () => {
+    const host = realGroupKills();
+    const guard = createEngineGuard(host);
+    const engine = await launchRecipe(
+      await fixture(),
+      { model: 'none', port: await freePort(), ctx: 4096 },
+      { cwd: FIXTURES, guard },
+    );
+    try {
+      expect(guard.size).toBe(1);
+      host.emit('SIGINT');
+      expect(await waitUntilGone(engine.pid)).toBe(true);
+      expect(host.kills).toEqual([
+        [-engine.pid, 'SIGKILL'],
+        [host.pid, 'SIGINT'],
+      ]);
+    } finally {
+      await engine.stop();
+    }
+    expect(guard.size).toBe(0);
+  });
+
+  it('an engine that is still starting does not outlive an interrupted process', async () => {
+    const host = realGroupKills();
+    const guard = createEngineGuard(host);
+    const port = await freePort();
+    const recipe = withLaunch(await fixture(), [
+      'node',
+      'health-server.mjs',
+      '--port',
+      '${port}',
+      '--never-ready',
+    ]);
+    setTimeout(() => host.emit('SIGTERM'), 300);
+    await expect(
+      launchRecipe(recipe, { model: 'none', port, ctx: 1 }, { cwd: FIXTURES, guard }),
+    ).rejects.toThrow(/exited before it was healthy \(signal SIGKILL\)/);
+    expect(host.kills.at(-1)).toEqual([host.pid, 'SIGTERM']);
+    expect(guard.size).toBe(0);
+    await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+  });
+
+  it('stops guarding once the engine is stopped', async () => {
+    const host = realGroupKills();
+    const guard = createEngineGuard(host);
+    const engine = await launchRecipe(
+      await fixture(),
+      { model: 'none', port: await freePort(), ctx: 4096 },
+      { cwd: FIXTURES, guard },
+    );
+    await engine.stop();
+    expect(guard.size).toBe(0);
+    expect(host.counts()).toEqual([0, 0, 0]);
+    host.emit('exit');
+    expect(host.kills).toEqual([]);
   });
 });
 

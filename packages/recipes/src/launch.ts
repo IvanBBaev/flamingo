@@ -1,12 +1,18 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { Recipe } from '@memfit/contracts';
 import { RecipeError, expandRecipe, type RecipeValues } from './expand.ts';
+import { engineGuard, type EngineGuard } from './guard.ts';
 
 export type LaunchOptions = {
   /** Aborting before the engine is healthy stops it and rejects. */
   signal?: AbortSignal;
   /** Working directory of the engine process (source builds use a relative argv[0]). */
   cwd?: string;
+  /**
+   * Ends the engine if this process is interrupted or exits while the engine still runs
+   * (default: the process-wide guard).
+   */
+  guard?: EngineGuard;
 };
 
 /** A running, healthy engine. `stop()` is idempotent and resolves once the process is gone. */
@@ -53,6 +59,9 @@ function makeStop(child: ChildProcess, exited: Promise<void>): () => Promise<voi
  * Spawns a recipe's launch argv (no shell) and waits until `health.path` answers
  * `health.readyStatus` on 127.0.0.1 within `health.timeoutMs`. On timeout, early exit or abort
  * the engine is stopped and the promise rejects with a `RecipeError`.
+ *
+ * From the spawn until the engine exits it is guarded: SIGINT, SIGTERM or the exit of this
+ * process ends it too, also while it is still loading the model.
  */
 export async function launchRecipe(
   recipe: Recipe,
@@ -70,6 +79,9 @@ export async function launchRecipe(
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });
+  // The engine has its own process group, so a Ctrl-C in the terminal does not reach it.
+  const unguard =
+    child.pid === undefined ? undefined : (options.guard ?? engineGuard).watch(child.pid);
   let output = '';
   const keep = (chunk: Buffer): void => {
     output = (output + chunk.toString('utf8')).slice(-OUTPUT_TAIL);
@@ -81,6 +93,7 @@ export async function launchRecipe(
   let spawnError: Error | undefined;
   const exited = new Promise<void>((resolve) => {
     child.once('exit', (code, signal) => {
+      unguard?.();
       exitInfo = signal === null ? `exit code ${code}` : `signal ${signal}`;
       resolve();
     });

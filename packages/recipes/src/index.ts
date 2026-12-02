@@ -9,6 +9,7 @@ export {
   type RecipeValues,
 } from './expand.ts';
 export { loadRecipe, validateRecipe } from './load.ts';
+export { createEngineGuard, engineGuard, type EngineGuard, type GuardHost } from './guard.ts';
 export { launchRecipe, type LaunchOptions, type LaunchedEngine } from './launch.ts';
 export { probeVersion, type ProbeOptions } from './probe.ts';
 export { checkAll } from './check.ts';
