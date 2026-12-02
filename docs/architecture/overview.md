@@ -100,8 +100,12 @@ Rules:
 3. Only `net` may open an outbound (non-loopback) connection. A lint rule bans `fetch`,
    `node:http(s).request` and `node:net.connect` to non-loopback hosts elsewhere; tests in
    `net` assert the allow-list.
-4. Only `footprint`, `host-probe`, `recipes`, `engine-llama`, `supervisor` and `bench` may
-   spawn processes, always with an argv array, never a shell string.
+4. Only these packages may spawn processes, always with an argv array, never a shell string:
+   `footprint`, `host-probe`, `recipes`, `engine-llama`, `supervisor` and `bench` (engines and
+   measurement tools); `gateway` and `connect`, only for the macOS `security` CLI that stores
+   the token in the Keychain ([ADR 0004](adr/0004-local-listener-security.md)); and
+   `research/k2-eval` (its arms and the task tests). ESLint enforces the list; which binary a
+   package starts is a review rule.
 
 ## 4. Repository layout
 
@@ -120,7 +124,7 @@ docs/decisions/           K1 / K2 gate decision records
 docs/results/phase0/      Phase 0 experiment reports
 scripts/gate.sh           the per-merge gate
 packaging/homebrew/       formula template and release scripts
-.github/workflows/        ci.yml, results.yml, nightly-compat.yml, release.yml
+.github/workflows/        ci.yml, results.yml, nightly-compat.yml, release.yml, pages.yml
 ```
 
 User data lives in `~/.memfit/` (`models/`, `run/`, `bench.lock`, `config.json`, `logs/`).
