@@ -1,0 +1,12 @@
+[
+  {
+    "name": "search_orders",
+    "arguments": {
+      "status": "refunded",
+      "created_from": "2027-02-01",
+      "created_before": "2027-03-01",
+      "min_total_cents": 5001,
+      "sort": "total_desc"
+    }
+  }
+]

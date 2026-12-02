@@ -1,0 +1,1 @@
+[{ "name": "set_log_level", "arguments": { "service": "auth", "level": "error" } }]

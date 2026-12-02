@@ -1,0 +1,6 @@
+[
+  {
+    "name": "schedule_maintenance",
+    "arguments": { "start": "2027-03-14T20:45:00Z", "duration_minutes": 165 }
+  }
+]

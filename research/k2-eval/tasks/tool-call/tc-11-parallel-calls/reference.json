@@ -1,0 +1,4 @@
+[
+  { "name": "read_file", "arguments": { "path": "packages/api/package.json" } },
+  { "name": "run_tests", "arguments": { "path": "packages/api" } }
+]

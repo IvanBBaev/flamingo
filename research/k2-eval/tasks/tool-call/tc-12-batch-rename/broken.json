@@ -1,0 +1,13 @@
+[
+  {
+    "name": "rename_symbols",
+    "arguments": {
+      "file": "src/cart.ts",
+      "renames": [{ "from": "getTotal", "to": "computeTotal" }]
+    }
+  },
+  {
+    "name": "rename_symbols",
+    "arguments": { "file": "src/cart.ts", "renames": [{ "from": "cartItems", "to": "lineItems" }] }
+  }
+]

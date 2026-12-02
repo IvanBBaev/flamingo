@@ -1,0 +1,6 @@
+[
+  {
+    "name": "set_autoscaling",
+    "arguments": { "service": "search", "min_replicas": 2, "max_replicas": 8 }
+  }
+]

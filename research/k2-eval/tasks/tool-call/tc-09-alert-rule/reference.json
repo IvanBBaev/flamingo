@@ -1,0 +1,12 @@
+[
+  {
+    "name": "create_alert_rule",
+    "arguments": {
+      "name": "search-latency-high",
+      "metric": "search.latency.p95_ms",
+      "condition": { "threshold": 90, "operator": ">=" },
+      "window_minutes": 10,
+      "notify": ["ops@example.com", "#oncall-search"]
+    }
+  }
+]

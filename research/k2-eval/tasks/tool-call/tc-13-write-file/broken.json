@@ -1,0 +1,6 @@
+[
+  {
+    "name": "write_file",
+    "arguments": { "path": ".gitattributes", "content": "* text=auto eol=lf\n*.png binary" }
+  }
+]
