@@ -120,7 +120,8 @@ export function createBallastRegistry(options: RegistryOptions = {}): BallastReg
       attach();
       return {
         setGroup(pgid) {
-          entry.pgid = pgid;
+          // 0 and 1 are not a ballast: a kill of -1 would reach every process of the user.
+          entry.pgid = pgid !== null && Number.isSafeInteger(pgid) && pgid > 1 ? pgid : null;
         },
         track(work) {
           entry.work.add(work);

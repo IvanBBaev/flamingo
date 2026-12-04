@@ -122,4 +122,16 @@ describe('ballast registry', () => {
     expect(() => host.emit('exit')).not.toThrow();
     expect(controller.signal.aborted).toBe(false);
   });
+
+  it('never signals process group 0 or 1, or a non-integer group', () => {
+    const host = fakeHost();
+    const unlinked: string[] = [];
+    const registry = createBallastRegistry({ host, unlink: (path) => unlinked.push(path) });
+    for (const [index, pgid] of [0, 1, -5, Number.NaN, 2.5].entries()) {
+      registry.register(`/run/bad-${index}.gguf`, new AbortController()).setGroup(pgid);
+    }
+    host.emit('exit');
+    expect(host.kills).toEqual([]);
+    expect(unlinked).toHaveLength(5);
+  });
 });
