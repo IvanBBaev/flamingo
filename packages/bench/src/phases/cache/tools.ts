@@ -47,10 +47,17 @@ export function ballastRecipe(base: Recipe, llamaServer: string): Recipe {
   };
 }
 
-/** Candidate paths of the llama.cpp recipe: beside `--recipe`, then the repository's `recipes/`. */
-export function ballastRecipeCandidates(recipeFlag: string | undefined): string[] {
-  const repoRecipes = fileURLToPath(new URL('../../../../../recipes/', import.meta.url));
-  const candidates = [join(repoRecipes, BALLAST_RECIPE_FILE)];
+/**
+ * Candidate paths of the llama.cpp recipe: beside `--recipe`, then the repository's `recipes/`,
+ * seen from the source file and from the bundle (`dist/memfit.mjs`).
+ */
+export function ballastRecipeCandidates(
+  recipeFlag: string | undefined,
+  moduleUrl: string = import.meta.url,
+): string[] {
+  const candidates = ['../../../../../recipes/', '../recipes/'].map((dir) =>
+    join(fileURLToPath(new URL(dir, moduleUrl)), BALLAST_RECIPE_FILE),
+  );
   if (recipeFlag !== undefined) {
     candidates.unshift(join(dirname(resolve(recipeFlag)), BALLAST_RECIPE_FILE));
   }
