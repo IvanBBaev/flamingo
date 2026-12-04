@@ -44,9 +44,13 @@ export function parseVmStat(text: string): VmStat | null {
   return { pageSize: size, compressedBytes: Number(occupied[1]) * size };
 }
 
-/** Resident bytes of the file(s) from `vmtouch <file>` output; `null` if absent. */
+/**
+ * Resident bytes of the file(s) from `vmtouch <file>` output. `null` when the line is missing or
+ * reports no pages at all (`0/0`): vmtouch then skipped the file (above its `-m` limit, or not a
+ * regular file), and 0 resident bytes would silently lower the CP6 peak.
+ */
 export function parseVmtouch(text: string, pageSize: number): number | null {
   const match = /Resident Pages:\s*(\d+)\/(\d+)/.exec(text);
-  if (match === null) return null;
+  if (match === null || Number(match[2]) === 0) return null;
   return Number(match[1]) * pageSize;
 }

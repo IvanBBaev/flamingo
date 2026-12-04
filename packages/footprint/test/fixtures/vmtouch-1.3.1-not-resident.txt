@@ -1,0 +1,4 @@
+           Files: 1
+     Directories: 0
+  Resident Pages: 0/67591  0/1G  0%
+         Elapsed: 0.021603 seconds

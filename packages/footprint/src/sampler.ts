@@ -14,6 +14,9 @@ import {
 } from './run.ts';
 import { buildSeries, joinSamples, type FootprintPoint, type SystemTick } from './series.ts';
 
+/** vmtouch skips files above its `-m` limit; raise it far above any model file. */
+const VMTOUCH_MAX_FILE = '1024G';
+
 /** Absolute paths of the Apple tools (ADR 0002 §5); `vmtouch` comes from Homebrew. */
 export const TOOL_PATHS = {
   footprint: '/usr/bin/footprint',
@@ -156,7 +159,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
       tools.run(TOOL_PATHS.sysctl, ['-n', 'kern.memorystatus_vm_pressure_level']),
       tools.run(TOOL_PATHS.vmStat, []),
       residencyOk && vmtouch !== null && options.modelFile !== undefined
-        ? tools.run(vmtouch, [options.modelFile])
+        ? tools.run(vmtouch, ['-m', VMTOUCH_MAX_FILE, options.modelFile])
         : Promise.resolve<RunResult | null>(null),
       recorder === null
         ? pollFootprint(tools, pids, currentSource)

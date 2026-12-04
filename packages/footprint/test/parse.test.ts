@@ -129,8 +129,16 @@ describe('system parsers', () => {
     expect(parseVmStat('Pages free: 1.')).toBeNull();
   });
 
-  it('reads resident pages from vmtouch (synthetic fixture, vmtouch is not installed here)', () => {
+  it('reads resident pages from vmtouch (synthetic fixture)', () => {
     expect(parseVmtouch(fixture('vmtouch-synthetic.txt'), 16384)).toBe(348 * 16384);
     expect(parseVmtouch('vmtouch: no such file', 16384)).toBeNull();
+  });
+
+  it('reads real vmtouch 1.3.1 output of a non-resident 1.1 GB file as 0 bytes', () => {
+    expect(parseVmtouch(fixture('vmtouch-1.3.1-not-resident.txt'), 16384)).toBe(0);
+  });
+
+  it('treats 0/0 pages (file skipped by vmtouch) as unknown, not as 0 bytes', () => {
+    expect(parseVmtouch('  Resident Pages: 0/0  0/0  0%\n', 16384)).toBeNull();
   });
 });

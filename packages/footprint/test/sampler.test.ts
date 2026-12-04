@@ -226,6 +226,8 @@ describe('AC2: fallbacks are labelled and never throw', () => {
     expect(series.samples[0]?.modelResidentBytes).toBe(348 * 16384);
     expect(series.peakCp6Bytes).toBe(631194464 + 26935728 + 1065200 + 348 * 16384);
     expect(calls.find((c) => c.file === '/opt/homebrew/bin/vmtouch')?.args).toEqual([
+      '-m',
+      '1024G',
       '/models/m.gguf',
     ]);
   });
