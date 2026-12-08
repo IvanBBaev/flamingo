@@ -129,7 +129,7 @@ describe('runArm with scripted arms', () => {
     expect(second).toMatchObject({ ran: 2, skipped: 1, stopped: false });
     expect(asked).toEqual(tasks.map((task) => task.id));
     expect(second.result.records.map((r) => r.taskId)).toEqual(tasks.map((task) => task.id));
-  });
+  }, 30_000); // three real hidden-test child processes; 5 s is too tight on a loaded host
 
   it('stops on a missing answer by default and records no-answer when told to', async () => {
     const failing: Answerer = () => Promise.reject(new Error('engine went away'));

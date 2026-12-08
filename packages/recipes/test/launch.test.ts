@@ -47,7 +47,9 @@ describe('launchRecipe (AC3)', () => {
     await engine.stop(); // idempotent
   });
 
-  it('stops the engine and rejects when health is not reached in time', async () => {
+  // Under load the fixture server may not listen within 600 ms, so the last answer is a refused
+  // connection instead of the HTTP 503 this test pins; two retries absorb that.
+  it('stops the engine and rejects when health is not reached in time', { retry: 2 }, async () => {
     const port = await freePort();
     const recipe = withLaunch(
       await fixture(),

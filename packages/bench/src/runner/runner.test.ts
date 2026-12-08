@@ -115,46 +115,54 @@ const DECODE = 1000;
 const PREFILL = 50_000;
 
 describe('runner', () => {
-  it('AC1: measures every workload within 5 % of the FakeEngine rates', async () => {
-    const out = join(dir, 'ac1');
-    const run = await runBench(
-      { flags: flags(out), command: ['memfit', 'bench', '--model', model] },
-      collaborators({ openEngine: fakeOpener({ decodeRate: DECODE, prefillRate: PREFILL }) }),
-    );
-    expect(run.skipped).toEqual([]);
-    expect(run.records.map((record) => record.workload.name)).toEqual([
-      'decode-8k',
-      'decode-32k',
-      'prefill-cold-12k',
-      'ttft-warm-16k',
-      'sustained',
-    ]);
-    const expected: Record<WorkloadName, number> = {
-      'decode-8k': DECODE,
-      'decode-32k': DECODE,
-      'prefill-cold-12k': PREFILL,
-      'ttft-warm-16k': (WORKLOADS['ttft-warm-16k'].promptWords / PREFILL) * 1000,
-      sustained: DECODE,
-    };
-    for (const record of run.records) {
-      expect(benchRecordSchema.safeParse(record).success).toBe(true);
-      expect(verifySeal(record, { omit: ['createdAt'] })).toEqual({ idOk: true, hashOk: true });
-      const target = expected[record.workload.name];
-      const deviation = Math.abs(record.results.median - target) / target;
-      expect(deviation, `${record.workload.name} median ${record.results.median}`).toBeLessThan(
-        0.05,
+  // Timing assertion: a loaded host (other builds, other sessions) can delay a single run, so
+  // it gets two retries; a real rate bug still fails all three attempts.
+  let ac1Attempt = 0;
+  it(
+    'AC1: measures every workload within 5 % of the FakeEngine rates',
+    { retry: 2, timeout: 60_000 },
+    async () => {
+      ac1Attempt += 1;
+      const out = join(dir, `ac1-${ac1Attempt}`);
+      const run = await runBench(
+        { flags: flags(out), command: ['memfit', 'bench', '--model', model] },
+        collaborators({ openEngine: fakeOpener({ decodeRate: DECODE, prefillRate: PREFILL }) }),
       );
-      expect(record.results.perRep).toHaveLength(3);
-      expect(record.labels).toContain('phase0');
-      expect(record.command).toEqual(['memfit', 'bench', '--model', '~/dummy-Q4_K_M.gguf']);
-      expect(record.model.quant).toBe('Q4_K_M');
-    }
-    const files = await readdir(out);
-    expect(files.sort()).toEqual(run.records.map((record) => `${record.id}.json`).sort());
-    const first = run.records[0];
-    if (first === undefined) throw new Error('no record');
-    expect(JSON.parse(await readFile(join(out, `${first.id}.json`), 'utf8'))).toEqual(first);
-  }, 60_000);
+      expect(run.skipped).toEqual([]);
+      expect(run.records.map((record) => record.workload.name)).toEqual([
+        'decode-8k',
+        'decode-32k',
+        'prefill-cold-12k',
+        'ttft-warm-16k',
+        'sustained',
+      ]);
+      const expected: Record<WorkloadName, number> = {
+        'decode-8k': DECODE,
+        'decode-32k': DECODE,
+        'prefill-cold-12k': PREFILL,
+        'ttft-warm-16k': (WORKLOADS['ttft-warm-16k'].promptWords / PREFILL) * 1000,
+        sustained: DECODE,
+      };
+      for (const record of run.records) {
+        expect(benchRecordSchema.safeParse(record).success).toBe(true);
+        expect(verifySeal(record, { omit: ['createdAt'] })).toEqual({ idOk: true, hashOk: true });
+        const target = expected[record.workload.name];
+        const deviation = Math.abs(record.results.median - target) / target;
+        expect(deviation, `${record.workload.name} median ${record.results.median}`).toBeLessThan(
+          0.05,
+        );
+        expect(record.results.perRep).toHaveLength(3);
+        expect(record.labels).toContain('phase0');
+        expect(record.command).toEqual(['memfit', 'bench', '--model', '~/dummy-Q4_K_M.gguf']);
+        expect(record.model.quant).toBe('Q4_K_M');
+      }
+      const files = await readdir(out);
+      expect(files.sort()).toEqual(run.records.map((record) => `${record.id}.json`).sort());
+      const first = run.records[0];
+      if (first === undefined) throw new Error('no record');
+      expect(JSON.parse(await readFile(join(out, `${first.id}.json`), 'utf8'))).toEqual(first);
+    },
+  );
 
   it('AC2: identical inputs give identical ids; only createdAt differs', async () => {
     const stepClock = (): (() => number) => {

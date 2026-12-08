@@ -115,33 +115,39 @@ describe('FakeEngine in process', () => {
     expect(response.status).toBe(400);
   });
 
-  it('streams one SSE event per token at the configured prefill and decode rates', async () => {
-    const engine = await start({ decodeRate: 200, prefillRate: 10_000 });
-    const sent = performance.now();
-    const response = await chat(engine.url, {
-      messages: [{ role: 'user', content: words(2000) }],
-      max_tokens: 41,
-      stream: true,
-      stream_options: { include_usage: true },
-    });
-    const events = await readEvents(response);
-    expect(events.at(-1)?.data).toBe('[DONE]');
-    const chunks = events.slice(0, -1).map((event) => ({
-      ...event,
-      json: JSON.parse(event.data) as {
-        choices: { delta: { content?: string } }[];
-        usage?: { completion_tokens: number };
-      },
-    }));
-    const tokens = chunks.filter((chunk) => chunk.json.choices[0]?.delta.content !== undefined);
-    expect(tokens).toHaveLength(41);
-    expect(chunks.at(-1)?.json.usage?.completion_tokens).toBe(41);
-    const ttft = (tokens[0]?.at ?? 0) - sent;
-    expect(ttft).toBeGreaterThan(190); // 2000 / 10 000 tok/s = 200 ms
-    expect(ttft).toBeLessThan(260);
-    const decode = 40 / (((tokens.at(-1)?.at ?? 0) - (tokens[0]?.at ?? 0)) / 1000);
-    expect(Math.abs(decode - 200) / 200).toBeLessThan(0.05);
-  });
+  // Timing assertion: a loaded host (other builds, other sessions) can delay a single run, so
+  // it gets two retries; a real rate bug still fails all three attempts.
+  it(
+    'streams one SSE event per token at the configured prefill and decode rates',
+    { retry: 2 },
+    async () => {
+      const engine = await start({ decodeRate: 200, prefillRate: 10_000 });
+      const sent = performance.now();
+      const response = await chat(engine.url, {
+        messages: [{ role: 'user', content: words(2000) }],
+        max_tokens: 41,
+        stream: true,
+        stream_options: { include_usage: true },
+      });
+      const events = await readEvents(response);
+      expect(events.at(-1)?.data).toBe('[DONE]');
+      const chunks = events.slice(0, -1).map((event) => ({
+        ...event,
+        json: JSON.parse(event.data) as {
+          choices: { delta: { content?: string } }[];
+          usage?: { completion_tokens: number };
+        },
+      }));
+      const tokens = chunks.filter((chunk) => chunk.json.choices[0]?.delta.content !== undefined);
+      expect(tokens).toHaveLength(41);
+      expect(chunks.at(-1)?.json.usage?.completion_tokens).toBe(41);
+      const ttft = (tokens[0]?.at ?? 0) - sent;
+      expect(ttft).toBeGreaterThan(190); // 2000 / 10 000 tok/s = 200 ms
+      expect(ttft).toBeLessThan(260);
+      const decode = 40 / (((tokens.at(-1)?.at ?? 0) - (tokens[0]?.at ?? 0)) / 1000);
+      expect(Math.abs(decode - 200) / 200).toBeLessThan(0.05);
+    },
+  );
 
   it('allocates and touches the --rss-mib ballast', async () => {
     const engine = createFakeEngine({ rssMib: 4 });

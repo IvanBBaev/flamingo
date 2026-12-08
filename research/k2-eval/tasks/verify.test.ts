@@ -110,8 +110,10 @@ describe('K2 hidden tests have teeth', () => {
       { task, which: 'reference' as const },
       { task, which: 'broken' as const },
     ]);
+    // Teeth, not speed: a loaded host can push a reference past its own time limit, so the
+    // limit is widened here (the runner's timeout itself is pinned by the guard tests below).
     const results = await pool(jobs, Math.max(2, availableParallelism()), (job) =>
-      runHiddenTest(job.task, job.task[job.which]),
+      runHiddenTest(job.task, job.task[job.which], { timeLimitMs: job.task.timeLimitMs * 4 }),
     );
     jobs.forEach((job, index) => {
       const entry = runs.get(job.task.id) ?? ({} as { reference: RunResult; broken: RunResult });
