@@ -21,11 +21,11 @@
 | | |
 |---|---|
 | Release target | `v0.1.0 — public bench + plan launch` (current version: none, pre-code) |
-| Progress | **39.1 %** — 72 h of 184 h earned |
-| Remaining | **112 h** Opus 5.5 (108 h agent-ready once dependencies clear, 4 h blocked on the owner) |
+| Progress | **33.5 %** — 72 h of 215 h earned |
+| Remaining | **143 h** Opus 5.5 (139 h agent-ready once dependencies clear, 4 h blocked on the owner) |
 | Blocked by | launch go-ahead (W2-02); P0-08 / P0-09 need the owner at the Mac (D4 given for X1–X3) |
 | Calibration | Estimates from [mvp-features.md §2](mvp-features.md) (per-feature Opus 5.5 h); P0-01 (8 h) is done, its actual time was not measured (two sessions); P0-03 (8 h) took about 9 minutes, P0-02 (12 h) about 14 minutes and P0-04 (17 h) about 23 minutes of one session each, so agent-only stories run roughly 30 to 50 times faster than estimated; the estimates are kept as relative weights, because rescaling only the open rows would lift the percentage with no work done; P0-08, P0-09 and W2-02 are bound by machine and owner time, not by agent speed |
-| Updated | 2026-12-02 at `8918d95` |
+| Updated | 2026-12-08 at `7877c80` |
 
 | ID | Item | Source | Status | Est h | Depends on |
 |---|---|---|---|---|---|
@@ -37,11 +37,16 @@
 | P0-06 | Cache states, eviction and ballast (F04) | mvp-features F04 | `done` | 8 | P0-02, P0-03, P0-04 |
 | P0-07 | Parity column (F05) | mvp-features F05 | `done` | 10 | P0-04 |
 | P0-08 | X1 measurement calibration on the owner's Mac | mvp-features §3 X1 | `open` | 3 | P0-05, P0-06 |
-| P0-09 | X2 K1 engine gate + X3 parity runs (12–16 machine h) | mvp-features §3 X2, X3 | `open` | 7 | P0-07, P0-08 |
+| P0-09 | X2 K1 engine gate + X3 parity runs (12–16 machine h) | mvp-features §3 X2, X3 | `open` | 7 | P0-07, P0-08, P0-21 |
 | P0-15 | K1 decision record | joint session K1 | `open` | 2 | P0-09 |
 | P0-16 | X6 upstream report draft (local-only) | mvp-features §3 X6 | `open` | 1 | P0-09 |
+| P0-18 | Run evidence: in-run thermal, settle wait before each workload, engine start and workload timings | owner addition 2026-12-08; ADR 0002 §2 | `open` | 3 | P0-05, P0-06, P0-07 |
+| P0-19 | `bench --dry-run`: pre-flight verdict, ballast size and time estimate without an engine | owner addition 2026-12-08; improvement I-6 | `open` | 2 | P0-18 |
+| P0-20 | `bench --matrix`: serial cells with resume, session A/A and canary; `--cap-mib`, `--workload` | owner addition 2026-12-08; improvement I-6 | `open` | 8 | P0-19 |
+| P0-21 | `bench --report` / `--compare`: Markdown tables, K1 table and deltas from records | owner addition 2026-12-08; REL-F8 | `open` | 4 | P0-20 |
 | W0-02 | Owner: accept ADRs, choose the name (D3), confirm the licence; rename if needed | ADR 0001–0009 | done | 1 | — |
-| W0-01 | Contracts v1 freeze | data-contracts §1 | `open` | 6 | P0-15, W0-02 |
+| W0-01 | Contracts v1 freeze | data-contracts §1 | `open` | 6 | P0-15, W0-02, W0-03 |
+| W0-03 | ADR 0003 amendment: `plan/1` ranks one model file | owner addition 2026-12-08; synthesis S-6 | `open` | 1 | — |
 | W1-01 | Bench migration to contracts v1 | data-contracts §1 | `open` | 4 | W0-01 |
 | W1-02 | `engine-llama` + FakeEngine lifecycle (F18) | mvp-features F18 | `open` | 10 | W0-01 |
 | W1-03 | `doctor` (F08) | mvp-features F08 | `open` | 3 | W0-01 |
@@ -55,8 +60,11 @@
 | W1-11 | Results site (F10) | mvp-features F10 | `open` | 10 | W1-10 |
 | W1-12 | Method and dispute document (F11) | mvp-features F11 | `open` | 4 | W0-01 |
 | W1-13 | Nightly engine compatibility job | ADR 0005 §3 | `open` | 3 | W1-02 |
-| W2-01 | Homebrew tap and release pipeline (F17) | mvp-features F17 | `open` | 8 | W1-01, W1-03, W1-05, W1-08, W1-09 |
-| W2-02 | Launch measurements and results page go-live | joint session launch gate | `blocked-owner` | 4 | W2-01, W1-11, W1-12 |
+| W1-14 | `bench --smoke`: recipe self-test for engine authors | owner addition 2026-12-08; ADR 0008 §5 | `open` | 3 | W1-01 |
+| W1-15 | `bench --reproduce <row>`: repeat a published row and write a `community` row | owner addition 2026-12-08; joint session K3 | `open` | 6 | W1-10, W1-14 |
+| W1-16 | Site: memory chart per row, wanted rows, engine-version trend | owner addition 2026-12-08; GTM-F5 | `open` | 4 | W1-08, W1-11 |
+| W2-01 | Homebrew tap and release pipeline (F17) | mvp-features F17 | `open` | 8 | W1-01, W1-03, W1-05, W1-08, W1-09, W1-15 |
+| W2-02 | Launch measurements and results page go-live | joint session launch gate | `blocked-owner` | 4 | W2-01, W1-11, W1-12, W1-16 |
 
 ### History
 - 2026-11-28 `a5b007f` — 0 %, 184 h left (first run; 28 items from mvp-features.md and the architecture docs; post-launch track kept outside the release table)
@@ -66,6 +74,7 @@
 - 2026-12-02 `2c26f88` — 15.8 %, 155 h left (+6.6 pp; P0-02 done: footprint sampler and host-probe hardware / memory subset merged, gate green, real-tool check within 0.7 % of `footprint <pid>`; no re-estimates)
 - 2026-12-02 `dcfacb8` — 25 %, 138 h left (+9.2 pp; P0-04 done: bench runner, sealed bench record and minimal FakeEngine merged, gate green with 178 tests, medians within about 2 % of FakeEngine's scripted rates; P0-05, P0-06, P0-07 and P0-11 are unblocked; no re-estimates: the three timed stories ran 30 to 50 times under their estimates, which stay as relative weights)
 - 2026-12-02 `8918d95` — 39.1 %, 112 h left (+14.1 pp; P0-05, P0-06 and P0-07 done: run validity with `bench.lock` and the real sampler, cache states with the `--enforced` ballast, and the parity column are merged, gate green with 450 tests; the cache and ballast paths ran only against fakes, real `vmtouch` and `llama-server --mlock` are first exercised in P0-08; post-launch P0-11 is merged too, outside this table; next are the owner-run P0-08 and P0-09; no re-estimates)
+- 2026-12-08 `7877c80` — 33.5 %, 143 h left (−5.6 pp; scope growth by owner decision, no status change: +31 h in eight new rows, P0-18 to P0-21 (bench run evidence, `--dry-run`, `--matrix`, `--report` / `--compare`), W0-03 (ADR 0003 amendment) and W1-14 to W1-16 (`--smoke`, `--reproduce`, site chart / wanted rows / trend); P0-09 now also waits for P0-21, W0-01 for W0-03, W2-01 for W1-15 and W2-02 for W1-16; post-launch W2-06 added outside this table; no re-estimates)
 <!-- release-progress:end -->
 
 ## 1. Post-launch track (target v0.2.0: K2 + supervised run path)
