@@ -1,10 +1,11 @@
 # Roadmap — `memfit` v0.1.0 and the post-launch track
 
-> **TL;DR.** 28 stories lead to the v0.1.0 launch (public `bench` + `plan`, 184 Opus 5.5
-> hours) and 7 more form the post-launch track (`run` / `serve` / `connect`, gated by K2).
-> One serial skeleton story (P0-01) pre-creates every shared file, so up to four sessions can
-> then work in parallel without touching the same file. Measurements on the Mac are serial
-> and need the owner's go-ahead (D4). The critical path is about 79 h plus machine time.
+> **TL;DR.** 36 stories lead to the v0.1.0 launch (public `bench` + `plan`, 215 Opus 5.5
+> hours) and 8 more form the post-launch track (`run` / `serve` / `connect`, gated by K2, and
+> a quality-aware `plan/2`). One serial skeleton story (P0-01) pre-creates every shared file,
+> so up to four sessions can then work in parallel without touching the same file.
+> Measurements on the Mac are serial and need the owner's go-ahead (D4). The critical path is
+> about 96 h plus machine time.
 >
 > Name `memfit` (D3, decided in W0-02). Architecture: [docs/architecture/](../architecture/README.md).
 > Features: [mvp-features.md](mvp-features.md). Build protocol:
@@ -82,6 +83,7 @@ the machine is free.
 | W2-03 | Supervisor, `run` / `serve` (F19 part 2) | mvp-features F19 | `open` | 10 | P0-17, W1-02, W1-05, W1-06 |
 | W2-04 | `connect <agent>` (F20) | mvp-features F20 | `open` | 10 | W2-03 |
 | W2-05 | K3 tracking record | joint session K3 | `blocked-owner` | 1 | W2-02 |
+| W2-06 | Quality rows and `plan/2` (ranking across models) | owner addition 2026-12-08; synthesis S-6 | `open` | 6 | P0-17, W1-05, W1-10 |
 
 **Conditional (not rows yet):**
 
@@ -102,18 +104,20 @@ At most **four** sessions at once. Measurement stories run one at a time, under
 | 1 | P0-01 | Alone. Everything else waits for it. |
 | 2 | P0-02 · P0-03 · P0-04 · P0-12 | Four independent lanes. |
 | 3 | P0-05 · P0-06 · P0-07 · P0-11 | Each owns one bench phase directory. |
-| 4 | Owner: P0-08 → P0-09 (W0-02 at any time) | Serial on the Mac; needs D4. |
+| 3a | P0-18 → P0-19 → P0-20 → P0-21 · W0-03 | The four P0 stories share one lane and run in this order: each edits `packages/bench`. Agent-only; not while a measurement runs on the Mac. |
+| 4 | Owner: P0-08 → P0-09 (W0-02 at any time) | Serial on the Mac; needs D4. P0-09 waits for P0-21. |
 | 5 | P0-15 · P0-16 | Short; can share a step. |
 | 6 | W0-01 | Alone (edits the contracts index, a hot file). |
 | 7 | W1-01 · W1-02 · W1-04 · W1-10 | |
 | 8 | W1-03 · W1-06 · W1-07 · W1-12 | |
-| 9 | W1-05 · W1-08 · W1-11 · W1-13 | |
-| 10 | W1-09 | Remaining lanes free for post-launch P0-13 / P0-17. |
+| 9 | W1-05 · W1-08 · W1-11 · W1-14 | |
+| 10 | W1-09 · W1-13 · W1-15 · W1-16 | Post-launch P0-13 / P0-17 take a lane when one is free. |
 | 11 | W2-01 → W2-02 | W2-02 is owner-led. |
 
-**Critical path (≈ 79 h + machine time):**
-P0-01 (8) → P0-04 (17) → P0-05 / P0-06 (8) → P0-08 (3) → P0-09 (7, + 12–16 machine h) →
-P0-15 (2) → W0-01 (6) → W1-04 (6) → W1-05 (10) → W2-01 (8) → W2-02 (4).
+**Critical path (≈ 96 h + machine time):**
+P0-01 (8) → P0-04 (17) → P0-07 (10) → P0-18 (3) → P0-19 (2) → P0-20 (8) → P0-21 (4) →
+P0-09 (7, + 12–16 machine h) → P0-15 (2) → W0-01 (6) → W1-07 (3) → W1-08 (8) → W1-09 (6) →
+W2-01 (8) → W2-02 (4). The W1-04 → W1-05 route is one hour shorter.
 
 The long pole is not code: it is D4 and the machine hours of P0-09. Until the owner gives D4,
 only steps 1–3 and the post-launch harness stories can move.
@@ -128,6 +132,10 @@ only steps 1–3 and the post-launch harness stories can move.
 - `scripts/gate.sh`;
 - `apps/cli/src/registry.ts`, `packages/contracts/src/index.ts`;
 - every `packages/*/package.json` and `apps/*/package.json` (dependencies are fixed by P0-01).
+
+One planned exception after the freeze: W2-06 adds a contract, so it is the dedicated serial
+contract story that [data-contracts §1](../architecture/data-contracts.md) asks for. It runs
+alone and may edit `packages/contracts/src/index.ts`.
 
 This roadmap file is shared too, but a story changes **only its own status cell** (see §4).
 
@@ -147,8 +155,13 @@ This roadmap file is shared too, but a story changes **only its own status cell*
 | P0-09 | `docs/results/phase0/{x2-k1,x3-parity}.md`; `results/rows/**` (rows labelled `phase0`) |
 | P0-15 | `docs/decisions/k1.md` |
 | P0-16 | `docs/ai/upstream-x6.md` (local-only, in the main checkout) |
+| P0-18 | `packages/bench/**`; `packages/host-probe/src/hardware/**`; contracts `validity.ts`, `bench-record.ts` |
+| P0-19 | `packages/bench/**`; `apps/cli/src/commands/bench.ts` |
+| P0-20 | `packages/bench/**`; `apps/cli/src/commands/bench.ts` |
+| P0-21 | `packages/bench/**`; `apps/cli/src/commands/bench.ts` |
 | W0-02 | ADR status lines; name change across the repo if D3 ≠ `memfit`; `LICENSE` if the licence changes |
 | W0-01 | `packages/contracts/**` (all files); hot files if a dependency is missing |
+| W0-03 | `docs/architecture/adr/0003-neutral-ranking-rule.md`; `docs/architecture/data-contracts.md` §3.6 |
 | W1-01 | `packages/bench/**`; `apps/cli/src/commands/bench.ts` |
 | W1-02 | `packages/engine-llama/**`; `packages/engine-fake/**` |
 | W1-03 | `packages/host-probe/src/{engines,doctor}/**`, `packages/host-probe/src/index.ts`; `apps/cli/src/commands/doctor.ts` |
@@ -162,6 +175,9 @@ This roadmap file is shared too, but a story changes **only its own status cell*
 | W1-11 | `apps/site/**` |
 | W1-12 | `docs/method.md` |
 | W1-13 | `scripts/nightly-compat.mjs` (body only); `packages/engine-llama/test/contract/**` |
+| W1-14 | `packages/bench/**`; `apps/cli/src/commands/bench.ts` |
+| W1-15 | `packages/bench/**`; `apps/cli/src/commands/bench.ts` |
+| W1-16 | `apps/site/**` |
 | W2-01 | `packaging/homebrew/**`; `README.md`; `SECURITY.md`; `CHANGELOG.md` |
 | W2-02 | `results/rows/**` (launch rows); `docs/results/launch.md` |
 | P0-11 | `research/k2-eval/src/**` |
@@ -171,9 +187,11 @@ This roadmap file is shared too, but a story changes **only its own status cell*
 | W2-03 | `packages/supervisor/**`; `apps/cli/src/commands/{run,serve}.ts` |
 | W2-04 | `packages/connect/**`; `apps/cli/src/commands/connect.ts` |
 | W2-05 | `docs/decisions/k3.md` |
+| W2-06 | `docs/architecture/adr/0010-quality-in-plan.md`; `packages/contracts/**`; `packages/planner/**`; `packages/results/**`; `research/k2-eval/src/**`; `results/quality/**` |
 
 Stories that share a package (P0-02 / W1-03, P0-04..P0-07 / W1-01, P0-04 / W1-02,
-W1-08 / W1-09) are ordered by dependencies or split by subdirectory, so no two parallel
+W1-08 / W1-09, W1-11 / W1-16, and the bench chain P0-18 → P0-19 → P0-20 → P0-21 → W1-01 →
+W1-14 → W1-15) are ordered by dependencies or split by subdirectory, so no two parallel
 stories write the same file.
 
 ## 4. Session protocol
@@ -204,6 +222,7 @@ Every session follows [ADR 0009](../architecture/adr/0009-parallel-build-protoco
 | P0-13 | Approve the K2 downloads and the 30–40 machine hours |
 | W2-02 | Approve the launch numbers and the go-live; any post goes through `launch-marketing` and the owner's explicit yes |
 | W2-05 | Record stars, reproductions and maintainers at day 21 |
+| W2-06 | Accept or amend ADR 0010 before any code of the story is merged |
 
 When an owner action is done, the owner sets the row to `open` (session work remains) or
 `done` (nothing left).
@@ -404,12 +423,14 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### P0-09 — X2 K1 engine gate and X3 parity runs
 
-**Feature:** X2, X3 · **Wave:** P0 · **Est:** 7 h + 12–16 machine h · **Deps:** P0-07, P0-08 · owner-run
+**Feature:** X2, X3 · **Wave:** P0 · **Est:** 7 h + 12–16 machine h · **Deps:** P0-07, P0-08, P0-21 · owner-run
 
 - **Owns:** `docs/results/phase0/{x2-k1,x3-parity}.md`; `results/rows/**` (labelled `phase0`).
 - **Reads:** joint-session K1 definition; mvp-features §3.
 - **Build:** the five recipes, Qwen3.6-35B-A3B UD-Q4_K_M, 12 GB background load, cap ≤ 8.0 GiB,
-  8K / 32K decode, cold 12k prefill, parity; two days.
+  8K / 32K decode, cold 12k prefill, parity; two days. Each night is one `bench --matrix`
+  file (P0-20); the tables of both reports come from `bench --report --k1` and the
+  day-to-day check from `bench --compare` (P0-21).
 - **AC:** every K1 number with its row permalink; INVALID runs listed with reasons.
 - **Stop if:** downloads are not approved (D4).
 
@@ -435,6 +456,138 @@ Unless stated otherwise the gate is `pnpm gate`.
 - **AC:** the draft exists; nothing is posted anywhere.
 - **Stop if:** —
 
+### P0-18 — Run evidence: in-run thermal, settle wait and timings
+
+**Feature:** F03, F07 · **Wave:** P0 · **Est:** 3 h · **Deps:** P0-05, P0-06, P0-07
+
+- **Owns:** `packages/bench/**`; `packages/host-probe/src/hardware/**`; contracts `validity.ts`, `bench-record.ts`.
+- **Reads:** ADR 0002 §2; data-contracts §3.3, §3.4.
+- **Build:**
+  - Before each workload: probe the host again (power, thermal, swap) instead of reusing the
+    report taken at the start of the run, and wait for the 1-minute load to fall under
+    `maxLoadPerCore` (poll every 5 s, give up after 180 s; defaults until X1 confirms them),
+    so that the load of the previous workload is not counted as background load. Record the
+    wait as `validity.preflight.settleMs`.
+  - During the run: read the thermal state about once a second (`pmset -g therm`, an argv
+    spawn inside `host-probe`). Any state other than `nominal` → `INVALID` with the reason
+    `thermal in run: <state>`. Record `validity.inRun: { thermalWorst, thermalSamples }`.
+    The load during the run is not judged: it is the engine's own.
+  - `timing: { engineStartMs, workloadMs }` in the record: spawn to the first healthy
+    response, and first request sent to last response complete (warm-up included), both on
+    the runner's monotonic clock.
+  - No committed rows exist yet, so the new fields are required in v0, not optional.
+- **AC:**
+  1. A thermal fake that returns `warning-1` once during a run yields
+     `INVALID: thermal in run: warning-1`; an all-`nominal` run stays valid.
+  2. With a load fake that falls under the limit after two polls the workload starts and
+     `settleMs` is recorded; a load that never falls yields `INVALID: background load` after
+     the limit. Both use an injected clock, with no real waiting.
+  3. Two workloads in one run carry their own pre-flight host values (the injected probe
+     returns different swap on its second call).
+  4. With an injected clock, `timing.engineStartMs` and `timing.workloadMs` equal the clock
+     differences around the launch and the workload.
+- **Stop if:** a contract file other than `validity.ts` and `bench-record.ts` has to change.
+
+### P0-19 — `bench --dry-run`
+
+**Feature:** F03 · **Wave:** P0 · **Est:** 2 h · **Deps:** P0-18
+
+- **Owns:** `packages/bench/**`; `apps/cli/src/commands/bench.ts`.
+- **Reads:** ADR 0002 §2, §4; overview §2.1.
+- **Build:** `memfit bench … --dry-run` takes the same flags as a real run. It holds no
+  `bench.lock`, starts no engine and no ballast, evicts nothing and writes no record. It
+  prints:
+  - the pre-flight verdict with every reason, from the same `checkPreflight` a real run uses;
+  - the workloads that would run and the ones `--ctx` skips, each with its cache state and
+    the expanded engine argv;
+  - for `--enforced`: the ballast size (RAM − N − baseline) and the wire-limit check;
+  - whether the recipe's binary, `vmtouch` and `llama-server` are found, with versions;
+  - a time estimate per workload from `timing` of the newest matching record in `--out`
+    (same recipe, model and workload), or `unknown`.
+
+  `--json` prints the same as one JSON object. Exit 0 when a real run would start valid,
+  2 otherwise.
+- **AC:**
+  1. On a host fake with swap in use, `--dry-run` exits 2 and prints `swap in use at start`;
+     the engine, ballast and eviction fakes record zero calls and no file is written.
+  2. With `--enforced 8` on a 24 GiB host fake, the printed ballast size equals
+     `ballastBytes()` for the same inputs.
+  3. The text output is snapshot-tested and the `--json` output validates against a schema
+     in the package.
+- **Stop if:** the dry run would need its own copy of a phase's logic (export the pure
+  function from the phase instead).
+
+### P0-20 — `bench --matrix`
+
+**Feature:** F02, F03 · **Wave:** P0 · **Est:** 8 h · **Deps:** P0-19
+
+- **Owns:** `packages/bench/**`; `apps/cli/src/commands/bench.ts`.
+- **Reads:** ADR 0002 §2, §6; joint-session CP10 (K1); improvement I-6.
+- **Build:**
+  - Two single-run flags: `--cap-mib <MiB>` sets the engine's memory knob (`${capMib}`)
+    apart from the `--enforced` cap (default: the cap, as today), and `--workload <name>`
+    (repeatable) runs chosen workloads only.
+  - `memfit bench --matrix <file.json>`: a strict JSON list of cells. A cell is a set of
+    single-run flags (`recipe`, `model`, `ctx`, `reps`, `cache`, `enforcedGb`, `capMib`,
+    `workloads`, `parity`); the file also holds `out` and optional `aa` and `canary`
+    settings. The schema lives in the bench package; it is not a persisted contract.
+  - One `bench.lock` for the whole matrix. Cells run one at a time, in file order. Each
+    record carries the equivalent single-run `command`, so any cell can be repeated by hand.
+  - Resume: a cell is skipped when `out` already holds a valid record with the same cell key
+    (canonical hash of the cell, the model sha256 and the engine version). `--redo-invalid`
+    runs the cells whose only records are `INVALID` once more, at the end.
+  - Session calibration through the existing `calibratedValidityPhase`: with `aa`, the first
+    cell runs twice and `aaCalibration` is applied; with `canary` (a recipe and a reference
+    record), `canaryCheck` runs first. A failed calibration marks the records of the session
+    `INVALID`; they are still written.
+  - Keeps the Mac awake with `/usr/bin/caffeinate -i -w <pid>`. `--matrix --dry-run` prints
+    the P0-19 plan for every cell and the total estimate.
+  - A cell that throws (the engine does not start, the recipe is invalid) is logged to
+    `<out>/matrix-log.jsonl` and the matrix continues. SIGINT tears down the engine and the
+    ballast and stops; the next invocation resumes.
+  - One summary line per cell at the end. Exit 0 when every cell has a valid record,
+    1 otherwise.
+- **AC:**
+  1. A three-cell matrix against FakeEngine writes its records in file order under one lock;
+     a second invocation runs nothing.
+  2. Interrupting the run during cell 2 and starting it again runs cells 2 and 3 only and
+     leaves no engine or ballast process (fixture process, as in P0-06).
+  3. With `aa` set and an engine fake whose second run is 20 % slower, every record of the
+     session is `INVALID: A/A spread`.
+  4. `--cap-mib 4096 --enforced 8` expands `${capMib}` to 4096 while the ballast is sized
+     for 8 GB.
+  5. An unknown key, or a cell without `recipe`, fails before anything starts, with exit 2.
+- **Stop if:** the matrix would need a new command in `registry.ts` (it stays a `bench` flag).
+
+### P0-21 — `bench --report` and `bench --compare`
+
+**Feature:** F07 · **Wave:** P0 · **Est:** 4 h · **Deps:** P0-20
+
+- **Owns:** `packages/bench/**`; `apps/cli/src/commands/bench.ts`.
+- **Reads:** data-contracts §3.3, §3.4, §4; joint-session CP10 (K1).
+- **Build:**
+  - `memfit bench --report <dir-or-files…>`: reads records, recomputes `id` and `hash`, and
+    prints one Markdown table: record id (first 12 hex characters), recipe and version,
+    quant, workload, context, cache state, enforcement, median / minimum / spread, CP6 peak,
+    engine start time, labels. `INVALID` records go into a second table with their reasons
+    and are never mixed in. Stable sort order; pure; `--json` for the same data.
+  - `--k1` adds the K1 table from the joint session (decode median and minimum at 8K, decode
+    at 32K, cold prefill on 12k, CP6 peak against the cap) with pass / fail per recipe, each
+    cell citing its record id.
+  - `memfit bench --compare <a> <b>`: two records or two directories. Pairs records by
+    recipe, model sha256, workload, context, cache state and enforcement, with the same
+    comparability check as the A/A helper; prints the delta in percent per pair and whether
+    it is inside `--tolerance <pct>` (default 10, the K1 day-to-day bound). Exit 0 when
+    every pair is inside the tolerance, 1 otherwise.
+- **AC:**
+  1. A tampered record (hash mismatch) is refused with a clear message.
+  2. The report over a fixture set is byte-identical across runs and independent of the
+     order of the input files.
+  3. `--compare` on fixtures 8 % apart passes at the default tolerance and fails at
+     `--tolerance 5`.
+  4. The K1 table marks a fixture with a 13.0 tok/s minimum at 8K as failed and cites its id.
+- **Stop if:** the report needs a field the record does not carry (a contract change: report it).
+
 ### W0-02 — Owner acceptance: ADRs, name, licence
 
 **Feature:** — · **Wave:** W0 · **Est:** 1 h · **Deps:** — · owner decision
@@ -448,18 +601,42 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W0-01 — Contracts v1 freeze
 
-**Feature:** all · **Wave:** W0 · **Est:** 6 h · **Deps:** P0-15, W0-02
+**Feature:** all · **Wave:** W0 · **Est:** 6 h · **Deps:** P0-15, W0-02, W0-03
 
 - **Owns:** `packages/contracts/**`; hot files only if a dependency is missing.
-- **Reads:** data-contracts (all); engine-contract §2–§5; the Phase 0 reports.
+- **Reads:** data-contracts (all); engine-contract §2–§5; the Phase 0 reports; ADR 0003 as
+  amended by W0-03.
 - **Build:** v1 of every contract (the v0 ones plus `gguf`, `plan`, `catalogue`, `engine`,
   `stats`, `gateway`, `connect`, `net`), `.strict()` for committed data, JSON Schema export,
-  fixtures per contract, a v0 → v1 reader for `phase0` rows.
+  fixtures per contract, a v0 → v1 reader for `phase0` rows. `BenchRecord` v1 also gets the
+  optional `reproduces` field: the id of the row a `community` record reproduces (W1-15).
 - **AC:**
   1. Every contract has a valid and an invalid fixture test.
   2. All `phase0` rows parse through the v0 → v1 reader and keep their label.
   3. data-contracts.md marks v1 as frozen.
 - **Stop if:** K1 demands a contract change that conflicts with an ADR.
+
+### W0-03 — ADR 0003 amendment: one model per plan
+
+**Feature:** F13 · **Wave:** W0 · **Est:** 1 h · **Deps:** — · owner decision of 2026-12-08
+
+- **Owns:** `docs/architecture/adr/0003-neutral-ranking-rule.md`; `docs/architecture/data-contracts.md` §3.6.
+- **Reads:** ADR 0003; data-contracts §3.6; synthesis S-6; joint-session CP7.
+- **Build:** amend ADR 0003 so that `plan/1` ranks the rows of **one model file**. The rule
+  orders by decode speed first, so across models, or across quants of one model, it would
+  always prefer the smallest file; quality is not measured before K2.
+  - Eligible rows also need the sha256 of the requested model file.
+  - `plan --mem N` needs `--model <id>`. Without it `plan` exits 2, lists the catalogue ids
+    that have eligible rows for the budget, and says that ranking across models waits for a
+    quality measure (`plan/2`, W2-06).
+  - `BudgetPlan.input.modelId` becomes required in data-contracts §3.6.
+  - The rule version stays `plan/1`: nothing has shipped.
+- **AC:**
+  1. The ADR states the one-model scope, the behaviour without `--model` and why.
+  2. Its status line reads `Accepted (2026-11-29, W0-02); amended <date> (W0-03, owner
+     decision 2026-12-08)`.
+  3. "Revisit when" points at W2-06.
+- **Stop if:** the amendment would change the ranking order itself (a new owner decision).
 
 ### W1-01 — Bench migration to contracts v1
 
@@ -625,9 +802,97 @@ Unless stated otherwise the gate is `pnpm gate`.
 - **AC:** the script exits non-zero when a recorded flag disappears (simulated in a test).
 - **Stop if:** —
 
+### W1-14 — `bench --smoke`: recipe self-test
+
+**Feature:** F06 · **Wave:** W1 · **Est:** 3 h · **Deps:** W1-01
+
+- **Owns:** `packages/bench/**`; `apps/cli/src/commands/bench.ts`.
+- **Reads:** ADR 0008; data-contracts §3.2.
+- **Build:** `memfit bench --recipe <file> --model <file> --smoke` checks one recipe end to
+  end, so an engine author can test a recipe without reading our code. It prints a numbered
+  checklist with pass / fail and the reason:
+  1. the schema is valid and no argv element holds shell syntax;
+  2. the version probe runs and the version is inside `versions`;
+  3. the engine starts and reaches the health status inside the timeout;
+  4. one short streamed chat completion returns tokens over `api.basePath`, with logprobs
+     when the recipe declares them;
+  5. the metrics path answers when the recipe declares one;
+  6. the engine stops cleanly and leaves no process.
+
+  It takes `bench.lock` (an engine is started), takes no memory samples and writes no
+  record. `--json` prints the checklist as JSON. Exit 0 only when every check passes.
+- **AC:**
+  1. Against the FakeEngine fixture recipe every check passes.
+  2. A recipe that declares `logprobs: true` against a fake without logprobs fails check 4
+     only and exits 1.
+  3. A recipe with a wrong health path fails check 3 after a short test timeout and leaves
+     no process.
+- **Stop if:** a check would need an engine-specific API.
+
+### W1-15 — `bench --reproduce <row>`
+
+**Feature:** F09 · **Wave:** W1 · **Est:** 6 h · **Deps:** W1-10, W1-14
+
+- **Owns:** `packages/bench/**`; `apps/cli/src/commands/bench.ts`.
+- **Reads:** data-contracts §3.3, §4; ADR 0002 §7; `results/README.md` (W1-10); joint-session
+  CP10 (K3).
+- **Build:** `memfit bench --reproduce <row.json> --model <file> [--recipe <file>]` repeats a
+  published row on the user's Mac:
+  - validates the row (schema, `id`, `hash`);
+  - refuses with exit 2 and the reason when the sha256 of the model file differs from the
+    row's, or when the engine version is outside the recipe's range; warns, and records it,
+    when the Mac class or the engine version differs from the row's;
+  - runs exactly the row's workload, context, repetitions, cache state, enforcement and
+    engine knob, taken from the row and never from the user's flags;
+  - prints published against reproduced: median, spread, CP6 peak, the delta in percent,
+    and whether it is inside the ±10 % bound;
+  - writes the new record with the label `community` and `reproduces: <row id>` into
+    `--out` (default `results/rows/<mac-class>/`), ready for a pull request; an `INVALID`
+    run is written too, with its reasons;
+  - prints the pull-request steps from `results/README.md`. No network call.
+- **AC:**
+  1. Against FakeEngine, reproducing a fixture row writes a `community` record with
+     `reproduces` set that passes `check-results`.
+  2. A model file with another sha256 is refused with exit 2 and nothing is started.
+  3. `--reproduce` together with a flag that would change the measurement (`--ctx`,
+     `--reps`, `--cache`, `--enforced`, `--cap-mib`, `--workload`) is a usage error.
+  4. A reproduction 20 % slower prints the delta, marks it outside the bound and still
+     writes the record.
+- **Stop if:** reproducing would need a download (print the `pull` command instead; `bench`
+  never uses the network).
+
+### W1-16 — Site: memory chart, wanted rows and version trend
+
+**Feature:** F10 · **Wave:** W1 · **Est:** 4 h · **Deps:** W1-08, W1-11
+
+- **Owns:** `apps/site/**`.
+- **Reads:** mvp-features F10; ADR 0002 §1, §7; improvement §6 (risks).
+- **Build:**
+  - Row page: an inline SVG chart of the record's memory series over time: footprint,
+    resident model pages and their sum (CP6), the cap line when the row is enforced, and the
+    peak marked. Built at generation time by plain TS, at most 600 points, readable without
+    any client script.
+  - "Wanted rows" page: every Mac class × catalogue model × cap × recipe that has no valid
+    row other than `phase0`, with the exact `memfit bench` command that would produce it.
+    The caps are the ones that occur in committed rows. Cells covered only by `community`
+    rows are listed as "needs a second reproduction".
+  - Trend view: for each recipe, model, workload, cap and Mac class with rows from at least
+    two engine versions, a table and a small SVG line of the median by engine version, each
+    point linked to its row.
+  - All three are pure functions of `results/rows/**` and `catalogue/models.json`,
+    deterministic and snapshot-tested. Rows with non-headline labels are drawn with their
+    badge.
+- **AC:**
+  1. The chart of a fixture series is snapshot-tested and its peak marker sits on the
+     sample that defines `peakCp6Bytes`.
+  2. A fixture set with one missing cell lists exactly that cell, with its command.
+  3. Two fixture rows of one recipe at different versions appear in the trend view in
+     version order; a series with one version does not appear.
+- **Stop if:** a chart would need a runtime dependency or a client-side library.
+
 ### W2-01 — Homebrew tap and release pipeline
 
-**Feature:** F17 · **Wave:** W2 · **Est:** 8 h · **Deps:** W1-01, W1-03, W1-05, W1-08, W1-09
+**Feature:** F17 · **Wave:** W2 · **Est:** 8 h · **Deps:** W1-01, W1-03, W1-05, W1-08, W1-09, W1-15
 
 - **Owns:** `packaging/homebrew/**`; `README.md`; `SECURITY.md`; `CHANGELOG.md`.
 - **Reads:** [ADR 0005](../architecture/adr/0005-distribution.md).
@@ -640,7 +905,7 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W2-02 — Launch measurements and results page go-live
 
-**Feature:** launch gate · **Wave:** W2 · **Est:** 4 h · **Deps:** W2-01, W1-11, W1-12 · owner-led
+**Feature:** launch gate · **Wave:** W2 · **Est:** 4 h · **Deps:** W2-01, W1-11, W1-12, W1-16 · owner-led
 
 - **Owns:** `results/rows/**` (launch rows); `docs/results/launch.md`.
 - **Reads:** joint-session launch gate.
@@ -721,3 +986,28 @@ Unless stated otherwise the gate is `pnpm gate`.
 - **Build:** maintainers, outside reproductions, stars at day 21; hard stop 2027-01-15.
 - **AC:** the record states met / not met per criterion.
 - **Stop if:** —
+
+### W2-06 — Quality rows and `plan/2`
+
+**Feature:** F13 · **Wave:** post-launch · **Est:** 6 h · **Deps:** P0-17, W1-05, W1-10 · serial (contract change)
+
+- **Owns:** `docs/architecture/adr/0010-quality-in-plan.md`; `packages/contracts/**`; `packages/planner/**`; `packages/results/**`; `research/k2-eval/src/**`; `results/quality/**`.
+- **Reads:** ADR 0003 as amended by W0-03; `docs/decisions/k2.md`; joint-session CP7;
+  data-contracts §1.
+- **Build:**
+  - First, ADR 0010 as Proposed, for the owner: how quality enters the ranking. Starting
+    point: one `QualityRecord` per model file from the K2 harness (task-set version, per-task
+    outcomes, pass rate, tool-call slice, harness commit). `plan/2` without `--model` ranks
+    model files by quality tier, where files whose paired difference is not significant by
+    McNemar share a tier, and by the `plan/1` order inside a tier. With `--model` it behaves
+    as `plan/1`.
+  - After the owner accepts it: the contract (`memfit.quality-record/1` and a minor version
+    of `plan`), the checker rule, the K2 harness export, the planner rule with the version
+    string `plan/2`, and snapshot tests.
+- **AC:**
+  1. ADR 0010 is accepted before any code of this story is merged.
+  2. Snapshot tests: two model files in different tiers rank by tier even when the lower
+     tier decodes faster; two files in one tier rank by `plan/1`.
+  3. `check-results` rejects a quality record without a task-set version.
+- **Stop if:** the K2 run produced no usable pass rates (record it; `plan` stays `plan/1`),
+  or the owner has not accepted ADR 0010 (commit the ADR only).
