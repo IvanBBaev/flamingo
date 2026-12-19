@@ -18,7 +18,7 @@ function result(partial: Partial<ChatResult>): ChatResult {
     tokenTimesMs: [],
     text: '',
     promptTokens: null,
-    completionTokens: 0,
+    completionTokens: 1,
     finishReason: 'length',
     logprobs: null,
     ...partial,
@@ -61,13 +61,36 @@ describe('workloads', () => {
   });
 
   it('measures decode, prefill and TTFT', () => {
-    const decode = result({ tokenTimesMs: [100, 110, 120, 130, 140] });
-    expect(measure(WORKLOADS['decode-8k'], decode)).toBe(100);
+    const decode = result({ completionTokens: 5, tokenTimesMs: [100, 110, 120, 130, 140] });
+    expect(measure({ ...WORKLOADS['decode-8k'], maxTokens: 5 }, decode)).toBe(100);
     expect(
       measure(WORKLOADS['prefill-cold-12k'], result({ promptTokens: 12000, ttftMs: 240 })),
     ).toBe(50_000);
     expect(measure(WORKLOADS['ttft-warm-16k'], result({ ttftMs: 321.5 }))).toBe(321.5);
-    expect(() => measure(WORKLOADS.sustained, result({ tokenTimesMs: [5] }))).toThrow(/two/);
+    expect(() =>
+      measure({ ...WORKLOADS.sustained, maxTokens: 1 }, result({ tokenTimesMs: [5] })),
+    ).toThrow(/two/);
+  });
+
+  it.each([null, 0, -1, 0.5, Infinity])('rejects invalid prefill usage %s', (promptTokens) => {
+    expect(() => measure(WORKLOADS['prefill-cold-12k'], result({ promptTokens }))).toThrow(
+      /prompt token usage/,
+    );
+  });
+
+  it.each([null, 2, 257])(
+    'rejects incomplete or inconsistent output usage %s',
+    (completionTokens) => {
+      expect(() =>
+        measure(WORKLOADS['decode-8k'], result({ completionTokens, tokenTimesMs: [10, 20] })),
+      ).toThrow(/completion tokens/);
+    },
+  );
+
+  it('rejects merged content events even for full output usage', () => {
+    expect(() =>
+      measure(WORKLOADS['decode-8k'], result({ completionTokens: 256, tokenTimesMs: [10, 20] })),
+    ).toThrow(/event count/);
   });
 
   it('summarises repetitions', () => {

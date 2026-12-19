@@ -42,8 +42,8 @@ export type ChatResult = {
   readonly pieces?: readonly string[];
   /** Prompt tokens as the engine reports them in `usage`, or null without usage. */
   readonly promptTokens: number | null;
-  /** From `usage` if present, otherwise the number of content events. */
-  readonly completionTokens: number;
+  /** Reported by the engine. Content events may contain multiple tokens. */
+  readonly completionTokens: number | null;
   readonly finishReason: string | null;
   readonly logprobs: readonly TokenLogprob[] | null;
 };
@@ -168,7 +168,7 @@ async function readStream(
     while (!done) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      buffered += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, '\n');
+      buffered = (buffered + decoder.decode(chunk.value, { stream: true })).replace(/\r\n/g, '\n');
       let boundary = buffered.indexOf('\n\n');
       while (boundary !== -1 && !done) {
         const event = buffered.slice(0, boundary);
@@ -181,15 +181,20 @@ async function readStream(
     await reader.cancel().catch(() => undefined);
   }
   const totalMs = now() - t0;
+  if (!done) throw new Error('chat completion: stream ended before [DONE]');
+  if (state.finishReason !== 'length' && state.finishReason !== 'stop') {
+    throw new Error(`chat completion: invalid finish reason: ${state.finishReason ?? 'missing'}`);
+  }
   const first = state.tokenTimesMs[0];
+  if (first === undefined) throw new Error('chat completion: no streamed content');
   return {
-    ttftMs: first ?? totalMs,
+    ttftMs: first,
     totalMs,
     tokenTimesMs: state.tokenTimesMs,
     text: state.text,
     pieces: state.pieces,
     promptTokens: state.promptTokens,
-    completionTokens: state.completionTokens ?? state.tokenTimesMs.length,
+    completionTokens: state.completionTokens,
     finishReason: state.finishReason,
     logprobs: state.logprobs,
   };
@@ -205,9 +210,11 @@ function handleEvent(event: string, state: Mutable, now: Clock, t0: number): boo
   if (data === '') return false;
   if (data === '[DONE]') return true;
   const json = JSON.parse(data) as unknown;
+  if (asObject(json)?.['error'] != null) throw new Error('chat completion: stream error');
   readUsage(json, state);
   const choice = firstChoice(json);
   if (choice === undefined) return false;
+  if (state.finishReason !== null) throw new Error('chat completion: choice after finish');
   const delta = asObject(choice['delta']);
   const content = delta?.['content'];
   if (typeof content === 'string' && content !== '') {
@@ -244,7 +251,7 @@ function plainResult(json: unknown, totalMs: number): ChatResult {
     tokenTimesMs: [],
     text: state.text,
     promptTokens: state.promptTokens,
-    completionTokens: state.completionTokens ?? state.logprobs?.length ?? 0,
+    completionTokens: state.completionTokens,
     finishReason: state.finishReason,
     logprobs: state.logprobs,
   };

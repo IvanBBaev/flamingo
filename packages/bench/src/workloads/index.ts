@@ -197,22 +197,33 @@ export function promptSha256(prompts: WorkloadPrompts): string {
 
 /** One repetition's value of the workload's metric. */
 export function measure(spec: WorkloadSpec, result: ChatResult): number {
+  if (result.completionTokens !== spec.maxTokens) {
+    throw new Error(
+      `${spec.name}: expected ${spec.maxTokens} completion tokens, got ${result.completionTokens ?? 'no usage'}`,
+    );
+  }
   switch (spec.metric) {
     case 'ttft':
       return result.ttftMs;
     case 'prefill': {
-      const tokens = result.promptTokens ?? spec.promptWords;
+      const tokens = result.promptTokens;
+      if (tokens === null || !Number.isSafeInteger(tokens) || tokens <= 0) {
+        throw new Error(`${spec.name}: positive integer prompt token usage required`);
+      }
       if (result.ttftMs <= 0) throw new Error(`${spec.name}: non-positive TTFT`);
       return (tokens * 1000) / result.ttftMs;
     }
     case 'decode': {
       const times = result.tokenTimesMs;
+      if (times.length !== result.completionTokens) {
+        throw new Error(`${spec.name}: content event count differs from completion token usage`);
+      }
       const first = times[0];
       const last = times[times.length - 1];
       if (times.length < 2 || first === undefined || last === undefined || last <= first) {
         throw new Error(`${spec.name}: fewer than two timed tokens, cannot compute decode rate`);
       }
-      return ((times.length - 1) * 1000) / (last - first);
+      return ((result.completionTokens - 1) * 1000) / (last - first);
     }
   }
 }
