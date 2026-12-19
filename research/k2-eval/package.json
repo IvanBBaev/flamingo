@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "K2 evaluation harness and task set; not bundled, not shipped.",
-  "license": "Apache-2.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

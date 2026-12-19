@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Bounds-checked GGUF header and tensor-index reader; memory breakdown.",
-  "license": "Apache-2.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

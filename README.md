@@ -4,7 +4,7 @@ How much memory does a local LLM use on Apple silicon, and how fast does it gene
 tokens at a given context size? `memfit bench` runs an inference engine with a local
 model and records memory and performance measurements for each workload.
 
-**Pre-release** · [Apache 2.0](LICENSE) · [Roadmap](docs/analysis/ROADMAP.md) · [Architecture](docs/architecture/README.md)
+**Pre-release** · [GPLv3](LICENSE) · [Roadmap](docs/analysis/ROADMAP.md) · [Architecture](docs/architecture/README.md)
 
 The benchmark runner is implemented. Real-engine calibration is still pending.
 Treat measurements as experimental. The other commands listed in CLI help, including
@@ -54,4 +54,5 @@ and recipes. The default checks use a fake engine and require no model files.
 
 ## License
 
-[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+memfit is licensed under the [GNU General Public License, version 3 only](LICENSE)
+(`GPL-3.0-only`). See [NOTICE](NOTICE) for attribution.

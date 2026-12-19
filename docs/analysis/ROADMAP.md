@@ -277,7 +277,7 @@ Unless stated otherwise the gate is `pnpm gate`.
     `pages.yml` (builds `apps/site`, deploys to Pages on `main`). Pin actions by SHA;
     `permissions:` minimal per job.
   - `.gitignore` with `node_modules/`, `dist/`, `results/local/`, `.env*` except
-    `.env.example`. `LICENSE` (Apache-2.0, confirmed in W0-02) and `NOTICE`.
+    `.env.example`. `LICENSE` (GPL-3.0-only per amended ADR 0007) and `NOTICE`.
   - esbuild bundle `dist/memfit.mjs` from `apps/cli`.
 - **AC:**
   1. `pnpm gate` is green on a clean clone.

@@ -2,7 +2,7 @@
   "schema": "memfit.recipe/0",
   "id": "fake-engine",
   "engine": "FakeEngine (packages/engine-fake, test double)",
-  "licence": "Apache-2.0",
+  "licence": "GPL-3.0-only",
   "homepage": "https://example.com/memfit-fake-engine",
   "install": {
     "hint": "Test fixture; nothing to install. Launch and probe with the repository root as the working directory."

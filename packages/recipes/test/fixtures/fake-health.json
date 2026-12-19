@@ -2,7 +2,7 @@
   "schema": "memfit.recipe/0",
   "id": "fake-health",
   "engine": "test fixture (health-server.mjs)",
-  "licence": "Apache-2.0",
+  "licence": "GPL-3.0-only",
   "homepage": "https://example.com/fixture",
   "install": { "hint": "Test fixture; nothing to install." },
   "versionProbe": {

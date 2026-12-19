@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "CP6 memory sampler: footprint, vmtouch, pressure, with labelled fallbacks.",
-  "license": "Apache-2.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

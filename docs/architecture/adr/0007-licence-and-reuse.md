@@ -1,6 +1,6 @@
 # ADR 0007 — Licence and reuse policy
 
-- **Status:** Accepted (2026-11-29, W0-02; Apache-2.0 confirmed by the owner)
+- **Status:** Accepted (2026-11-29, W0-02). Amended 2026-12-20 to change the project licence from Apache-2.0 to GPL-3.0-only.
 - **Date:** 2026-11-28
 - **Sources:** synthesis S-9; SEC-1; improvement §6 contamination risk
 
@@ -12,7 +12,7 @@ neutrality.
 
 ## Decision
 
-1. **Project licence:** Apache-2.0 (proposed; includes a patent grant). `LICENSE` and `NOTICE`
+1. **Project licence:** GPL-3.0-only. See `LICENSE` and `NOTICE`
    at the root.
 2. **No competitor source in the working tree.** Competitor checkouts, if ever needed, live
    only in `~/Development/_temp/<purpose>/` or a session scratchpad, never in this repository
@@ -29,7 +29,7 @@ neutrality.
 ## Consequences
 
 - Wave stories cite this ADR; a story that seems to need competitor code stops and reports.
-- The owner confirms the project licence in W0-02.
+- The amendment leaves third-party licence requirements unchanged.
 
 ## Revisit when
 

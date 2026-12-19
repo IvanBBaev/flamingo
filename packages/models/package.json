@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Catalogue, verified pull, model store, import by link, free-space guard.",
-  "license": "Apache-2.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

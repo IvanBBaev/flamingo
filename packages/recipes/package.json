@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Load and validate engine recipes; generic launch, health wait, version probe.",
-  "license": "Apache-2.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
