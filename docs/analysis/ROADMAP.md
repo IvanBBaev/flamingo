@@ -1020,3 +1020,20 @@ Unless stated otherwise the gate is `pnpm gate`.
   3. `check-results` rejects a quality record without a task-set version.
 - **Stop if:** the K2 run produced no usable pass rates (record it; `plan` stays `plan/1`),
   or the owner has not accepted ADR 0010 (commit the ADR only).
+
+## Supplemental measurement hardening
+
+See [gap review and feature backlog](measurement-review.md) for evidence, acceptance criteria
+and sequencing before collecting decision-grade data. This work is tracked separately from
+the estimated release table. P0-23 through P0-29 are proposals pending scheduling.
+
+| ID | Item | Status | Depends on |
+|---|---|---|---|
+| P0-22 | Reject incomplete streams and unsupported token counts | open | P0-04 |
+| P0-23 | Independent cold repetitions | proposed | P0-22, P0-06 |
+| P0-24 | Startup and process tree coverage | proposed | P0-05 |
+| P0-25 | Sample quality and missing data | proposed | P0-24 |
+| P0-26 | Configuration identity | proposed | P0-04 |
+| P0-27 | Reference eligibility and history | proposed | P0-26, P0-07 |
+| P0-28 | Strict exit status | proposed | P0-05 |
+| P0-29 | Comparable calibration and uncertainty | proposed | P0-26, P0-25 |
