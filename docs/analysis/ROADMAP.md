@@ -1029,7 +1029,7 @@ the estimated release table. P0-23 through P0-29 are proposals pending schedulin
 
 | ID | Item | Status | Depends on |
 |---|---|---|---|
-| P0-22 | Reject incomplete streams and unsupported token counts | open | P0-04 |
+| P0-22 | Reject incomplete streams and unsupported token counts | done | P0-04 |
 | P0-23 | Independent cold repetitions | proposed | P0-22, P0-06 |
 | P0-24 | Startup and process tree coverage | proposed | P0-05 |
 | P0-25 | Sample quality and missing data | proposed | P0-24 |
