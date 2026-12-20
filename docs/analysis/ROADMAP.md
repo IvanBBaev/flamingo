@@ -43,7 +43,7 @@
 | P0-18 | Run evidence: in-run thermal, settle wait before each workload, engine start and workload timings | owner addition 2026-12-08; ADR 0002 §2 | `done` | 3 | P0-05, P0-06, P0-07 |
 | P0-19 | `bench --dry-run`: pre-flight verdict, ballast size and time estimate without an engine | owner addition 2026-12-08; improvement I-6 | `done` | 2 | P0-18 |
 | P0-20 | `bench --matrix`: serial cells with resume, session A/A and canary; `--cap-mib`, `--workload` | owner addition 2026-12-08; improvement I-6 | `done` | 8 | P0-19 |
-| P0-21 | `bench --report` / `--compare`: Markdown tables, K1 table and deltas from records | owner addition 2026-12-08; REL-F8 | `open` | 4 | P0-20 |
+| P0-21 | `bench --report` / `--compare`: Markdown tables, K1 table and deltas from records | owner addition 2026-12-08; REL-F8 | `done` | 4 | P0-20 |
 | W0-02 | Owner: accept ADRs, choose the name (D3), confirm the licence; rename if needed | ADR 0001–0009 | done | 1 | — |
 | W0-01 | Contracts v1 freeze | data-contracts §1 | `open` | 6 | P0-15, W0-02, W0-03 |
 | W0-03 | ADR 0003 amendment: `plan/1` ranks one model file | owner addition 2026-12-08; synthesis S-6 | `open` | 1 | — |
