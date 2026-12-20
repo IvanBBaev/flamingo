@@ -21,6 +21,7 @@ export type CacheContext = PhaseContext & {
 };
 
 export type CacheReport = {
+  readonly minimumWiredBytes?: number;
   readonly cache: CacheState;
   readonly enforcement: EnforcementReport;
   /** Why the requested state was not reached; each one makes the record INVALID. */
@@ -81,6 +82,9 @@ export function createCachePhase(tools: Partial<CachePhaseTools> = {}): CachePha
           cache: prepared.cache,
           enforcement: placed?.enforcement ?? { mode: 'unenforced', freeBytes: context.freeBytes },
           reasons: prepared.reasons,
+          ...(placed?.minimumWiredBytes === undefined
+            ? {}
+            : { minimumWiredBytes: placed.minimumWiredBytes }),
           ...(placed?.release === undefined ? {} : { release: placed.release }),
         },
       };

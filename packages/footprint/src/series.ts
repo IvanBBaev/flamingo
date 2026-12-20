@@ -1,11 +1,11 @@
 import type { MemorySample, MemorySeries } from '@memfit/contracts';
 
-/** System-wide values read at one poll (all already resolved; no gaps). */
+/** System-wide values read at one poll (unknown readings stay null). */
 export type SystemTick = {
   /** Unix epoch milliseconds. */
   readonly wallMs: number;
-  readonly swapUsedBytes: number;
-  readonly compressedBytes: number;
+  readonly swapUsedBytes: number | null;
+  readonly compressedBytes: number | null;
   readonly pressure: MemorySample['pressure'];
   readonly modelResidentBytes: number | null;
 };

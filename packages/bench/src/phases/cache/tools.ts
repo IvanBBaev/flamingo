@@ -38,12 +38,16 @@ const STOP_GRACE_MS = 5_000;
  * Derives the ballast recipe from the llama.cpp recipe: `argv[0]` becomes the probed
  * `llama-server` path and the ballast arguments are appended.
  */
-export function ballastRecipe(base: Recipe, llamaServer: string): Recipe {
+export function ballastRecipe(base: Recipe, llamaServer: string, help = ''): Recipe {
   const [, ...rest] = base.launch.argv;
+  const args =
+    help.includes('--load-mode') && /\bmlock\b/.test(help)
+      ? ['--load-mode', 'mlock', ...BALLAST_LLAMA_ARGS.slice(1)]
+      : BALLAST_LLAMA_ARGS;
   return {
     ...base,
     id: `${base.id}-ballast`,
-    launch: { ...base.launch, argv: [llamaServer, ...rest, ...BALLAST_LLAMA_ARGS] },
+    launch: { ...base.launch, argv: [llamaServer, ...rest, ...args] },
   };
 }
 
@@ -72,7 +76,8 @@ async function startLlama(
 ): Promise<BallastProcess> {
   const path = ballastRecipeCandidates(recipeFlag).find((candidate) => existsSync(candidate));
   if (path === undefined) throw new Error(`${BALLAST_RECIPE_FILE} not found`);
-  const recipe = ballastRecipe(await loadRecipe(path), llamaServer);
+  const help = await runCommand(llamaServer, ['--help']);
+  const recipe = ballastRecipe(await loadRecipe(path), llamaServer, help.stdout);
   const port = await freeLoopbackPort();
   const engine = await launchRecipe(recipe, { model: filler, port, ctx: BALLAST_CTX }, { signal });
   return { pid: engine.pid, stop: engine.stop };

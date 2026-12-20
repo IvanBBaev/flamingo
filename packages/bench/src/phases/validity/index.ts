@@ -135,12 +135,21 @@ export function inRunReasons(
     return ['in-run: no memory samples, swap and pressure unverified'];
   }
   const reasons: string[] = [];
+  if (
+    memory.samples.some(
+      (s) => s.swapUsedBytes === null || s.pressure === null || s.compressedBytes === null,
+    )
+  )
+    reasons.push('in-run: incomplete system readings');
+  if (memory.quality?.ballastVerified === false)
+    reasons.push('enforcement: wired ballast lost or unverified');
   let delta = 0;
   let worst: keyof typeof PRESSURE_RANK = 'normal';
   for (const sample of memory.samples) {
-    const sampleDelta = sample.swapUsedBytes - swapStartBytes;
+    const sampleDelta = sample.swapUsedBytes === null ? 0 : sample.swapUsedBytes - swapStartBytes;
     if (Math.abs(sampleDelta) > Math.abs(delta)) delta = sampleDelta;
-    if (PRESSURE_RANK[sample.pressure] > PRESSURE_RANK[worst]) worst = sample.pressure;
+    if (sample.pressure !== null && PRESSURE_RANK[sample.pressure] > PRESSURE_RANK[worst])
+      worst = sample.pressure;
   }
   if (Math.abs(delta) > thresholds.maxSwapDeltaBytes) {
     reasons.push(`swap delta ${formatMib(delta)} MiB`);

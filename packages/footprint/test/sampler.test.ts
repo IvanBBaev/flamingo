@@ -246,7 +246,7 @@ describe('AC2: fallbacks are labelled and never throw', () => {
       tools,
       onWarning: (m) => warnings.push(m),
     });
-    expect(series).toEqual({
+    expect(series).toMatchObject({
       treeChanges: 0,
       source: 'rss-proxy',
       residency: 'unknown',
@@ -276,7 +276,7 @@ describe('AC2: fallbacks are labelled and never throw', () => {
     expect(warnings.some((w) => w.startsWith('footprint produced no samples'))).toBe(true);
   });
 
-  it('unreadable pressure is recorded as warn so the run never looks clean', async () => {
+  it('unreadable system observations remain unknown', async () => {
     const { tools } = fakeTools({
       startMs: 0,
       executable: (path) => path === '/usr/bin/footprint',
@@ -285,9 +285,9 @@ describe('AC2: fallbacks are labelled and never throw', () => {
     });
     const series = await sampleFootprint(50102, { intervalMs: 100, durationMs: 0, tools });
     expect(series.samples[0]).toMatchObject({
-      pressure: 'warn',
-      swapUsedBytes: 0,
-      compressedBytes: 0,
+      pressure: null,
+      swapUsedBytes: null,
+      compressedBytes: null,
     });
   });
 
@@ -378,4 +378,39 @@ it('rotates the recorder for a transient child and preserves its peak', async ()
   expect(series.treeChanges).toBe(2);
   expect(series.samples.map((s) => s.footprintBytes)).toEqual([10, 100, 10]);
   expect(series.peakCp6Bytes).toBe(100);
+});
+
+it('records a failed middle residency poll and a loss of wired memory even after recovery', async () => {
+  let poll = 0;
+  let vm = 0;
+  const { tools } = fakeTools({
+    startMs: 0,
+    executable: (path) => path.endsWith('/vmtouch'),
+    answer: (file, args) => {
+      if (file === '/bin/ps') return ok('50102 1\n50103 50102\n50104 50102');
+      if (file === '/usr/bin/top') return ok(fixture('top-3proc.txt'));
+      if (file === '/usr/bin/vm_stat' && ++vm === 2)
+        return ok(fixture('vm_stat.txt').replace(/Pages wired down:\s*\d+/, 'Pages wired down: 0'));
+      if (file.endsWith('/vmtouch'))
+        return ++poll === 2 ? missing(file) : ok('Resident Pages: 1/100');
+      return systemAnswer(file, args) ?? missing(file);
+    },
+  });
+  const result = await sampleFootprint(50102, {
+    intervalMs: 100,
+    durationMs: 200,
+    modelFile: 'model',
+    minimumWiredBytes: 1,
+    tools,
+  });
+  expect(result.residency).toBe('unknown');
+  expect(result.samples.map((s) => s.modelResidentBytes)).toEqual([16384, null, 16384]);
+  expect(result.quality).toEqual({
+    requestedHz: 10,
+    maxGapMs: 100,
+    missingSamples: 1,
+    polls: 3,
+    residentPolls: 2,
+    ballastVerified: false,
+  });
 });

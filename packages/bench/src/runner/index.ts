@@ -238,6 +238,9 @@ export async function runLocked(
           intervalMs: c.sampleIntervalMs,
           signal: stopSampling.signal,
           modelFile: modelPath,
+          ...(cache.status === 'done' && cache.report.minimumWiredBytes !== undefined
+            ? { minimumWiredBytes: cache.report.minimumWiredBytes }
+            : {}),
         });
         // Launch may still be awaiting readiness when the sampler rejects.
         void pending.catch(() => undefined);
@@ -336,6 +339,24 @@ export async function runLocked(
     const { parity, engine } = cycles.at(-1) ?? first;
     const inRun = { ...first.inRun };
     const memory: MemorySeries = { ...first.memory, samples: [] };
+    if (memory.quality) {
+      const combined = { ...memory.quality };
+      for (const cycle of cycles.slice(1)) {
+        const q = cycle.memory.quality;
+        if (!q) {
+          delete memory.quality;
+          break;
+        }
+        combined.maxGapMs = Math.max(combined.maxGapMs, q.maxGapMs);
+        combined.missingSamples += q.missingSamples;
+        combined.polls += q.polls;
+        combined.residentPolls += q.residentPolls;
+        if (q.ballastVerified === false) combined.ballastVerified = false;
+        else if (q.ballastVerified === null && combined.ballastVerified !== false)
+          combined.ballastVerified = null;
+      }
+      if (memory.quality) memory.quality = combined;
+    }
     memory.treeChanges = cycles.reduce((n, t) => n + (t.memory.treeChanges ?? 0), 0);
     memory.startupCovered = cycles.every((t) => t.memory.startupCovered);
     const cacheReport = { ...first.cacheReport };

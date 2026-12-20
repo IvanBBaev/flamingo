@@ -9,6 +9,7 @@ export type Sampler = (
   pid: number,
   options: {
     readonly intervalMs: number;
+    readonly minimumWiredBytes?: number;
     readonly signal?: AbortSignal;
     readonly modelFile?: string;
   },

@@ -63,6 +63,15 @@ function fields(r: BenchRecord) {
     unit: r.results.unit,
     spreadPct: r.results.spreadPct,
     peakCp6Bytes: r.memory.peakCp6Bytes,
+    requestedHz: r.memory.quality?.requestedHz ?? null,
+    achievedHz: r.memory.hz,
+    maxGapMs: r.memory.quality?.maxGapMs ?? null,
+    missingSamples: r.memory.quality?.missingSamples ?? null,
+    residencyCoverage: r.memory.quality?.polls
+      ? r.memory.quality.residentPolls / r.memory.quality.polls
+      : null,
+    treeChanges: r.memory.treeChanges ?? null,
+    startupCovered: r.memory.startupCovered ?? null,
     engineStartMs: r.timing.engineStartMs,
     labels: r.labels,
   };
@@ -129,7 +138,20 @@ function k1Table(rows: BenchRecord[]) {
               r.enforcement.mode === 'enforced' &&
               r.enforcement.wiredVerified &&
               r.memory.source === 'footprint' &&
-              r.memory.samples.length > 0 &&
+              r.memory.samples.length >= 2 &&
+              r.memory.startupCovered === true &&
+              r.memory.quality?.missingSamples === 0 &&
+              r.memory.quality.maxGapMs <= 200 &&
+              r.memory.quality.polls > 0 &&
+              r.memory.quality.residentPolls === r.memory.quality.polls &&
+              (r.enforcement.ballastBytes === 0 || r.memory.quality.ballastVerified === true) &&
+              r.memory.samples.every(
+                (s) =>
+                  s.modelResidentBytes !== null &&
+                  s.swapUsedBytes !== null &&
+                  s.pressure === 'normal' &&
+                  s.compressedBytes !== null,
+              ) &&
               r.memory.hz >= 10 &&
               r.memory.residency === 'vmtouch',
           ),
@@ -190,6 +212,13 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
     'Unit',
     'Spread %',
     'CP6 peak (bytes)',
+    'Requested Hz',
+    'Achieved Hz',
+    'Longest gap (ms)',
+    'Missing',
+    'Residency %',
+    'Tree changes',
+    'Startup covered',
     'Start (ms)',
     'Labels',
   ];
@@ -207,6 +236,13 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
     r.unit,
     r.spreadPct,
     r.peakCp6Bytes,
+    r.requestedHz ?? '?',
+    r.achievedHz,
+    r.maxGapMs ?? '?',
+    r.missingSamples ?? '?',
+    r.residencyCoverage === null ? '?' : (100 * r.residencyCoverage).toFixed(1),
+    r.treeChanges ?? '?',
+    r.startupCovered ?? '?',
     r.engineStartMs,
     r.labels.join(', '),
   ];

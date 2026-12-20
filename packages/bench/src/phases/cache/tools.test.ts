@@ -1,7 +1,8 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BALLAST_RECIPE_FILE, ballastRecipeCandidates } from './tools.ts';
+import { loadRecipe } from '@memfit/recipes';
+import { ballastRecipe, BALLAST_RECIPE_FILE, ballastRecipeCandidates } from './tools.ts';
 
 describe('ballastRecipeCandidates', () => {
   const root = '/repo';
@@ -26,4 +27,12 @@ describe('ballastRecipeCandidates', () => {
       join('/elsewhere', BALLAST_RECIPE_FILE),
     );
   });
+});
+
+it('selects the installed llama-server locking syntax', async () => {
+  const base = await loadRecipe(join(process.cwd(), '../../recipes', BALLAST_RECIPE_FILE));
+  expect(ballastRecipe(base, 'server', '--mlock').launch.argv).toContain('--mlock');
+  const current = ballastRecipe(base, 'server', '--load-mode MODE mlock').launch.argv;
+  expect(current).not.toContain('--mlock');
+  expect(current[current.indexOf('--load-mode') + 1]).toBe('mlock');
 });

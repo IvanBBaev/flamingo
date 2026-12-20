@@ -183,10 +183,28 @@ describe('benchmark reporting', () => {
       source: 'footprint',
       residency: 'vmtouch',
       hz: 10,
+      startupCovered: true,
+      treeChanges: 0,
+      quality: {
+        requestedHz: 10,
+        maxGapMs: 100,
+        missingSamples: 0,
+        polls: 2,
+        residentPolls: 2,
+        ballastVerified: true,
+      },
       samples: [
         {
           tMs: 0,
           footprintBytes: 7 * 2 ** 30,
+          modelResidentBytes: 0,
+          swapUsedBytes: 0,
+          compressedBytes: 0,
+          pressure: 'normal',
+        },
+        {
+          tMs: 100,
+          footprintBytes: 1234,
           modelResidentBytes: 0,
           swapUsedBytes: 0,
           compressedBytes: 0,
@@ -260,6 +278,8 @@ describe('benchmark reporting', () => {
       results: { ...good.results, min: 13, perRep: [13, 50, 51] },
     });
     expect(makeReport([first, decode, prefill], true).k1?.[0]?.pass).toBe(true);
+    const late = buildRecord({ ...good, memory: { ...good.memory, startupCovered: false } });
+    expect(makeReport([late, decode, prefill], true).k1?.[0]?.pass).toBe(false);
     expect(makeReport([first, decode], true).k1?.[0]?.pass).toBe(false);
     const report = makeReport([first, slow, decode, prefill], true);
     expect(report.k1?.[0]?.pass).toBe(false);

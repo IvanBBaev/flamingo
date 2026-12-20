@@ -13,10 +13,10 @@ export const memorySampleSchema = z.strictObject({
   footprintBytes: bytes,
   /** Resident pages of the model file (vmtouch); `null` when residency is unknown. */
   modelResidentBytes: bytes.nullable(),
-  swapUsedBytes: bytes,
-  compressedBytes: bytes,
+  swapUsedBytes: bytes.nullable(),
+  compressedBytes: bytes.nullable(),
   /** Kernel memory pressure level. */
-  pressure: z.enum(['normal', 'warn', 'critical']),
+  pressure: z.enum(['normal', 'warn', 'critical']).nullable(),
 });
 export type MemorySample = z.infer<typeof memorySampleSchema>;
 
@@ -26,6 +26,16 @@ export const memorySeriesSchema = z.strictObject({
   treeChanges: z.number().int().nonnegative().optional(),
   /** At least one measured point before readiness on every launch. */
   startupCovered: z.boolean().optional(),
+  quality: z
+    .strictObject({
+      requestedHz: z.number().positive(),
+      maxGapMs: z.number().nonnegative(),
+      missingSamples: z.number().int().nonnegative(),
+      polls: z.number().int().nonnegative(),
+      residentPolls: z.number().int().nonnegative(),
+      ballastVerified: z.boolean().nullable(),
+    })
+    .optional(),
   source: z.enum(['footprint', 'top', 'rss-proxy']),
   residency: z.enum(['vmtouch', 'unknown']),
   /** Achieved sampling rate, not the requested one. */

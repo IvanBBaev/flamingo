@@ -63,6 +63,7 @@ export type BallastRequest = {
 };
 
 export type PlacedBallast = {
+  readonly minimumWiredBytes?: number;
   readonly enforcement: EnforcementReport;
   /** Stops the ballast and removes its filler; present only when a ballast is in place. */
   readonly release?: () => Promise<void>;
@@ -256,6 +257,7 @@ async function place(
               ballastBytes: p.plan.totalBytes,
               wiredVerified: notSwapped,
             },
+            minimumWiredBytes: p.before.wiredBytes + WIRED_SHARE * p.plan.totalBytes,
             release,
           };
         }

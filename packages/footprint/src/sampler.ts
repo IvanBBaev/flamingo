@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
-import type { MemorySample, MemorySeries } from '@memfit/contracts';
+import type { MemorySeries } from '@memfit/contracts';
 import { parseFootprintJson, treeFootprint } from './parse/footprint-json.ts';
 import { parsePsPairs, parsePsRss, processTree } from './parse/ps.ts';
 import { parsePressureLevel, parseSwapUsage, parseVmStat, parseVmtouch } from './parse/system.ts';
@@ -51,6 +51,7 @@ export type SamplerTools = {
 export type SampleOptions = {
   /** Sampling interval in milliseconds (100 or less for the ≥ 10 Hz the CP6 metric needs). */
   readonly intervalMs: number;
+  readonly minimumWiredBytes?: number;
   /** Stops sampling when aborted. */
   readonly signal?: AbortSignal;
   /** Stops sampling after this many milliseconds. */
@@ -121,7 +122,12 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
   const runStartMs = options.runStartMs ?? tools.now();
   const startedMs = tools.now();
 
-  let pids = await readTree(tools, pid, warn);
+  let treeFailures = 0;
+  const treeWarning = (message: string) => {
+    treeFailures++;
+    if (treeFailures === 1) warn(message);
+  };
+  let pids = await readTree(tools, pid, treeWarning);
 
   const footprintAvailable = await tools.canExecute(TOOL_PATHS.footprint);
   if (!footprintAvailable) warn(`${TOOL_PATHS.footprint} not found; falling back to top`);
@@ -135,7 +141,10 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     warn('vmtouch not found; model residency is unknown');
   }
 
-  const state = new SystemState(warn);
+  let ballastVerified = options.minimumWiredBytes === undefined ? null : true;
+  let incomplete = 0;
+  let maxGapMs = 0;
+  let missingIntervals = 0;
   const ticks: SystemTick[] = [];
   const polled: FootprintPoint[] = [];
   let residencyOk = vmtouch !== null;
@@ -153,10 +162,15 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     segments.push(
       recorder.stop().then((result) => {
         const parsed = result.status === 'ok' ? parseFootprintJson(result.stdout) : null;
-        if (!parsed) {
+        if (!parsed?.length) {
+          incomplete++;
           warn(`footprint produced no samples (${result.detail || 'unparsed output'})`);
           return [];
         }
+        // Retain partial sums for diagnostics but exclude incomplete runs from CP6.
+        incomplete += parsed.filter((tick) =>
+          members.some((member) => !tick.byPid.has(member)),
+        ).length;
         return parsed.map((tick) => ({
           wallMs: tick.wallMs,
           footprintBytes: treeFootprint(tick, members),
@@ -169,7 +183,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     for (;;) {
       const tickStart = tools.now();
       if (ticks.length > 0) {
-        const current = await readTree(tools, pid, warn);
+        const current = await readTree(tools, pid, treeWarning);
         if (current.length !== pids.length || current.some((member) => !pids.includes(member))) {
           treeChanges++;
           finishSegment();
@@ -193,30 +207,43 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
         tools.run(TOOL_PATHS.sysctl, ['-n', 'vm.swapusage']),
         tools.run(TOOL_PATHS.sysctl, ['-n', 'kern.memorystatus_vm_pressure_level']),
         tools.run(TOOL_PATHS.vmStat, []),
-        residencyOk && vmtouch !== null && options.modelFile !== undefined
+        vmtouch !== null && options.modelFile !== undefined
           ? tools.run(vmtouch, ['-m', VMTOUCH_MAX_FILE, options.modelFile])
           : Promise.resolve<RunResult | null>(null),
         recorder === null
           ? pollFootprint(tools, pids, currentSource)
           : Promise.resolve<PollPoint | null>(null),
       ]);
-      const vm = parseVmStat(vmStat.stdout);
-      let modelResidentBytes: number | null = null;
-      if (resident !== null) {
-        modelResidentBytes = parseVmtouch(resident.stdout, vm?.pageSize ?? state.pageSize);
-        if (modelResidentBytes === null && ticks.length === 0) {
-          warn(`vmtouch gave no residency (${resident.detail || 'unparsed output'})`);
-          residencyOk = false;
-        }
+      const vm = vmStat.status === 'ok' ? parseVmStat(vmStat.stdout) : null;
+      if (options.minimumWiredBytes !== undefined) {
+        const wired = /Pages wired down:\s*(\d+)/.exec(vmStat.stdout);
+        if (!vm || !wired || Number(wired[1]) * vm.pageSize < options.minimumWiredBytes)
+          ballastVerified = false;
       }
-      ticks.push(
-        state.resolve(tickStart, {
-          swap: parseSwapUsage(swap.stdout),
-          pressure: parsePressureLevel(pressure.stdout),
-          vm,
-          modelResidentBytes: residencyOk ? modelResidentBytes : null,
-        }),
-      );
+      const modelResidentBytes =
+        resident?.status === 'ok' && vm ? parseVmtouch(resident.stdout, vm.pageSize) : null;
+      if (residencyOk && modelResidentBytes === null) {
+        warn('vmtouch gave no residency; incomplete coverage');
+        residencyOk = false;
+      }
+      const swapUsedBytes = swap.status === 'ok' ? parseSwapUsage(swap.stdout) : null;
+      const level = pressure.status === 'ok' ? parsePressureLevel(pressure.stdout) : null;
+      if (
+        vm === null ||
+        swapUsedBytes === null ||
+        level === null ||
+        (options.modelFile !== undefined && modelResidentBytes === null) ||
+        point?.footprintBytes === null
+      ) {
+        if (incomplete++ === 0) warn('incomplete memory sample; unavailable values are unknown');
+      }
+      ticks.push({
+        wallMs: tickStart,
+        swapUsedBytes,
+        compressedBytes: vm?.compressedBytes ?? null,
+        pressure: level,
+        modelResidentBytes,
+      });
       if (point !== null) {
         pollSource = point.source;
         if (point.footprintBytes !== null) {
@@ -233,21 +260,42 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     }
   }
   const residency = residencyOk ? 'vmtouch' : 'unknown';
-  const systemTicks = residencyOk
-    ? ticks
-    : ticks.map((tick) => ({ ...tick, modelResidentBytes: null }));
-
   const series = buildSeries(
     footprintAvailable ? 'footprint' : pollSource,
     residency,
-    joinSamples(polled, systemTicks, runStartMs),
+    joinSamples(polled, ticks, runStartMs),
   );
-  return { ...series, treeChanges };
+  let previous = 0;
+  for (const sample of series.samples) {
+    const gap = sample.tMs - previous;
+    maxGapMs = Math.max(maxGapMs, gap);
+    missingIntervals += Math.max(0, Math.round(gap / intervalMs) - 1);
+    previous = sample.tMs;
+  }
+  maxGapMs = Math.max(maxGapMs, (ticks.at(-1)?.wallMs ?? runStartMs) - runStartMs - previous);
+  const missingSamples = Math.max(
+    incomplete,
+    treeFailures,
+    missingIntervals,
+    ticks.length - series.samples.length,
+  );
+  return {
+    ...series,
+    treeChanges,
+    quality: {
+      requestedHz: 1000 / intervalMs,
+      maxGapMs,
+      missingSamples,
+      polls: ticks.length,
+      residentPolls: ticks.filter((t) => t.modelResidentBytes !== null).length,
+      ballastVerified,
+    },
+  };
 }
 
 async function readTree(tools: SamplerTools, pid: number, warn: (m: string) => void) {
   const ps = await tools.run(TOOL_PATHS.ps, ['-A', '-o', 'pid=,ppid=']);
-  const pairs = parsePsPairs(ps.stdout);
+  const pairs = ps.status === 'ok' ? parsePsPairs(ps.stdout) : [];
   if (pairs.length === 0) warn(`ps gave no process list (${ps.detail}); sampling PID ${pid} only`);
   return processTree(pid, pairs);
 }
@@ -292,49 +340,4 @@ function sumOf(values: ReadonlyMap<number, number>, pids: readonly number[]): nu
   let sum = 0;
   for (const pid of pids) sum += values.get(pid) ?? 0;
   return sum;
-}
-
-/** Carries the last good reading forward when a poll cannot be read. */
-class SystemState {
-  pageSize = 16_384;
-  private swap: number | null = null;
-  private compressed: number | null = null;
-  private readonly warned = new Set<string>();
-  private readonly warn: (message: string) => void;
-
-  constructor(warn: (message: string) => void) {
-    this.warn = warn;
-  }
-
-  resolve(
-    wallMs: number,
-    read: {
-      swap: number | null;
-      pressure: MemorySample['pressure'] | null;
-      vm: { pageSize: number; compressedBytes: number } | null;
-      modelResidentBytes: number | null;
-    },
-  ): SystemTick {
-    if (read.vm !== null) this.pageSize = read.vm.pageSize;
-    this.swap = read.swap ?? this.swap;
-    this.compressed = read.vm?.compressedBytes ?? this.compressed;
-    if (read.swap === null) this.once('swap', 'sysctl vm.swapusage unreadable; swap carried or 0');
-    if (read.vm === null) this.once('vm', 'vm_stat unreadable; compressor carried or 0');
-    if (read.pressure === null) {
-      this.once('pressure', 'memory pressure unreadable; recorded as warn so the run is not clean');
-    }
-    return {
-      wallMs,
-      swapUsedBytes: this.swap ?? 0,
-      compressedBytes: this.compressed ?? 0,
-      pressure: read.pressure ?? 'warn',
-      modelResidentBytes: read.modelResidentBytes,
-    };
-  }
-
-  private once(key: string, message: string) {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    this.warn(message);
-  }
 }
