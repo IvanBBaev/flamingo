@@ -71,19 +71,18 @@ describe('prepareCacheState', () => {
       reasons: [],
     });
     expect(vmtouch.calls).toEqual([
-      [VMTOUCH, '-m', VMTOUCH_MAX_FILE, MODEL],
       [VMTOUCH, '-e', '-m', VMTOUCH_MAX_FILE, MODEL],
       [VMTOUCH, '-m', VMTOUCH_MAX_FILE, MODEL],
     ]);
   });
 
-  it('AC1: an already cold file is labelled cold without an eviction', async () => {
+  it('AC1: even an already cold file is evicted and verified', async () => {
     const vmtouch = fakeVmtouch({ resident: 0 });
     await expect(prepareCacheState('cold', MODEL, VMTOUCH, vmtouch.run)).resolves.toEqual({
-      cache: { state: 'cold', residencyBeforePct: 0, method: 'none' },
+      cache: { state: 'cold', residencyBeforePct: 0, method: 'vmtouch-e' },
       reasons: [],
     });
-    expect(vmtouch.calls).toHaveLength(1);
+    expect(vmtouch.calls).toHaveLength(2);
   });
 
   it('AC1: a failed eviction is never cold', async () => {

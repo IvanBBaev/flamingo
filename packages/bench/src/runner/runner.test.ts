@@ -229,6 +229,7 @@ describe('runner', () => {
         flags: flags(join(dir, 'ac3'), {
           workloads: ['sustained'],
           cache: 'cold',
+          reps: 1,
           enforcedGb: 12,
           parity: true,
         }),
@@ -279,7 +280,7 @@ describe('runner', () => {
         loadAvg1: expect.any(Number) as number,
       },
     });
-    expect(record?.cache).toEqual({ state: 'cold', residencyBeforePct: null, method: 'none' });
+    expect(record?.cache).toEqual({ state: 'warm', residencyBeforePct: null, method: 'none' });
     expect(record?.enforcement).toMatchObject({ mode: 'unenforced' });
     expect(record?.parity).toBeUndefined();
     expect(record?.labels).toEqual(['unenforced', 'phase0']);
@@ -344,7 +345,79 @@ it('refreshes the host and times each launch and request interval independently'
   for (const [i, r] of run.records.entries()) {
     const start = boundaries[2 * i] ?? 0;
     const end = boundaries[2 * i + 1] ?? 0;
-    expect(r.timing).toEqual({ engineStartMs: 1, workloadMs: end - start - 1 });
+    expect(r.timing).toMatchObject({ engineStartMs: 1, workloadMs: end - start - 1 });
     expect(r.timing.workloadMs).toBeGreaterThan(0);
   }
+});
+
+it.each(['cold', 'warm'] as const)(
+  'isolates cold trials and reuses warm processes (%s)',
+  async (cache) => {
+    const events: string[] = [];
+    const result = await runBench(
+      {
+        flags: flags(join(dir, 'cycles', cache), { workloads: ['prefill-cold-12k'], cache }),
+        command: ['m'],
+      },
+      collaborators({
+        probeHost: async () => ({ ...HOST, tools: { ...HOST.tools, vmtouch: '/fake/vmtouch' } }),
+        openEngine: fakeOpener({ prefillRate: 1_000_000 }, events),
+        cache: createCachePhase({
+          run: async (_, args) => {
+            events.push(args.includes('-e') ? 'evict' : 'verify');
+            return { status: 'ok', stdout: 'Resident Pages: 0/100', detail: '' };
+          },
+        }),
+      }),
+    );
+    expect(events).toEqual(
+      cache === 'cold'
+        ? Array(3).fill(['evict', 'verify', 'launch true', 'stop']).flat()
+        : ['verify', 'launch true', 'stop'],
+    );
+    const record = result.records[0];
+    expect(record?.results.perRep).toHaveLength(3);
+    expect(record?.cache.state).toBe(cache);
+    if (cache === 'cold') {
+      expect(record?.timing.coldTrials).toHaveLength(3);
+      for (const trial of record?.timing.coldTrials ?? []) {
+        expect(trial.ttftMs).toBeGreaterThan(0);
+        expect(trial.loadMs).toBeNull();
+        expect(trial.prefillMs).toBeNull();
+      }
+    } else expect(record?.timing.coldTrials).toBeUndefined();
+  },
+);
+
+it('stops and releases the failing second cold trial before abandoning the batch', async () => {
+  const events: string[] = [];
+  let trial = 0;
+  await expect(
+    runBench(
+      {
+        flags: flags(join(dir, 'abort-cold'), { workloads: ['prefill-cold-12k'] }),
+        command: ['m'],
+      },
+      collaborators({
+        cache: async () => ({
+          status: 'done',
+          report: {
+            cache: { state: 'cold', method: 'vmtouch-e', residencyBeforePct: 0 },
+            enforcement: { mode: 'unenforced', freeBytes: 0 },
+            release: async () => {
+              events.push('release');
+            },
+          },
+        }),
+        openEngine: async (path) => {
+          const engine = await fakeOpener({ prefillRate: 1_000_000 }, events)(path);
+          return {
+            ...engine,
+            launch: (values) => engine.launch({ ...values, ctx: ++trial === 2 ? 32 : values.ctx }),
+          };
+        },
+      }),
+    ),
+  ).rejects.toThrow(/HTTP 400/);
+  expect(events).toEqual(['launch true', 'stop', 'release', 'launch true', 'stop', 'release']);
 });

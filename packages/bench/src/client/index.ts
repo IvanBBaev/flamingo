@@ -29,6 +29,8 @@ export type TokenLogprob = {
 };
 
 export type ChatResult = {
+  readonly loadMs?: number | null;
+  readonly prefillMs?: number | null;
   /** Time to the first content event; for a non-streamed request, the full response time. */
   readonly ttftMs: number;
   readonly totalMs: number;
@@ -137,6 +139,8 @@ function requestSignal(options: ClientOptions): AbortSignal | undefined {
 }
 
 type Mutable = {
+  loadMs?: number;
+  prefillMs?: number;
   text: string;
   pieces: string[];
   tokenTimesMs: number[];
@@ -189,6 +193,8 @@ async function readStream(
   if (first === undefined) throw new Error('chat completion: no streamed content');
   return {
     ttftMs: first,
+    loadMs: state.loadMs ?? null,
+    prefillMs: state.prefillMs ?? null,
     totalMs,
     tokenTimesMs: state.tokenTimesMs,
     text: state.text,
@@ -211,6 +217,12 @@ function handleEvent(event: string, state: Mutable, now: Clock, t0: number): boo
   if (data === '[DONE]') return true;
   const json = JSON.parse(data) as unknown;
   if (asObject(json)?.['error'] != null) throw new Error('chat completion: stream error');
+  const timings = asObject(asObject(json)?.['timings']);
+  const load = timings?.['load_ms'];
+  const prompt = timings?.['prompt_ms'];
+  if (typeof load === 'number' && Number.isFinite(load) && load >= 0) state.loadMs = load;
+  if (typeof prompt === 'number' && Number.isFinite(prompt) && prompt >= 0)
+    state.prefillMs = prompt;
   readUsage(json, state);
   const choice = firstChoice(json);
   if (choice === undefined) return false;

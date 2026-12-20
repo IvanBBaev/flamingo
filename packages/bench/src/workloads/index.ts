@@ -181,11 +181,12 @@ export function workloadPrompts(
   spec: WorkloadSpec,
   reps: number,
   cache: string = spec.defaultCache,
+  offset = 0,
 ): WorkloadPrompts {
   return {
     warmup: cache === 'warm' ? buildPrompt(`${spec.name}-warmup`, WARMUP.words) : null,
     reps: Array.from({ length: reps }, (_, rep) =>
-      buildPrompt(`${spec.name}-r${rep + 1}`, spec.promptWords),
+      buildPrompt(`${spec.name}-r${offset + rep + 1}`, spec.promptWords),
     ),
   };
 }
@@ -267,6 +268,7 @@ export type WorkloadRunOptions = {
   readonly apiBase: string;
   readonly reps: number;
   readonly cache?: string;
+  readonly offset?: number;
   readonly now?: Clock;
   readonly signal?: AbortSignal;
   readonly requestTimeoutMs?: number;
@@ -274,6 +276,7 @@ export type WorkloadRunOptions = {
 
 export type WorkloadRun = {
   readonly workloadMs: number;
+  readonly requests: { ttftMs: number; loadMs: number | null; prefillMs: number | null }[];
   readonly spec: WorkloadSpec;
   readonly promptSha256: string;
   readonly results: Summary;
@@ -287,7 +290,7 @@ export async function runWorkload(
   if (!Number.isInteger(options.reps) || options.reps < 1) {
     throw new Error(`reps must be a positive integer, got ${options.reps}`);
   }
-  const prompts = workloadPrompts(spec, options.reps, options.cache);
+  const prompts = workloadPrompts(spec, options.reps, options.cache, options.offset);
   // The HTTP client reads its clock immediately before sending and after consuming
   // a response. Capture the outer boundaries including warm-up, excluding prompt setup.
   const now = options.now ?? defaultClock;
@@ -309,6 +312,7 @@ export async function runWorkload(
       client,
     );
   }
+  const requests: WorkloadRun['requests'] = [];
   const perRep: number[] = [];
   for (const prompt of prompts.reps) {
     const result = await chatCompletion(
@@ -316,11 +320,17 @@ export async function runWorkload(
       { prompt, maxTokens: spec.maxTokens },
       client,
     );
+    requests.push({
+      ttftMs: result.ttftMs,
+      loadMs: result.loadMs ?? null,
+      prefillMs: result.prefillMs ?? null,
+    });
     perRep.push(measure(spec, result));
   }
   if (firstRequest === undefined) throw new Error('workload sent no requests');
   return {
     spec,
+    requests,
     workloadMs: lastResponse - firstRequest,
     promptSha256: promptSha256(prompts),
     results: summarize(perRep, spec.unit),

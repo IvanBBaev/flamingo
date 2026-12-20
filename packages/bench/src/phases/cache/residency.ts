@@ -77,10 +77,6 @@ export async function prepareCacheState(
   }
 
   if (requested === 'cold') {
-    const before = await residencyPct(run, vmtouch, modelPath);
-    if (before !== null && before <= COLD_MAX_PCT) {
-      return { cache: { state: 'cold', residencyBeforePct: before, method: 'none' }, reasons: [] };
-    }
     const evicted = await run(vmtouch, ['-e', '-m', VMTOUCH_MAX_FILE, modelPath]);
     const after = await residencyPct(run, vmtouch, modelPath);
     const method = evicted.status === 'ok' ? 'vmtouch-e' : 'none';

@@ -43,6 +43,12 @@ describe('stream evidence', () => {
     );
   });
 
+  it('preserves reported load and prefill durations independently of TTFT', async () => {
+    reply(content + finish + 'data: {"timings":{"load_ms":38,"prompt_ms":9.5}}\n\n' + usage + done);
+    const result = await chatCompletion(apiBase, { prompt: 'test', maxTokens: 2 });
+    expect(result).toMatchObject({ loadMs: 38, prefillMs: 9.5 });
+  });
+
   it('handles CRLF split across chunks and a trailing usage event', async () => {
     reply(...(content + content + finish + usage + done).replaceAll('\n', '\r\n'));
     const result = await chatCompletion(apiBase, { prompt: 'test', maxTokens: 2 });

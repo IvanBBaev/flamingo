@@ -21,7 +21,7 @@ import {
   writeRecord,
   type ModelInfo,
 } from '../record/index.ts';
-import { monitorThermal, settle, waitForPoll } from './evidence.ts';
+import { monitorThermal, severity, settle, waitForPoll } from './evidence.ts';
 import { probeHost, probeThermal } from '@memfit/host-probe';
 import {
   DEFAULT_SAMPLE_INTERVAL_MS,
@@ -32,6 +32,9 @@ import {
 import {
   fitsContext,
   runWorkload,
+  promptSha256,
+  workloadPrompts,
+  summarize,
   WORKLOAD_NAMES,
   WORKLOADS,
   type WorkloadName,
@@ -213,98 +216,157 @@ export async function runLocked(
     const freeBytes = c.freeMemory();
 
     const validity = await c.validity({ ...context, freeBytes, loadAvg1, settleMs });
-    const cache = await c.cache({ ...context, freeBytes, warn: c.warn });
-    // The `--enforced` ballast goes after the engine, however the launch or the run ends.
-    const releaseBallast = cache.status === 'done' ? cache.report.release : undefined;
+    const cold = cacheState === 'cold';
+    const count = cold ? flags.reps : 1;
+    const runCycle = async (index: number) => {
+      signal?.throwIfAborted();
+      const available = index === 0 ? freeBytes : c.freeMemory();
+      const cache = await c.cache({ ...context, freeBytes: available, warn: c.warn });
+      // The `--enforced` ballast goes after the engine, however the launch or the run ends.
+      const releaseBallast = cache.status === 'done' ? cache.report.release : undefined;
 
-    const stopThermal = monitorThermal(c.probeThermal);
-    let launchStart = c.now();
-    const engine = await session
-      .launch(
-        { model: modelPath, ctx: flags.ctx, ...(capMib === undefined ? {} : { capMib }) },
-        signal,
-        () => {
-          launchStart = c.now();
-        },
-      )
-      .catch(async (error: unknown) => {
-        await stopThermal();
-        await releaseBallast?.();
-        throw error;
-      });
-    const engineStartMs = c.now() - launchStart;
-
-    let inRun;
-    const apiBase = joinUrl(engine.baseUrl, session.basePath);
-    const stopSampling = new AbortController();
-    let memory: MemorySeries;
-    let run;
-    let parity;
-    try {
-      const sampled = c.sampler(engine.pid, {
-        intervalMs: c.sampleIntervalMs,
-        signal: stopSampling.signal,
-        modelFile: modelPath,
-      });
-      try {
-        run = await runWorkload(spec, {
-          apiBase,
-          reps: flags.reps,
-          cache: cacheState,
-          now: c.now,
-          requestTimeoutMs: c.requestTimeoutMs,
-          ...(signal === undefined ? {} : { signal }),
+      const stopThermal = monitorThermal(c.probeThermal);
+      let launchStart = c.now();
+      const engine = await session
+        .launch(
+          { model: modelPath, ctx: flags.ctx, ...(capMib === undefined ? {} : { capMib }) },
+          signal,
+          () => {
+            launchStart = c.now();
+          },
+        )
+        .catch(async (error: unknown) => {
+          await stopThermal();
+          await releaseBallast?.();
+          throw error;
         });
-      } finally {
-        stopSampling.abort();
-        memory = await sampled;
-      }
-      // Without --parity the comparison is not requested: no call, no reason, no parity field.
-      parity = flags.parity
-        ? await c.parity({
-            ...context,
-            apiBase,
-            logprobs: session.logprobs,
-            recipeId: session.recipeId,
-            engineVersion: session.version ?? 'unknown',
-            argv: engine.argv.map((arg) => redactHome(arg, c.home)),
-            modelSha256: model.sha256,
-            // What the cache phase reached, not what was asked for: only a run that really is
-            // in the `reference` state may become the parity reference.
-            ...(cache.status === 'done' ? { establishedCacheState: cache.report.cache.state } : {}),
-          })
-        : undefined;
-    } finally {
-      try {
-        inRun = await stopThermal();
-        await engine.stop();
-      } finally {
-        await releaseBallast?.();
-      }
-    }
+      const engineStartMs = c.now() - launchStart;
 
+      let inRun;
+      const apiBase = joinUrl(engine.baseUrl, session.basePath);
+      const stopSampling = new AbortController();
+      let memory: MemorySeries;
+      let run;
+      let parity;
+      try {
+        const sampled = c.sampler(engine.pid, {
+          intervalMs: c.sampleIntervalMs,
+          signal: stopSampling.signal,
+          modelFile: modelPath,
+        });
+        try {
+          run = await runWorkload(spec, {
+            apiBase,
+            reps: cold ? 1 : flags.reps,
+            offset: index,
+            cache: cacheState,
+            now: c.now,
+            requestTimeoutMs: c.requestTimeoutMs,
+            ...(signal === undefined ? {} : { signal }),
+          });
+        } finally {
+          stopSampling.abort();
+          memory = await sampled;
+        }
+        // Without --parity the comparison is not requested: no call, no reason, no parity field.
+        parity =
+          flags.parity && index === count - 1
+            ? await c.parity({
+                ...context,
+                apiBase,
+                logprobs: session.logprobs,
+                recipeId: session.recipeId,
+                engineVersion: session.version ?? 'unknown',
+                argv: engine.argv.map((arg) => redactHome(arg, c.home)),
+                modelSha256: model.sha256,
+                // What the cache phase reached, not what was asked for: only a run that really is
+                // in the `reference` state may become the parity reference.
+                ...(cache.status === 'done'
+                  ? { establishedCacheState: cache.report.cache.state }
+                  : {}),
+              })
+            : undefined;
+      } finally {
+        try {
+          inRun = await stopThermal();
+          await engine.stop();
+        } finally {
+          await releaseBallast?.();
+        }
+      }
+
+      const cacheReport: CacheReport =
+        cache.status === 'done'
+          ? cache.report
+          : {
+              cache: {
+                state: cold ? 'warm' : cacheState,
+                residencyBeforePct: null,
+                method: 'none',
+              },
+              enforcement: { mode: 'unenforced', freeBytes: available },
+            };
+
+      return { cache, cacheReport, engine, engineStartMs, run, memory, inRun, parity, launchStart };
+    };
+
+    const first = await runCycle(0);
+    const cycles = [first];
+    for (let i = 1; i < count; i++) cycles.push(await runCycle(i));
+    const { parity, engine } = cycles.at(-1) ?? first;
+    const inRun = { ...first.inRun };
+    const memory: MemorySeries = { ...first.memory, samples: [] };
+    const cacheReport = { ...first.cacheReport };
     const reasons: string[] = [];
-    if (inRun.thermalWorst !== 'nominal') reasons.push(`thermal in run: ${inRun.thermalWorst}`);
-    if (validity.status === 'not-run') reasons.push(validity.reason);
-    if (cache.status === 'not-run') reasons.push(cache.reason);
-    if (cache.status === 'done') reasons.push(...(cache.report.reasons ?? []));
+    for (const trial of cycles) {
+      const { cache, cacheReport: report, memory: series } = trial;
+      if (trial !== first) inRun.thermalSamples += trial.inRun.thermalSamples;
+      if (severity(trial.inRun.thermalWorst) > severity(inRun.thermalWorst))
+        inRun.thermalWorst = trial.inRun.thermalWorst;
+      if (cache.status === 'not-run') reasons.push(cache.reason);
+      else reasons.push(...(report.reasons ?? []));
+      if (cold && report.cache.state !== 'cold') cacheReport.cache = report.cache;
+      if (report.enforcement.mode === 'unenforced' || !report.enforcement.wiredVerified)
+        cacheReport.enforcement = report.enforcement;
+      if (series.source === 'rss-proxy' || memory.source === 'footprint')
+        memory.source = series.source;
+      if (series.residency === 'unknown') memory.residency = 'unknown';
+      memory.hz = Math.min(memory.hz, series.hz);
+      memory.peakCp6Bytes = Math.max(memory.peakCp6Bytes, series.peakCp6Bytes);
+      for (const sample of series.samples)
+        memory.samples.push({
+          ...sample,
+          tMs: sample.tMs + (trial.launchStart - first.launchStart),
+        });
+    }
+    if (inRun.thermalWorst !== 'nominal') reasons.unshift(`thermal in run: ${inRun.thermalWorst}`);
+    if (validity.status === 'not-run') reasons.unshift(validity.reason);
     if (parity?.status === 'not-run') reasons.push(parity.reason);
-    if (flags.enforcedGb !== undefined && cache.status === 'not-run') {
+    if (flags.enforcedGb !== undefined && cycles.some((t) => t.cache.status === 'not-run')) {
       reasons.push(`enforcement: ${flags.enforcedGb} GB requested, not applied`);
     }
-    const cacheReport: CacheReport =
-      cache.status === 'done'
-        ? cache.report
-        : {
-            cache: { state: cacheState, residencyBeforePct: null, method: 'none' },
-            enforcement: { mode: 'unenforced', freeBytes },
-          };
-    // In-run rule (ADR 0002 §2): swap delta 0 and pressure `normal` while sampling.
     reasons.push(...inRunReasons(memory, host.swapUsedBytes));
+    const uniqueReasons = [...new Set(reasons)];
+    const timing = {
+      engineStartMs: cycles.reduce((sum, t) => sum + t.engineStartMs, 0),
+      workloadMs: cycles.reduce((sum, t) => sum + t.run.workloadMs, 0),
+      ...(cold
+        ? {
+            coldTrials: cycles.flatMap((t) =>
+              t.run.requests.map((request) => ({
+                ...request,
+                engineStartMs: t.engineStartMs,
+                cache: t.cacheReport.cache,
+                enforcement: t.cacheReport.enforcement,
+              })),
+            ),
+          }
+        : {}),
+    };
     const validityReport =
       validity.status === 'done'
-        ? withReasons(validity.report, reasons)
-        : invalidValidity(reasons, {
+        ? withReasons(validity.report, uniqueReasons)
+        : invalidValidity(uniqueReasons, {
             acPower: host.power === 'ac',
             thermal: host.thermal,
             freeBytes,
@@ -327,16 +389,23 @@ export async function runLocked(
       model,
       workload: {
         name,
-        promptSha256: run.promptSha256,
+        promptSha256: cold
+          ? promptSha256(workloadPrompts(spec, flags.reps, cacheState))
+          : first.run.promptSha256,
         maxTokens: spec.maxTokens,
         repetitions: flags.reps,
       },
       cache: cacheReport.cache,
       enforcement: cacheReport.enforcement,
-      results: run.results,
+      results: cold
+        ? summarize(
+            cycles.flatMap((t) => t.run.results.perRep),
+            spec.unit,
+          )
+        : first.run.results,
       memory,
       ...(parityReport === undefined ? {} : { parity: parityReport }),
-      timing: { engineStartMs, workloadMs: run.workloadMs },
+      timing,
       validity: { ...validityReport, inRun },
       labels: deriveLabels(cacheReport.enforcement, memory),
     });

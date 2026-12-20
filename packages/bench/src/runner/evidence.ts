@@ -29,7 +29,7 @@ export async function settle(
   return { host, loadAvg1, settleMs };
 }
 
-function severity(state: string): number {
+export function severity(state: string): number {
   if (state === 'nominal') return 0;
   const level = /^warning-(\d+)$/.exec(state);
   return level ? 2 + Number(level[1]) : 1;
