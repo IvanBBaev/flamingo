@@ -17,6 +17,7 @@ export type BenchFlags = {
   readonly cache?: CacheStateName;
   /** `--enforced <GB>`: memory cap in GB (1 GB = 1024 MiB). */
   readonly enforcedGb?: number;
+  readonly capMib?: number;
   readonly parity: boolean;
   readonly out: string;
   /** Run only these workloads (all by default). */
@@ -40,3 +41,10 @@ export type PhaseContext = {
   readonly modelPath: string;
   readonly signal?: AbortSignal;
 };
+
+export function engineCap(flags: BenchFlags): number | undefined {
+  return (
+    flags.capMib ??
+    (flags.enforcedGb === undefined ? undefined : Math.round(flags.enforcedGb * 1024))
+  );
+}

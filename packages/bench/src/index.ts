@@ -12,3 +12,4 @@ export * from './phases/validity/index.ts';
 export * from './phases/cache/index.ts';
 export * from './phases/parity/index.ts';
 export * from './runner/dry-run.ts';
+export * from './runner/matrix.ts';

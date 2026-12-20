@@ -1,3 +1,4 @@
+import { engineCap } from './types.ts';
 import { homedir, freemem, loadavg } from 'node:os';
 import { resolve } from 'node:path';
 import type { BenchRecord, HostReport, MemorySeries, ParityReport } from '@memfit/contracts';
@@ -172,9 +173,10 @@ export async function runBench(
  * engine launch, sampler start, warm-up and repetitions, sampler stop, parity phase, engine
  * stop, then one sealed record written to `flags.out`.
  */
-async function runLocked(
+export async function runLocked(
   options: BenchRunOptions,
   collaborators: BenchCollaborators,
+  defer?: (record: BenchRecord, onSealed?: (id: string) => Promise<void>) => void,
 ): Promise<BenchRun> {
   const { flags, signal } = options;
   const c = collaborators;
@@ -183,7 +185,7 @@ async function runLocked(
   const session = await c.openEngine(resolve(flags.recipe));
 
   const command = options.command.map((arg) => redactHome(arg, c.home));
-  const capMib = flags.enforcedGb === undefined ? undefined : Math.round(flags.enforcedGb * 1024);
+  const capMib = engineCap(flags);
 
   const selected = flags.workloads ?? WORKLOAD_NAMES;
   const skipped = selected.filter((name) => !fitsContext(WORKLOADS[name], flags.ctx));
@@ -287,7 +289,7 @@ async function runLocked(
     if (cache.status === 'not-run') reasons.push(cache.reason);
     if (cache.status === 'done') reasons.push(...(cache.report.reasons ?? []));
     if (parity?.status === 'not-run') reasons.push(parity.reason);
-    if (capMib !== undefined && cache.status === 'not-run') {
+    if (flags.enforcedGb !== undefined && cache.status === 'not-run') {
       reasons.push(`enforcement: ${flags.enforcedGb} GB requested, not applied`);
     }
     const cacheReport: CacheReport =
@@ -339,8 +341,12 @@ async function runLocked(
       labels: deriveLabels(cacheReport.enforcement, memory),
     });
     records.push(record);
-    paths.push(await c.writeRecord(flags.out, record));
-    if (parity?.status === 'done') await parity.onSealed?.(record.id);
+    const onSealed = parity?.status === 'done' ? parity.onSealed : undefined;
+    if (defer) defer(record, onSealed);
+    else {
+      paths.push(await c.writeRecord(flags.out, record));
+      await onSealed?.(record.id);
+    }
   }
   return { records, paths, skipped };
 }

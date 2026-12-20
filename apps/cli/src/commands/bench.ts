@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {
   BenchLockBusyError,
@@ -5,6 +6,9 @@ import {
   defaultCollaborators,
   fitsContext,
   runBench,
+  matrixSchema,
+  runMatrix,
+  previewMatrix,
   dryRun,
   formatDryRun,
   WORKLOAD_NAMES,
@@ -27,12 +31,21 @@ export const BENCH_USAGE = [
   `  --reps <n>         Repetitions per workload (default ${BENCH_DEFAULTS.reps})`,
   `  --cache <state>    ${CACHE_STATES.join('|')} (default: per workload)`,
   '  --enforced <GB>    Memory cap in GB (1 GB = 1024 MiB)',
+  '  --cap-mib <MiB>    Engine cap, independent of --enforced',
+  '  --workload <name>  Select a workload (repeatable)',
+  '  --matrix <file>    Run a JSON matrix of cells in order, resuming valid results',
+  '  --redo-invalid     Retry invalid matrix cells once at the end',
   '  --parity           Run the parity phase',
   `  --out <dir>        Directory for the records (default ${BENCH_DEFAULTS.out})`,
   '  --dry-run          Preview checks and workload estimates without launching an engine',
   '  --json             Print the dry run as JSON',
   '  --wait             Wait for another running bench instead of exiting 2',
   '  -h, --help         Show this help',
+  '',
+  'Matrix file example:',
+  '  {"out":"results/local","aa":true,"cells":[{"recipe":"recipes/llama-cpp-brew.json","model":"model.gguf"}]}',
+  '  Optional canary: {"recipe":"...","reference":"..."} at the top level.',
+  '  Canary uses the first cell settings and the reference workload.',
   '',
 ].join('\n');
 
@@ -56,13 +69,15 @@ function isCacheState(value: string): value is CacheStateName {
 
 /** Parses every `memfit bench` flag up front; throws `BenchUsageError` on any problem. */
 export function parseBenchArgs(args: readonly string[]): BenchFlags {
-  let values: Record<string, string | boolean | undefined>;
+  let values: Record<string, string | string[] | boolean | undefined>;
   try {
     ({ values } = parseArgs({
       args: [...args],
       strict: true,
       allowPositionals: false,
       options: {
+        'cap-mib': { type: 'string' },
+        workload: { type: 'string', multiple: true },
         recipe: { type: 'string' },
         model: { type: 'string' },
         ctx: { type: 'string' },
@@ -91,7 +106,17 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
   if (model === undefined) throw new BenchUsageError('--model is required');
 
   const ctx = positiveInteger('ctx', text('ctx'), BENCH_DEFAULTS.ctx);
-  if (!WORKLOAD_NAMES.some((name) => fitsContext(WORKLOADS[name], ctx))) {
+  const raw = values['workload'];
+  const workloads = Array.isArray(raw)
+    ? raw.map((value) => {
+        const name = WORKLOAD_NAMES.find((n) => n === value);
+        if (!name) throw new BenchUsageError('unknown workload: ' + value);
+        return name;
+      })
+    : undefined;
+  if (workloads && workloads.length !== new Set(workloads).size)
+    throw new BenchUsageError('duplicate workload');
+  if (!(workloads ?? WORKLOAD_NAMES).some((name) => fitsContext(WORKLOADS[name], ctx))) {
     throw new BenchUsageError(`--ctx ${ctx} is too small for every workload`);
   }
   const reps = positiveInteger('reps', text('reps'), BENCH_DEFAULTS.reps);
@@ -114,6 +139,10 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     model,
     ctx,
     reps,
+    ...(workloads ? { workloads } : {}),
+    ...(text('cap-mib') === undefined
+      ? {}
+      : { capMib: positiveInteger('cap-mib', text('cap-mib'), 0) }),
     ...(cache === undefined ? {} : { cache }),
     ...(enforcedGb === undefined ? {} : { enforcedGb }),
     parity: values['parity'] === true,
@@ -133,6 +162,74 @@ export function createBenchCommand(
       if (args.includes('--help') || args.includes('-h')) {
         io.stdout(BENCH_USAGE);
         return EXIT.ok;
+      }
+      if (args.some((arg) => arg === '--matrix' || arg.startsWith('--matrix='))) {
+        let options;
+        try {
+          const { values } = parseArgs({
+            args: [...args],
+            allowPositionals: false,
+            strict: true,
+            options: {
+              matrix: { type: 'string' },
+              wait: { type: 'boolean' },
+              'dry-run': { type: 'boolean' },
+              'redo-invalid': { type: 'boolean' },
+              json: { type: 'boolean' },
+            },
+          });
+          if (!values.matrix) throw new BenchUsageError('--matrix requires a file');
+          if (values.json && !values['dry-run'])
+            throw new BenchUsageError('--json requires --dry-run');
+          const matrix = matrixSchema.parse(JSON.parse(await readFile(values.matrix, 'utf8')));
+          options = { matrix, values };
+        } catch (error) {
+          io.stderr('memfit bench: ' + (error as Error).message + '\n');
+          return EXIT.usage;
+        }
+        try {
+          const { matrix, values } = options;
+          const c = {
+            ...collaborators(),
+            warn: (message: string) => io.stderr('memfit bench: ' + message + '\n'),
+          };
+          if (values['dry-run']) {
+            const plan = await previewMatrix(matrix, c);
+            if (values.json) io.stdout(JSON.stringify(plan) + '\n');
+            else {
+              if (plan.canary) io.stdout('Canary\n' + formatDryRun(plan.canary));
+              plan.plans.forEach((cell, i) =>
+                io.stdout(
+                  'Cell ' +
+                    (i + 1) +
+                    (plan.aa && i === 0 ? ' (A/A ×2)' : '') +
+                    '\n' +
+                    formatDryRun(cell),
+                ),
+              );
+              io.stdout(
+                'Total estimate: ' +
+                  (plan.totalMs === null ? 'unknown' : plan.totalMs + ' ms') +
+                  '\n',
+              );
+            }
+            return plan.valid ? EXIT.ok : EXIT.usage;
+          }
+          const summaries = await runMatrix(matrix, c, {
+            wait: values.wait ?? false,
+            redoInvalid: values['redo-invalid'] ?? false,
+          });
+          for (const row of summaries)
+            io.stdout(
+              'Cell ' + (row.index + 1) + ': ' + row.status + ' (' + row.attempts + ' attempts)\n',
+            );
+          return summaries.every((r) => r.status === 'valid' || r.status === 'resumed')
+            ? EXIT.ok
+            : EXIT.failure;
+        } catch (error) {
+          io.stderr('memfit bench: ' + (error as Error).message + '\n');
+          return error instanceof BenchLockBusyError ? EXIT.usage : EXIT.failure;
+        }
       }
       let flags: BenchFlags;
       try {

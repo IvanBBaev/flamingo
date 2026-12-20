@@ -1,3 +1,4 @@
+import { engineCap } from './types.ts';
 import { constants } from 'node:fs';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
@@ -102,7 +103,7 @@ export async function dryRun(
   const host = await c.probeHost();
   const modelPath = resolve(flags.model);
   const recipe = await tools.loadRecipe(resolve(flags.recipe));
-  const capMib = flags.enforcedGb === undefined ? undefined : Math.round(flags.enforcedGb * 1024);
+  const capMib = engineCap(flags);
   const argv = expandRecipe(recipe, {
     model: modelPath,
     ctx: flags.ctx,
