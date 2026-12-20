@@ -1,3 +1,4 @@
+import { buildIdentity } from './identity.ts';
 import { createServer } from 'node:net';
 import { expandRecipe, launchRecipe, loadRecipe, probeVersion } from '@memfit/recipes';
 import type { Recipe } from '@memfit/contracts';
@@ -55,6 +56,7 @@ export async function openRecipeEngine(
   const version = await probeVersion(recipe, cwd);
   const pickPort = options.port ?? freeLoopbackPort;
   return {
+    build: await buildIdentity(recipe, options.cwd),
     recipeId: recipe.id,
     version,
     basePath: recipe.api.basePath,

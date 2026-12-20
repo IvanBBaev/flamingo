@@ -12,6 +12,7 @@ import { matrixSchema, runMatrix } from './matrix.ts';
 import { matrixFakes, testMatrix } from './fixtures/matrix.ts';
 import { readRecords } from './dry-run.ts';
 import { recordedArgv } from './engine.ts';
+import { configuration } from './identity.ts';
 import { engineCap } from './types.ts';
 import { pidIsAlive } from '../lock/index.ts';
 
@@ -161,3 +162,38 @@ it('runs the canary before regular cells and carries its verdict to every row', 
   expect(rows).toHaveLength(2);
   for (const row of rows) expect(row.validity.reasons.join(' ')).toContain('canary fake-engine');
 }, 20000);
+
+it('separates build, method inputs and host identity from ephemeral launch details', async () => {
+  const c = matrixFakes(out);
+  const cell = testMatrix(out).cells[0]!;
+  const flags = { ...cell, out, parity: false };
+  const session = await c.openEngine(cell.recipe);
+  const host = await c.probeHost();
+  const build = session.build!;
+  const model = 'f'.repeat(64);
+  const key = (change = {}, engine = session, machine = host, sha = model) =>
+    configuration({ ...flags, ...change }, engine, machine, sha, 'sustained').id;
+  expect(build.executableSha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(build.scripts).toHaveLength(1);
+  expect(key({ out: 'other' }, session, { ...host, swapUsedBytes: 10 })).toBe(key());
+  const ids = [
+    key(),
+    key({ ctx: 4096 }),
+    key({ cache: 'cold' }),
+    key({ enforcedGb: 8 }),
+    key({ capMib: 8192 }),
+    key({ reps: 2 }),
+    key({}, { ...session, version: 'new' }),
+    key({}, session, { ...host, macos: 'new' }),
+    key({}, session, host, '0'.repeat(64)),
+    key({}, { ...session, build: { ...build, executableSha256: '1'.repeat(64) } }),
+    key({}, { ...session, build: { ...build, recipeSha256: '2'.repeat(64) } }),
+    ...['-b', '-ub', '-ctk', '-ctv', '-ngl'].map((flag) =>
+      key({}, { ...session, build: { ...build, argv: [flag, '4'] } }),
+    ),
+  ];
+  expect(new Set(ids).size).toBe(ids.length);
+  const recipe = await loadRecipe(cell.recipe);
+  const argv = (port: number) => recordedArgv(recipe, { port, ctx: flags.ctx, model: flags.model });
+  expect(argv(3210)).toEqual(argv(4567));
+});

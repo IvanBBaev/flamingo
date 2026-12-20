@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { configuration, type buildIdentity } from './identity.ts';
 import { engineCap } from './types.ts';
 import { homedir, freemem, loadavg } from 'node:os';
 import { resolve } from 'node:path';
@@ -68,6 +70,7 @@ export type LaunchedEngine = {
 
 /** One recipe, opened: its identity and a way to start it with given values. */
 export type EngineSession = {
+  readonly build?: Awaited<ReturnType<typeof buildIdentity>>;
   readonly recipeId: string;
   /** Probed engine version, or null if the probe found none. */
   readonly version: string | null;
@@ -421,6 +424,8 @@ export async function runLocked(
       parity?.status === 'done' ? parity.report : undefined;
 
     const record = buildRecord({
+      executionId: randomUUID(),
+      configuration: configuration(flags, session, host, model.sha256, name),
       createdAt: c.timestamp(),
       command: [...command],
       host,

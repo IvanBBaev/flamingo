@@ -1,10 +1,10 @@
+import { configuration } from './identity.ts';
 import { spawn } from 'node:child_process';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import {
   benchRecordSchema,
-  canonicalSha256,
   verifySeal,
   BENCH_RECORD_ID_OMIT,
   type BenchRecord,
@@ -222,19 +222,18 @@ async function executeMatrix(
     const session = await c.openEngine(resolve(cell.recipe));
     const model = await c.describeModel(resolve(cell.model));
     signal.throwIfAborted();
-    // The normalized command includes every cell flag, including the selected workloads.
-    const key = (argv: readonly string[], sha: string, version: string) =>
-      canonicalSha256({ argv, sha, version });
-    const expected = key(
-      command.map((a) => redactHome(a, c.home)),
-      model.sha256,
-      session.version ?? 'unknown',
-    );
     const required = (flags.workloads ?? WORKLOAD_NAMES).filter((name) =>
       fitsContext(WORKLOADS[name], flags.ctx),
     );
+    const expected = new Map<keyof typeof WORKLOADS, string>();
+    if (!buffer && history.length && session.build?.executableSha256 && session.version) {
+      const host = await c.probeHost();
+      for (const name of required)
+        expected.set(name, configuration(flags, session, host, model.sha256, name).id);
+    }
     if (
       !buffer &&
+      required.length > 0 &&
       failures.length === 0 &&
       calibrationReasons(calibration).length === 0 &&
       required.every((name) =>
@@ -245,7 +244,8 @@ async function executeMatrix(
             (!matrix.canary || r.validity.canary?.recipeId === calibration.canary?.recipeId) &&
             r.workload.name === name &&
             r.engine.recipeId === session.recipeId &&
-            key(r.command, r.model.sha256, r.engine.version) === expected,
+            r.configuration !== undefined &&
+            r.configuration.id === expected.get(name),
         ),
       )
     )

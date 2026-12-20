@@ -166,7 +166,7 @@ describe('runner', () => {
     },
   );
 
-  it('AC2: identical inputs give identical ids; only createdAt differs', async () => {
+  it('AC2: identical inputs share a configuration across independent executions', async () => {
     const stepClock = (): (() => number) => {
       let t = 0;
       return () => (t += 1);
@@ -188,7 +188,11 @@ describe('runner', () => {
       );
     const a = await once('2026-12-01T10:00:00.000Z');
     const b = await once('2026-12-02T12:00:00.000Z');
-    expect(b.records.map((record) => record.id)).toEqual(a.records.map((record) => record.id));
+    expect(b.records.map((r) => r.configuration?.id)).toEqual(
+      a.records.map((r) => r.configuration?.id),
+    );
+    expect(b.records[0]?.executionId).not.toBe(a.records[0]?.executionId);
+    expect(b.records[0]?.id).not.toBe(a.records[0]?.id);
     for (const [i, record] of b.records.entries()) {
       expect(record.hash).not.toBe(a.records[i]?.hash);
     }

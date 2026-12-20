@@ -161,6 +161,7 @@ it('orders sealed timing records by timestamp and ignores tampered results', asy
   });
   await writeRecord(dir, newer);
   await writeRecord(dir, older);
+  await writeFile(join(dir, '.interrupted.tmp'), '{');
   await writeFile(
     join(dir, 'tampered.json'),
     JSON.stringify({ ...newer, timing: { engineStartMs: 0, workloadMs: 0 } }),

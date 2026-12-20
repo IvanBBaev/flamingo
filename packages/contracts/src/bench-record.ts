@@ -1,3 +1,4 @@
+import { canonicalSha256 } from './canonical.ts';
 import { z } from 'zod';
 import { cacheStateSchema, enforcementReportSchema } from './cache-state.ts';
 import { hostReportSchema } from './host-report.ts';
@@ -47,12 +48,43 @@ export type BenchResults = z.infer<typeof benchResultsSchema>;
 
 /**
  * One workload on one engine, model and host. `id` covers everything but `id`, `hash` and
- * `createdAt` (the timestamp is excluded by contract, so identical runs share an id);
+ * `createdAt` (executionId distinguishes repeats even at the same timestamp);
  * `hash` covers everything but `hash`. Unknown fields are rejected.
  */
 export const benchRecordSchema = z.strictObject({
   schema: z.literal(BENCH_RECORD_SCHEMA_ID),
   id: sha256Schema,
+  /** Absent on legacy rows. Execution nonces distinguish independent repeats. */
+  executionId: z.uuid().optional(),
+  configuration: z
+    .strictObject({
+      id: sha256Schema,
+      method: z.string(),
+      machineSha256: sha256Schema,
+      recipeId: z.string(),
+      version: z.string(),
+      recipeSha256: sha256Schema.nullable(),
+      executableSha256: sha256Schema.nullable(),
+      scripts: z.array(sha256Schema),
+      modelSha256: sha256Schema,
+      tokenizerSha256: sha256Schema,
+      ctx: z.int().positive(),
+      batch: z.string(),
+      microbatch: z.string(),
+      kvK: z.string(),
+      kvV: z.string(),
+      offload: z.string(),
+      cache: z.enum(['warm', 'cold', 'reference', 'uncached']),
+      capMib: nonNegative.nullable(),
+      enforcedGb: nonNegative.nullable(),
+      workload: benchWorkloadNameSchema,
+      maxTokens: z.int().positive(),
+      repetitions: z.int().positive(),
+      parity: z.boolean(),
+      promptSha256: sha256Schema,
+    })
+    .refine(({ id, ...fields }) => canonicalSha256(fields) === id, 'configuration digest mismatch')
+    .optional(),
   createdAt: z.iso.datetime({ offset: true }),
   /** The exact argv that produced the record, home directory shown as `~`. */
   command: z.array(z.string()).min(1),

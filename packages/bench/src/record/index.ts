@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, stat, writeFile, rename, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import {
   BENCH_RECORD_ID_OMIT,
@@ -20,7 +20,7 @@ export type RecordInput = Omit<BenchRecord, 'schema' | 'id' | 'hash'>;
 
 /**
  * Seals a record with `id` and `hash` from `canonical.ts` and validates it. The `id` leaves
- * out `createdAt`, so two runs with identical inputs share an id; the `hash` covers it.
+ * out `createdAt`, but includes the execution nonce. The `hash` covers the timestamp too.
  */
 export function buildRecord(input: RecordInput): BenchRecord {
   const sealed = sealRecord(
@@ -96,6 +96,12 @@ export async function describeModel(path: string): Promise<ModelInfo> {
 export async function writeRecord(dir: string, record: BenchRecord): Promise<string> {
   await mkdir(dir, { recursive: true });
   const path = join(dir, `${record.id}.json`);
-  await writeFile(path, `${JSON.stringify(record, null, 2)}\n`, 'utf8');
+  const tmp = join(dir, `.${record.id}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+    await rename(tmp, path);
+  } finally {
+    await rm(tmp, { force: true });
+  }
   return path;
 }

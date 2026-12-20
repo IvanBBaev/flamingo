@@ -38,6 +38,7 @@ export async function reportInputs(inputs: readonly string[]): Promise<BenchReco
 
 /** v0 keeps the context in the command. The CLI applies the last flag or its default. */
 function context(row: BenchRecord) {
+  if (row.configuration) return row.configuration.ctx;
   let value = DEFAULT_CONTEXT;
   row.command.forEach((arg, i) => {
     if (arg === '--ctx') value = Number(row.command[i + 1]);
