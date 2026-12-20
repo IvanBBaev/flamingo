@@ -40,7 +40,7 @@
 | P0-09 | X2 K1 engine gate + X3 parity runs (12–16 machine h) | mvp-features §3 X2, X3 | `open` | 7 | P0-07, P0-08, P0-21 |
 | P0-15 | K1 decision record | joint session K1 | `open` | 2 | P0-09 |
 | P0-16 | X6 upstream report draft (local-only) | mvp-features §3 X6 | `open` | 1 | P0-09 |
-| P0-18 | Run evidence: in-run thermal, settle wait before each workload, engine start and workload timings | owner addition 2026-12-08; ADR 0002 §2 | `open` | 3 | P0-05, P0-06, P0-07 |
+| P0-18 | Run evidence: in-run thermal, settle wait before each workload, engine start and workload timings | owner addition 2026-12-08; ADR 0002 §2 | `done` | 3 | P0-05, P0-06, P0-07 |
 | P0-19 | `bench --dry-run`: pre-flight verdict, ballast size and time estimate without an engine | owner addition 2026-12-08; improvement I-6 | `open` | 2 | P0-18 |
 | P0-20 | `bench --matrix`: serial cells with resume, session A/A and canary; `--cap-mib`, `--workload` | owner addition 2026-12-08; improvement I-6 | `open` | 8 | P0-19 |
 | P0-21 | `bench --report` / `--compare`: Markdown tables, K1 table and deltas from records | owner addition 2026-12-08; REL-F8 | `open` | 4 | P0-20 |
