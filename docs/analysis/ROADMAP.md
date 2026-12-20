@@ -1043,7 +1043,7 @@ fixtures for the implementation checks.
 | ID | Item | Status | Depends on |
 |---|---|---|---|
 | P0-22 | Reject incomplete streams and unsupported token counts | done | P0-04 |
-| P0-23 | Independent cold repetitions | open | P0-22, P0-06 |
+| P0-23 | Independent cold repetitions | done | P0-22, P0-06 |
 | P0-24 | Startup and process tree coverage | open | P0-05 |
 | P0-25 | Sample quality and missing data | open | P0-24 |
 | P0-26 | Configuration identity | open | P0-04 |
