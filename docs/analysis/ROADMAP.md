@@ -1048,5 +1048,5 @@ fixtures for the implementation checks.
 | P0-25 | Sample quality and missing data | done | P0-24 |
 | P0-26 | Configuration identity | done | P0-04 |
 | P0-27 | Reference eligibility and history | done | P0-26, P0-07 |
-| P0-28 | Strict exit status | open | P0-05 |
+| P0-28 | Strict exit status | done | P0-05 |
 | P0-29 | Comparable calibration and uncertainty | open | P0-26, P0-25 |
