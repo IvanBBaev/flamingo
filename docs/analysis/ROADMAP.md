@@ -1046,7 +1046,7 @@ fixtures for the implementation checks.
 | P0-23 | Independent cold repetitions | done | P0-22, P0-06 |
 | P0-24 | Startup and process tree coverage | done | P0-05 |
 | P0-25 | Sample quality and missing data | done | P0-24 |
-| P0-26 | Configuration identity | open | P0-04 |
+| P0-26 | Configuration identity | done | P0-04 |
 | P0-27 | Reference eligibility and history | open | P0-26, P0-07 |
 | P0-28 | Strict exit status | open | P0-05 |
 | P0-29 | Comparable calibration and uncertainty | open | P0-26, P0-25 |
