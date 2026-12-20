@@ -6,7 +6,8 @@ import {
   verifySeal,
   type BenchRecord,
 } from '@memfit/contracts';
-import { assertComparable } from '../phases/validity/index.ts';
+import { distribution } from '../workloads/statistics.ts';
+import { assertComparable, comparisonKey, type Comparison } from '../phases/validity/index.ts';
 
 export const DEFAULT_CONTEXT = 32768;
 const GIB = 2 ** 30;
@@ -59,6 +60,8 @@ function fields(r: BenchRecord) {
     ctx: context(r),
     cache: r.cache.state,
     capBytes: cap(r),
+    dispersion: distribution(r.results.perRep),
+    latency: r.latency ?? null,
     median: r.results.median,
     min: r.results.min,
     unit: r.results.unit,
@@ -97,6 +100,13 @@ function k1Table(rows: BenchRecord[]) {
     r.engine.version,
     r.model.sha256,
     r.host.macClass,
+    r.configuration?.machineSha256,
+    r.configuration?.recipeSha256,
+    r.configuration?.executableSha256,
+    r.configuration?.scripts,
+    context(r),
+    r.configuration?.capMib,
+    r.configuration?.method,
     cap(r),
   ]);
   return [...grouped.values()].map((group) => {
@@ -174,6 +184,16 @@ export function makeReport(records: readonly BenchRecord[], k1 = false) {
   const rows = [...records].sort(byId);
   const valid = rows.filter((r) => r.validity.status === 'valid');
   return {
+    runs: [...groups(valid, (r) => [comparisonKey(r)]).values()].map((group) => {
+      const unique = [...new Map(group.map((r) => [r.executionId ?? r.id, r])).values()];
+      return {
+        id: short(unique[0]!),
+        workload: unique[0]!.workload.name,
+        unit: unique[0]!.results.unit,
+        ...distribution(unique.map((r) => r.results.median)),
+      };
+    }),
+    failureRate: rows.length ? (rows.length - valid.length) / rows.length : null,
     valid: valid.map(fields),
     invalid: rows
       .filter((r) => r.validity.status === 'INVALID')
@@ -212,6 +232,13 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
     'Minimum',
     'Unit',
     'Spread %',
+    'MAD',
+    'Variance',
+    'Median 95% CI',
+    'TTFT P50/P90/P95 (ms)',
+    'Inter-token (ms)',
+    'Sustained drop %',
+    'Answer (ms)',
     'CP6 peak (bytes)',
     'Requested Hz',
     'Achieved Hz',
@@ -236,6 +263,17 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
     r.min,
     r.unit,
     r.spreadPct,
+    r.dispersion.mad,
+    r.dispersion.variance ?? '?',
+    r.dispersion.median95 ? [r.dispersion.median95.low, r.dispersion.median95.high].join('–') : '?',
+    r.latency
+      ? Object.values(r.latency.ttftMs)
+          .map((x) => x ?? '?')
+          .join('/')
+      : '?',
+    r.latency?.interTokenMedianMs ?? '?',
+    r.latency?.sustainedDropPct ?? '?',
+    r.latency?.usableAnswerMedianMs ?? '?',
     r.peakCp6Bytes,
     r.requestedHz ?? '?',
     r.achievedHz,
@@ -247,7 +285,43 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
     r.engineStartMs,
     r.labels.join(', '),
   ];
-  const parts = ['## Valid', table(headers, report.valid.map(cells))];
+  const parts = [
+    'Invalid records: ' +
+      (report.failureRate === null ? 'unknown' : (report.failureRate * 100).toFixed(1) + '%'),
+    '## Valid',
+    table(headers, report.valid.map(cells)),
+  ];
+  if (report.runs.some((group) => group.n > 1))
+    parts.push(
+      '## Repeated configurations',
+      table(
+        [
+          'Example ID',
+          'Workload',
+          'Runs',
+          'Median',
+          'Unit',
+          'Run variance',
+          'MAD',
+          'Median 95% CI',
+        ],
+        report.runs
+          .filter((r) => r.n > 1)
+          .map((r) => [
+            r.id,
+            r.workload,
+            r.n,
+            r.median,
+            r.unit,
+            r.variance,
+            r.mad,
+            r.median95 ? [r.median95.low, r.median95.high].join('–') : '?',
+          ]),
+      ),
+    );
+  parts.push(
+    'Intervals assume independent observations and a fixed sample size. A question mark indicates insufficient or missing data.',
+  );
   if (report.invalid.length)
     parts.push(
       '## INVALID',
@@ -293,16 +367,10 @@ export function compareRecords(
   left: readonly BenchRecord[],
   right: readonly BenchRecord[],
   tolerance = 10,
+  mode: Comparison = 'strict',
 ) {
   if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('invalid tolerance');
-  const key = (r: BenchRecord) => [
-    r.engine.recipeId,
-    r.model.sha256,
-    r.workload.name,
-    context(r),
-    r.cache.state,
-    cap(r),
-  ];
+  const key = (r: BenchRecord) => [comparisonKey(r, mode)];
   const valid = (rows: readonly BenchRecord[]) =>
     groups(
       rows
@@ -319,7 +387,7 @@ export function compareRecords(
     for (let i = 0; i < Math.max(before.length, after.length); i++) {
       const x = before[i],
         y = after[i];
-      if (x && y) assertComparable(x, y, 'compare');
+      if (x && y) assertComparable(x, y, 'compare', mode);
       const deltaPct =
         !x || !y
           ? null
@@ -328,26 +396,60 @@ export function compareRecords(
               ? 0
               : null
             : (100 * (y.results.median - x.results.median)) / x.results.median;
+      const paired =
+        x && y && x.results.perRep.length === y.results.perRep.length
+          ? distribution(y.results.perRep.map((v, index) => v - x.results.perRep[index]!))
+          : null;
       pairs.push({
+        pairedDelta: paired,
+        unit: x?.results.unit ?? y?.results.unit,
         before: x ? short(x) : null,
         after: y ? short(y) : null,
         deltaPct,
-        pass: deltaPct !== null && Math.abs(deltaPct) <= tolerance,
+        pass: paired !== null && deltaPct !== null && Math.abs(deltaPct) <= tolerance,
       });
     }
   }
-  return { tolerance, pairs, pass: pairs.length > 0 && pairs.every((p) => p.pass) };
+  const failureRate = (rows: readonly BenchRecord[]) =>
+    rows.length ? rows.filter((r) => r.validity.status !== 'valid').length / rows.length : null;
+  return {
+    mode,
+    failureRate: { before: failureRate(left), after: failureRate(right) },
+    tolerance,
+    pairs,
+    pass: pairs.length > 0 && pairs.every((p) => p.pass),
+  };
 }
 export function compareMarkdown(result: ReturnType<typeof compareRecords>) {
+  const pct = (v: number | null) => (v === null ? '?' : (100 * v).toFixed(1) + '%');
   return (
+    'Comparison mode ' +
+    result.mode +
+    '. Invalid records before ' +
+    pct(result.failureRate.before) +
+    ', after ' +
+    pct(result.failureRate.after) +
+    '.\n\n' +
     table(
-      ['Before', 'After', 'Delta %', 'Within ' + result.tolerance + '%'],
+      [
+        'Before',
+        'After',
+        'Delta %',
+        'Paired median',
+        'Paired 95% CI',
+        'Within ' + result.tolerance + '%',
+      ],
       result.pairs.map((p) => [
         p.before ?? 'missing',
         p.after ?? 'missing',
         p.deltaPct?.toFixed(2) ?? 'unknown',
+        p.pairedDelta ? String(p.pairedDelta.median) + ' ' + p.unit : '?',
+        p.pairedDelta?.median95
+          ? [p.pairedDelta.median95.low, p.pairedDelta.median95.high].join('–')
+          : '?',
         p.pass ? 'PASS' : 'FAIL',
       ]),
-    ) + '\n'
+    ) +
+    '\n'
   );
 }

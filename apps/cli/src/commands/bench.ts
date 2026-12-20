@@ -3,6 +3,8 @@ import { parseArgs } from 'node:util';
 import {
   BenchLockBusyError,
   DEFAULT_CONTEXT,
+  PROFILES,
+  COMPARISONS,
   reportInputs,
   makeReport,
   reportMarkdown,
@@ -45,6 +47,7 @@ export const BENCH_USAGE = [
   `  --ctx <tokens>     Context size (default ${BENCH_DEFAULTS.ctx}); workloads that do not fit are skipped`,
   `  --reps <n>         Repetitions per workload (default ${BENCH_DEFAULTS.reps})`,
   `  --cache <state>    ${CACHE_STATES.join('|')} (default: per workload)`,
+  '  --profile <name>   Fixed repetitions: quick 3, standard 9, scientific 100 (no early stop)',
   '  --enforced <GB>    Memory cap in GB (1 GB = 1024 MiB)',
   '  --cap-mib <MiB>    Engine cap, independent of --enforced',
   '  --workload <name>  Select a workload (repeatable)',
@@ -56,6 +59,7 @@ export const BENCH_USAGE = [
   '  --report <paths...>  Verify records and print a Markdown report',
   '  --k1               Include K1 performance thresholds in the report',
   '  --compare <a> <b>  Compare records or directories',
+  '  --comparison <mode>  strict (default), cross-build, cross-machine or cross-budget',
   '  --tolerance <pct>  Maximum absolute delta for comparisons (default 10)',
   '  --json             Print a dry run, report or comparison as JSON',
   '  --wait             Wait for another running bench instead of exiting 2',
@@ -105,6 +109,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
         model: { type: 'string' },
         ctx: { type: 'string' },
         reps: { type: 'string' },
+        profile: { type: 'string' },
         cache: { type: 'string' },
         enforced: { type: 'string' },
         parity: { type: 'boolean' },
@@ -142,7 +147,13 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
   if (!(workloads ?? WORKLOAD_NAMES).some((name) => fitsContext(WORKLOADS[name], ctx))) {
     throw new BenchUsageError(`--ctx ${ctx} is too small for every workload`);
   }
-  const reps = positiveInteger('reps', text('reps'), BENCH_DEFAULTS.reps);
+  const profile = text('profile');
+  if (profile !== undefined && (!Object.hasOwn(PROFILES, profile) || text('reps') !== undefined))
+    throw new BenchUsageError('choose --reps or --profile quick|standard|scientific');
+  const reps =
+    profile === undefined
+      ? positiveInteger('reps', text('reps'), BENCH_DEFAULTS.reps)
+      : PROFILES[profile as keyof typeof PROFILES];
 
   const cache = text('cache');
   if (cache !== undefined && !isCacheState(cache)) {
@@ -199,6 +210,7 @@ export function createBenchCommand(
               k1: { type: 'boolean' },
               json: { type: 'boolean' },
               tolerance: { type: 'string' },
+              comparison: { type: 'string' },
             },
           });
           if (values.report && values.compare) throw new BenchUsageError('choose one report mode');
@@ -216,7 +228,10 @@ export function createBenchCommand(
               tolerance < 0)
           )
             throw new BenchUsageError('--compare requires two paths and a nonnegative tolerance');
-          request = { values, positionals, tolerance };
+          const comparison = COMPARISONS.find((m) => m === (values.comparison ?? 'strict'));
+          if (!comparison || (values.report && values.comparison))
+            throw new BenchUsageError('invalid comparison mode');
+          request = { values, positionals, tolerance, comparison };
         } catch (error) {
           io.stderr('memfit bench: ' + (error as Error).message + '\n');
           return EXIT.usage;
@@ -232,6 +247,7 @@ export function createBenchCommand(
             await reportInputs([positionals[0]!]),
             await reportInputs([positionals[1]!]),
             tolerance,
+            request.comparison,
           );
           io.stdout(values.json ? JSON.stringify(result) + '\n' : compareMarkdown(result));
           return result.pass ? EXIT.ok : EXIT.failure;

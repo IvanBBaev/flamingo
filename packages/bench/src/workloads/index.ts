@@ -1,3 +1,5 @@
+import { latency, type Latency } from './statistics.ts';
+export { PROFILES } from './statistics.ts';
 import { canonicalSha256 } from '@memfit/contracts';
 import { chatCompletion, defaultClock, type ChatResult, type Clock } from '../client/index.ts';
 
@@ -276,6 +278,7 @@ export type WorkloadRunOptions = {
 
 export type WorkloadRun = {
   readonly workloadMs: number;
+  readonly latencies: Latency[];
   readonly requests: { ttftMs: number; loadMs: number | null; prefillMs: number | null }[];
   readonly spec: WorkloadSpec;
   readonly promptSha256: string;
@@ -312,6 +315,7 @@ export async function runWorkload(
       client,
     );
   }
+  const latencies: Latency[] = [];
   const requests: WorkloadRun['requests'] = [];
   const perRep: number[] = [];
   for (const prompt of prompts.reps) {
@@ -326,10 +330,12 @@ export async function runWorkload(
       prefillMs: result.prefillMs ?? null,
     });
     perRep.push(measure(spec, result));
+    latencies.push(latency(result.ttftMs, result.totalMs, result.tokenTimesMs));
   }
   if (firstRequest === undefined) throw new Error('workload sent no requests');
   return {
     spec,
+    latencies,
     requests,
     workloadMs: lastResponse - firstRequest,
     promptSha256: promptSha256(prompts),

@@ -1,3 +1,4 @@
+import { latencySummary } from '../workloads/statistics.ts';
 import { canonicalSha256 } from '@memfit/contracts';
 import { REFERENCE_MIN_PCT } from '../phases/cache/residency.ts';
 import { randomUUID } from 'node:crypto';
@@ -478,6 +479,10 @@ export async function runLocked(
         : first.run.results,
       memory,
       ...(parityReport === undefined ? {} : { parity: parityReport }),
+      latency: latencySummary(
+        cycles.flatMap((t) => t.run.latencies),
+        name === 'sustained',
+      ),
       timing,
       validity: { ...validityReport, inRun },
       labels: deriveLabels(cacheReport.enforcement, memory),

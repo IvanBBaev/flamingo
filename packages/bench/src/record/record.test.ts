@@ -255,6 +255,18 @@ describe('benchmark reporting', () => {
   it('compares 8% at two tolerances and refuses mismatched contexts, budgets and empty pairs', () => {
     const result = compareRecords([first], [second]);
     expect(result.pass).toBe(true);
+    expect(result.pairs[0]?.pairedDelta).toMatchObject({
+      median: 4,
+      mad: 0,
+      variance: 0,
+      median95: null,
+    });
+    expect(makeReport([first, second, first]).runs[0]).toMatchObject({
+      n: 2,
+      variance: 8,
+      median: 52,
+    });
+    expect(makeReport([first, buildRecord(base)]).failureRate).toBe(0.5);
     expect(compareMarkdown(result)).toContain('8.00');
     expect(compareRecords([first], [second], 5).pass).toBe(false);
     expect(

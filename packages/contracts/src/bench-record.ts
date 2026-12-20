@@ -110,6 +110,18 @@ export const benchRecordSchema = z.strictObject({
   cache: cacheStateSchema,
   enforcement: enforcementReportSchema,
   results: benchResultsSchema,
+  latency: z
+    .strictObject({
+      ttftMs: z.strictObject({
+        p50: nonNegative.nullable(),
+        p90: nonNegative.nullable(),
+        p95: nonNegative.nullable(),
+      }),
+      interTokenMedianMs: nonNegative.nullable(),
+      sustainedDropPct: z.number().nullable(),
+      usableAnswerMedianMs: nonNegative,
+    })
+    .optional(),
   timing: z.strictObject({
     engineStartMs: nonNegative,
     workloadMs: nonNegative,

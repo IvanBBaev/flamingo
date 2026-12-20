@@ -167,20 +167,87 @@ export function withReasons(report: ValidityReport, reasons: readonly string[]):
 export type AaCalibration = NonNullable<ValidityReport['aa']>;
 export type CanaryCheck = NonNullable<ValidityReport['canary']>;
 
-/** What two records must share to be compared (same recipe, engine, model and workload). */
-export function assertComparable(a: BenchRecord, b: BenchRecord, what: string): void {
-  const keys: [string, unknown, unknown][] = [
-    ['recipe', a.engine.recipeId, b.engine.recipeId],
-    ['model', a.model.sha256, b.model.sha256],
-    ['workload', a.workload.name, b.workload.name],
-    ['unit', a.results.unit, b.results.unit],
-  ];
-  for (const [name, left, right] of keys) {
-    if (left !== right) {
-      throw new Error(
-        `${what}: the records differ in ${name} (${String(left)} vs ${String(right)})`,
-      );
-    }
+export const COMPARISONS = ['strict', 'cross-build', 'cross-machine', 'cross-budget'] as const;
+export type Comparison = (typeof COMPARISONS)[number];
+
+/** Vary one dimension at a time. A/A and canary always use strict matching. */
+export function comparisonKey(r: BenchRecord, mode: Comparison = 'strict') {
+  const c = r.configuration;
+  if (!c && mode !== 'strict')
+    throw new Error('Cross comparisons require structured configuration');
+  const budget = r.enforcement.mode === 'enforced' ? r.enforcement.capBytes : null;
+  const fields: Record<string, unknown> = {
+    recipe: r.engine.recipeId,
+    model: r.model.sha256,
+    workload: r.workload.name,
+    unit: r.results.unit,
+    prompt: r.workload.promptSha256,
+    tokens: r.workload.maxTokens,
+    repetitions: r.workload.repetitions,
+    cache: r.cache.state,
+    ctx: c?.ctx ?? legacyContext(r),
+    method: c?.method,
+    tokenizer: c?.tokenizerSha256,
+    batch: c?.batch,
+    microbatch: c?.microbatch,
+    kvK: c?.kvK,
+    kvV: c?.kvV,
+    offload: c?.offload,
+    policy: c?.cache,
+    parity: c?.parity,
+  };
+  if (mode !== 'cross-build') {
+    fields['version'] = r.engine.version;
+    fields['recipe digest'] = c?.recipeSha256;
+    fields['executable'] = c?.executableSha256;
+    fields['scripts'] = c?.scripts ?? r.engine.argv;
+  }
+  if (mode !== 'cross-machine') {
+    fields['machine'] = c?.machineSha256 ?? [
+      r.host.chip,
+      r.host.cores,
+      r.host.memBytes,
+      r.host.wireLimitBytes,
+      r.host.macos,
+    ];
+  }
+  if (mode !== 'cross-budget') {
+    fields['budget'] = budget;
+    fields['engine cap'] = c?.capMib;
+    fields['enforcement'] = c?.enforcedGb;
+  }
+  return fields;
+}
+function legacyContext(r: BenchRecord) {
+  let ctx = 32768;
+  r.command.forEach((arg, i) => {
+    if (arg === '--ctx') ctx = Number(r.command[i + 1]);
+    if (arg.startsWith('--ctx=')) ctx = Number(arg.slice(6));
+  });
+  return ctx;
+}
+export function assertComparable(
+  a: BenchRecord,
+  b: BenchRecord,
+  what: string,
+  mode: Comparison = 'strict',
+) {
+  const left = comparisonKey(a, mode);
+  const right = comparisonKey(b, mode);
+  for (const key of Object.keys(left)) {
+    if (JSON.stringify(left[key]) !== JSON.stringify(right[key]))
+      throw new Error(what + ': the records differ in ' + key);
+  }
+  if (what === 'A/A' || what === 'canary') {
+    for (const row of [a, b])
+      if (
+        !row.configuration?.executableSha256 ||
+        !row.configuration.recipeSha256 ||
+        row.engine.version === 'unknown'
+      )
+        throw new Error(what + ': known builds required');
+    if (a.executionId && a.executionId === b.executionId)
+      throw new Error(what + ': distinct executions required');
   }
 }
 

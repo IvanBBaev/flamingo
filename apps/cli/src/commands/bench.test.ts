@@ -395,3 +395,15 @@ it('includes resumed rows and gives matrix execution errors priority', () => {
   expect(measurementExit(['valid', 'error', 'INVALID'])).toBe(1);
   expect(measurementExit([])).toBe(4);
 });
+
+it('fixes the profile sample size before launch', () => {
+  const flags = ['--recipe', 'x', '--model', 'y', '--profile'];
+  for (const [name, n] of [
+    ['quick', 3],
+    ['standard', 9],
+    ['scientific', 100],
+  ] as const)
+    expect(parseBenchArgs([...flags, name]).reps).toBe(n);
+  expect(() => parseBenchArgs([...flags, 'scientific', '--reps', '5'])).toThrow(/profile/);
+  expect(() => parseBenchArgs([...flags, 'constructor'])).toThrow(/profile/);
+});

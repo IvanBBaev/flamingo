@@ -19,6 +19,7 @@ import {
 } from '../../runner/index.ts';
 import { seriesSampler } from '../../sampling/index.ts';
 import {
+  assertComparable,
   aaCalibration,
   calibratedValidityPhase,
   canaryCheck,
@@ -176,6 +177,14 @@ describe('in-run rule (ADR 0002 §2)', () => {
 /** The fields A/A and canary read; the rest of a record does not matter to them. */
 function record(median: number, overrides: { recipeId?: string; sha256?: string } = {}) {
   return {
+    configuration: {
+      ctx: 32768,
+      executableSha256: 'a'.repeat(64),
+      recipeSha256: 'b'.repeat(64),
+      machineSha256: 'c'.repeat(64),
+    },
+    cache: { state: 'warm' },
+    enforcement: { mode: 'unenforced' },
     engine: { recipeId: overrides.recipeId ?? 'llama-cpp', version: '1', argv: [] },
     model: { sha256: overrides.sha256 ?? 'a'.repeat(64) },
     workload: { name: 'decode-8k' },
@@ -341,4 +350,25 @@ describe('runner wiring', () => {
     const clean = await runWith([sample(0, 0, 'normal'), sample(100, 0, 'normal')]);
     expect(clean.validity.reasons.filter((reason) => reason.startsWith('swap'))).toEqual([]);
   }, 30_000);
+});
+
+it('permits only the explicitly selected comparison dimension', () => {
+  const a = record(100);
+  const changed = (patch: Partial<NonNullable<BenchRecord['configuration']>>) => ({
+    ...a,
+    configuration: { ...a.configuration!, ...patch },
+  });
+  for (const [mode, b] of [
+    ['cross-build', changed({ executableSha256: 'd'.repeat(64) })],
+    ['cross-machine', changed({ machineSha256: 'd'.repeat(64) })],
+    ['cross-budget', changed({ capMib: 8192 })],
+  ] as const) {
+    expect(() => aaCalibration(a, b)).toThrow(/differ/);
+    expect(() => canaryCheck(a, b)).toThrow(/differ/);
+    expect(() => assertComparable(a, b, 'compare', mode)).not.toThrow();
+    expect(() => assertComparable(a, changed({ ctx: 8192 }), 'compare', mode)).toThrow(/ctx/);
+    expect(() => assertComparable(a, changed({ cache: 'cold' }), 'compare', mode)).toThrow(
+      /policy/,
+    );
+  }
 });
