@@ -1,0 +1,209 @@
+import { constants } from 'node:fs';
+import { access, readdir, readFile, stat } from 'node:fs/promises';
+import { delimiter, join, resolve } from 'node:path';
+import {
+  benchRecordSchema,
+  benchWorkloadNameSchema,
+  verifySeal,
+  BENCH_RECORD_ID_OMIT,
+  type BenchRecord,
+} from '@memfit/contracts';
+import { loadRecipe, probeVersion, expandRecipe } from '@memfit/recipes';
+import { z } from 'zod';
+import { missingResidencyTool } from '../phases/cache/residency.ts';
+import { inspectBallast } from '../phases/cache/ballast.ts';
+import { realBallastTools } from '../phases/cache/tools.ts';
+import { checkPreflight } from '../phases/validity/index.ts';
+import { fitsContext, WORKLOAD_NAMES, WORKLOADS } from '../workloads/index.ts';
+import { freeLoopbackPort } from './engine.ts';
+import type { BenchCollaborators } from './index.ts';
+import { CACHE_STATES, type BenchFlags } from './types.ts';
+
+const toolSchema = z.strictObject({ found: z.boolean(), version: z.string().nullable() });
+const bytes = z.number().nonnegative().nullable();
+export const dryRunSchema = z.strictObject({
+  recipeId: z.string(),
+  status: z.enum(['valid', 'INVALID']),
+  reasons: z.array(z.string()),
+  tools: z.strictObject({ engine: toolSchema, vmtouch: toolSchema, llamaServer: toolSchema }),
+  ballast: z
+    .strictObject({
+      targetBytes: bytes,
+      wireLimitBytes: bytes,
+      fillerBytes: bytes,
+      wireCheck: z.enum(['pass', 'fail', 'unknown', 'unneeded']),
+    })
+    .nullable(),
+  workloads: z.array(
+    z.strictObject({
+      name: benchWorkloadNameSchema,
+      cache: z.enum(CACHE_STATES),
+      skip: z.boolean(),
+      argv: z.array(z.string()),
+      estimateMs: z.number().nonnegative().nullable(),
+    }),
+  ),
+});
+export type DryRunPlan = z.infer<typeof dryRunSchema>;
+
+async function executable(file: string) {
+  const paths = file.includes('/')
+    ? [file]
+    : (process.env.PATH ?? '').split(delimiter).map((dir) => join(dir, file));
+  for (const path of paths) {
+    try {
+      await access(path, constants.X_OK);
+      if ((await stat(path)).isFile()) return true;
+    } catch {
+      /* Continue the PATH search. */
+    }
+  }
+  return false;
+}
+
+/** Ignore partial writes and unrelated JSON. Only sealed records can supply timings. */
+export async function readRecords(out: string): Promise<BenchRecord[]> {
+  const files = await readdir(out, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    },
+  );
+  const records: BenchRecord[] = [];
+  for (const file of files) {
+    if (!file.isFile() || !file.name.endsWith('.json')) continue;
+    try {
+      const record = benchRecordSchema.parse(
+        JSON.parse(await readFile(join(out, file.name), 'utf8')),
+      );
+      const seal = verifySeal(record, { omit: BENCH_RECORD_ID_OMIT });
+      if (seal.idOk && seal.hashOk) records.push(record);
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof z.ZodError)) throw error;
+    }
+  }
+  return records.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+const defaults = {
+  loadRecipe,
+  probeVersion,
+  executable,
+  port: freeLoopbackPort,
+  ballast: realBallastTools,
+  records: readRecords,
+};
+
+export async function dryRun(
+  flags: BenchFlags,
+  c: BenchCollaborators,
+  tools = defaults,
+): Promise<DryRunPlan> {
+  const host = await c.probeHost();
+  const modelPath = resolve(flags.model);
+  const recipe = await tools.loadRecipe(resolve(flags.recipe));
+  const capMib = flags.enforcedGb === undefined ? undefined : Math.round(flags.enforcedGb * 1024);
+  const argv = expandRecipe(recipe, {
+    model: modelPath,
+    ctx: flags.ctx,
+    port: await tools.port(),
+    ...(capMib === undefined ? {} : { capMib }),
+  }).argv;
+  const engineFound = await tools.executable(argv[0] ?? '');
+  const engine = {
+    found: engineFound,
+    version: engineFound ? await tools.probeVersion(recipe) : null,
+  };
+  const version = async (file: string | null, args: string[], pattern: string) => ({
+    found: file !== null,
+    version:
+      file === null
+        ? null
+        : await tools.probeVersion({ ...recipe, versionProbe: { argv: [file, ...args], pattern } }),
+  });
+  const vmtouch = await version(host.tools.vmtouch, ['-h'], 'vmtouch\\s+v?([0-9.]+)');
+  const llamaServer = await version(host.tools.llamaServer, ['--version'], 'version: (\\S+)');
+  const names = flags.workloads ?? WORKLOAD_NAMES;
+  const freeBytes = c.freeMemory();
+  const preflight = checkPreflight({
+    flags,
+    host,
+    modelPath,
+    workload: names[0] ?? 'sustained',
+    cacheState: flags.cache ?? 'warm',
+    loadAvg1: c.loadAvg1(),
+    freeBytes,
+  });
+  const reasons = [...preflight.reasons];
+  if (!engineFound) reasons.push('engine binary missing: ' + argv[0]);
+  const history = (await tools.records(flags.out)).filter((r) => r.engine.recipeId === recipe.id);
+  let sha: string | undefined;
+  try {
+    if (!(await stat(modelPath)).isFile()) throw new Error('not a file');
+    await access(modelPath, constants.R_OK);
+    if (history.length) sha = (await c.describeModel(modelPath)).sha256;
+  } catch {
+    reasons.push('model file unreadable: ' + modelPath);
+  }
+  let ballast: DryRunPlan['ballast'] = null;
+  if (flags.enforcedGb !== undefined) {
+    const { target, wireLimit, plan, reason, wireCheck } = await inspectBallast(
+      flags.enforcedGb,
+      host,
+      tools.ballast(),
+    );
+    ballast = {
+      targetBytes: target,
+      wireLimitBytes: wireLimit,
+      fillerBytes: target === null ? null : (plan?.totalBytes ?? 0),
+      wireCheck,
+    };
+    if (reason) reasons.push(reason);
+  }
+  const workloads = names.map((name) => {
+    const cache = flags.cache ?? WORKLOADS[name].defaultCache;
+    const skip = !fitsContext(WORKLOADS[name], flags.ctx);
+    if (!skip && (cache === 'cold' || cache === 'reference') && !vmtouch.found)
+      reasons.push(name + ': ' + missingResidencyTool(cache));
+    const timing = history.find((r) => r.model.sha256 === sha && r.workload.name === name)?.timing;
+    return {
+      name,
+      cache,
+      skip,
+      argv,
+      estimateMs: !skip && timing ? timing.engineStartMs + timing.workloadMs : null,
+    };
+  });
+  return dryRunSchema.parse({
+    recipeId: recipe.id,
+    status: reasons.length ? 'INVALID' : 'valid',
+    reasons,
+    tools: { engine, vmtouch, llamaServer },
+    ballast,
+    workloads,
+  });
+}
+
+export function formatDryRun(plan: DryRunPlan, json = false): string {
+  if (json) return JSON.stringify(plan) + '\n';
+  const lines = [
+    `Preflight ${plan.recipeId}: ${plan.status}`,
+    ...plan.reasons.map((reason) => '- ' + reason),
+  ];
+  for (const [name, tool] of Object.entries(plan.tools))
+    lines.push(
+      name + ': ' + (tool.found ? (tool.version ?? 'found (unknown version)') : 'missing'),
+    );
+  const b = plan.ballast;
+  if (b)
+    lines.push(
+      `Ballast: ${b.targetBytes ?? 'unknown'} bytes, filler ${b.fillerBytes ?? 'unknown'} bytes, wire limit ${b.wireLimitBytes ?? 'unknown'} bytes (${b.wireCheck})`,
+    );
+  for (const row of plan.workloads) {
+    lines.push(
+      `${row.skip ? 'skip' : 'run'} ${row.name} [${row.cache}] ${row.estimateMs === null ? 'unknown' : row.estimateMs + ' ms'}`,
+      '  ' + JSON.stringify(row.argv),
+    );
+  }
+  return lines.join('\n') + '\n';
+}

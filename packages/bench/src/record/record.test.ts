@@ -1,3 +1,4 @@
+import { readRecords } from '../runner/dry-run.ts';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -141,4 +142,21 @@ describe('record', () => {
     expect(written.endsWith(`${record.id}.json`)).toBe(true);
     expect(JSON.parse(await readFile(written, 'utf8'))).toEqual(record);
   });
+});
+
+it('orders sealed timing records by timestamp and ignores tampered results', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'memfit-history-'));
+  dirs.push(dir);
+  const older = buildRecord(input('2026-12-01T10:00:00.000Z'));
+  const newer = buildRecord({
+    ...input('2026-12-02T10:00:00.000Z'),
+    timing: { engineStartMs: 12, workloadMs: 27 },
+  });
+  await writeRecord(dir, newer);
+  await writeRecord(dir, older);
+  await writeFile(
+    join(dir, 'tampered.json'),
+    JSON.stringify({ ...newer, timing: { engineStartMs: 0, workloadMs: 0 } }),
+  );
+  expect(await readRecords(dir)).toEqual([newer, older]);
 });

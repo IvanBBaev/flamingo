@@ -5,6 +5,8 @@ import {
   defaultCollaborators,
   fitsContext,
   runBench,
+  dryRun,
+  formatDryRun,
   WORKLOAD_NAMES,
   WORKLOADS,
   type BenchCollaborators,
@@ -27,6 +29,8 @@ export const BENCH_USAGE = [
   '  --enforced <GB>    Memory cap in GB (1 GB = 1024 MiB)',
   '  --parity           Run the parity phase',
   `  --out <dir>        Directory for the records (default ${BENCH_DEFAULTS.out})`,
+  '  --dry-run          Preview checks and workload estimates without launching an engine',
+  '  --json             Print the dry run as JSON',
   '  --wait             Wait for another running bench instead of exiting 2',
   '  -h, --help         Show this help',
   '',
@@ -67,6 +71,8 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
         enforced: { type: 'string' },
         parity: { type: 'boolean' },
         out: { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        json: { type: 'boolean' },
         wait: { type: 'boolean' },
       },
     }));
@@ -78,6 +84,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     if (value === '') throw new BenchUsageError(`--${name} must not be empty`);
     return typeof value === 'string' ? value : undefined;
   };
+  if (values['json'] && !values['dry-run']) throw new BenchUsageError('--json requires --dry-run');
   const recipe = text('recipe');
   const model = text('model');
   if (recipe === undefined) throw new BenchUsageError('--recipe is required');
@@ -102,6 +109,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     }
   }
   return {
+    ...(values['dry-run'] ? { dryRun: true, json: values['json'] === true } : {}),
     recipe,
     model,
     ctx,
@@ -135,6 +143,11 @@ export function createBenchCommand(
         return EXIT.usage;
       }
       try {
+        if (flags.dryRun) {
+          const plan = await dryRun(flags, collaborators());
+          io.stdout(formatDryRun(plan, flags.json === true));
+          return plan.status === 'valid' ? EXIT.ok : EXIT.usage;
+        }
         const run = await runBench(
           { flags, command: ['memfit', 'bench', ...args] },
           { ...collaborators(), warn: (message) => io.stderr(`memfit bench: ${message}\n`) },

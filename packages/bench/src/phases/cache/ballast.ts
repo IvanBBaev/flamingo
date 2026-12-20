@@ -89,6 +89,42 @@ async function swapUsed(tools: BallastTools): Promise<number | null> {
   return result.status === 'ok' ? parseSwapUsage(result.stdout) : null;
 }
 
+/** Read-only sizing and constraints shared by the preview and actual placement. */
+export async function inspectBallast(enforcedGb: number, host: HostReport, tools: BallastTools) {
+  const capBytes = capBytesOf(enforcedGb);
+  const before = await snapshot(tools);
+  const target =
+    before === null ? null : ballastBytes(host.memBytes, capBytes, before.baselineBytes);
+  const plan = target === null ? null : planFiller(target, tools.shape);
+  const wireLimit = plan === null ? null : await sysctlNumber(tools, 'vm.user_wire_limit');
+  const wireCheck =
+    target === null
+      ? 'unknown'
+      : !plan
+        ? 'unneeded'
+        : wireLimit === null
+          ? 'unknown'
+          : plan.totalBytes > wireLimit
+            ? 'fail'
+            : 'pass';
+  let reason: string | null =
+    before === null ? 'vm_stat is unreadable, so the baseline is unknown' : null;
+  if (plan !== null) {
+    if (wireLimit !== null && wireCheck === 'fail') {
+      reason =
+        `the ballast (${gib(plan.totalBytes)}) exceeds vm.user_wire_limit (${gib(wireLimit)}); ` +
+        'raising that limit needs root, which memfit does not use';
+    } else if (plan.totalBytes + DISK_MARGIN_BYTES > host.diskFreeBytes) {
+      reason =
+        `the filler needs ${gib(plan.totalBytes + DISK_MARGIN_BYTES)} of free disk, ` +
+        `${gib(host.diskFreeBytes)} is free`;
+    } else if (!host.tools.llamaServer && !host.tools.vmtouch) {
+      reason = 'neither llama-server nor vmtouch is installed';
+    }
+  }
+  return { capBytes, before, target, plan, wireLimit, wireCheck, reason } as const;
+}
+
 let sequence = 0;
 
 /**
@@ -107,28 +143,10 @@ export async function placeBallast(
     return { enforcement: { mode: 'unenforced', freeBytes } };
   };
 
-  const capBytes = capBytesOf(enforcedGb);
-  const before = await snapshot(tools);
-  if (before === null) return unenforced('vm_stat is unreadable, so the baseline is unknown');
-  const target = ballastBytes(host.memBytes, capBytes, before.baselineBytes);
-  const plan = target === 0 ? null : planFiller(target, tools.shape);
+  const { before, capBytes, plan, reason } = await inspectBallast(enforcedGb, host, tools);
+  if (reason !== null || before === null) return unenforced(reason ?? 'baseline is unknown');
   if (plan === null) {
-    // Less than the cap (plus at most one minimal filler) is free already: nothing to wire.
     return { enforcement: { mode: 'enforced', capBytes, ballastBytes: 0, wiredVerified: true } };
-  }
-
-  const wireLimit = await sysctlNumber(tools, 'vm.user_wire_limit');
-  if (wireLimit !== null && plan.totalBytes > wireLimit) {
-    return unenforced(
-      `the ballast (${gib(plan.totalBytes)}) exceeds vm.user_wire_limit (${gib(wireLimit)}); ` +
-        'raising that limit needs root, which memfit does not use',
-    );
-  }
-  if (plan.totalBytes + DISK_MARGIN_BYTES > host.diskFreeBytes) {
-    return unenforced(
-      `the filler needs ${gib(plan.totalBytes + DISK_MARGIN_BYTES)} of free disk, ` +
-        `${gib(host.diskFreeBytes)} is free`,
-    );
   }
   const { llamaServer, vmtouch } = host.tools;
   const starters: {
@@ -147,7 +165,6 @@ export async function placeBallast(
       start: (filler, signal) => tools.startVmtouchLock(vmtouch, filler, signal),
     });
   }
-  if (starters.length === 0) return unenforced('neither llama-server nor vmtouch is installed');
 
   const swapBefore = await swapUsed(tools);
   sequence += 1;

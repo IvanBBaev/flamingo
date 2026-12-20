@@ -7,6 +7,8 @@ export type CacheStateName = (typeof CACHE_STATES)[number];
 
 /** Every `memfit bench` flag, parsed once and handed to the runner and every phase. */
 export type BenchFlags = {
+  readonly dryRun?: boolean;
+  readonly json?: boolean;
   readonly recipe: string;
   readonly model: string;
   readonly ctx: number;

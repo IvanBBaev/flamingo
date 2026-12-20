@@ -42,6 +42,14 @@ async function residencyPct(
 
 const fmt = (pct: number | null): string => (pct === null ? 'unknown' : `${pct} %`);
 
+export function missingResidencyTool(requested: 'cold' | 'reference'): string {
+  const how =
+    requested === 'cold'
+      ? 'install vmtouch (brew install vmtouch) so the eviction can be done and verified'
+      : 'install vmtouch (brew install vmtouch) so the file can be loaded and verified';
+  return `cache: ${requested} requested, residency cannot be verified; ${how}`;
+}
+
 /**
  * Brings the model file into the requested page-cache state and verifies it.
  *
@@ -62,13 +70,9 @@ export async function prepareCacheState(
   }
 
   if (vmtouch === null) {
-    const how =
-      requested === 'cold'
-        ? 'install vmtouch (brew install vmtouch) so the eviction can be done and verified'
-        : 'install vmtouch (brew install vmtouch) so the file can be loaded and verified';
     return {
       cache: { state: 'warm', residencyBeforePct: null, method: 'none' },
-      reasons: [`cache: ${requested} requested, residency cannot be verified; ${how}`],
+      reasons: [missingResidencyTool(requested)],
     };
   }
 
