@@ -46,7 +46,7 @@
 | P0-21 | `bench --report` / `--compare`: Markdown tables, K1 table and deltas from records | owner addition 2026-12-08; REL-F8 | `done` | 4 | P0-20 |
 | W0-02 | Owner: accept ADRs, choose the name (D3), confirm the licence; rename if needed | ADR 0001–0009 | done | 1 | — |
 | W0-01 | Contracts v1 freeze | data-contracts §1 | `open` | 6 | P0-15, W0-02, W0-03 |
-| W0-03 | ADR 0003 amendment: `plan/1` ranks one model file | owner addition 2026-12-08; synthesis S-6 | `open` | 1 | — |
+| W0-03 | ADR 0003 amendment: `plan/1` ranks one model file | owner addition 2026-12-08; synthesis S-6 | `done` | 1 | — |
 | W1-01 | Bench migration to contracts v1 | data-contracts §1 | `open` | 4 | W0-01 |
 | W1-02 | `engine-llama` + FakeEngine lifecycle (F18) | mvp-features F18 | `open` | 10 | W0-01 |
 | W1-03 | `doctor` (F08) | mvp-features F08 | `open` | 3 | W0-01 |
