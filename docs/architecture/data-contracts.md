@@ -156,7 +156,7 @@ type PlanOutcome =
   | { kind: "no-data"; breakdown: MemoryBreakdown; benchCommand: string[] };
 type BudgetPlan = {
   schema: "memfit.plan/1";
-  input: { memBytes: number; macClass: string; modelId?: string; ctx: number; goal: "coding" };
+  input: { memBytes: number; macClass: string; modelId: string; ctx: number; goal: "coding" };
   candidates: { recipeId: string; modelId: string; ctx: number; capMib?: number;
                 expectedDecode: number | null; expectedCp6Bytes: number | null;
                 outcome: PlanOutcome; command: string[] }[];   // ranked, best first
