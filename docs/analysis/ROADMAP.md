@@ -1044,7 +1044,7 @@ fixtures for the implementation checks.
 |---|---|---|---|
 | P0-22 | Reject incomplete streams and unsupported token counts | done | P0-04 |
 | P0-23 | Independent cold repetitions | done | P0-22, P0-06 |
-| P0-24 | Startup and process tree coverage | open | P0-05 |
+| P0-24 | Startup and process tree coverage | done | P0-05 |
 | P0-25 | Sample quality and missing data | open | P0-24 |
 | P0-26 | Configuration identity | open | P0-04 |
 | P0-27 | Reference eligibility and history | open | P0-26, P0-07 |
