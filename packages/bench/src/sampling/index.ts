@@ -2,7 +2,7 @@ import type { MemorySeries } from '@memfit/contracts';
 import { sampleFootprint } from '@memfit/footprint';
 
 /**
- * The memory sampler the runner starts after the engine is up and stops (by aborting) after
+ * The memory sampler the runner starts at spawn and stops (by aborting) after
  * the last repetition. Same signature as `sampleFootprint` in `@memfit/footprint`.
  */
 export type Sampler = (

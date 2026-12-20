@@ -74,7 +74,11 @@ export type EngineSession = {
   /** Path prefix of the OpenAI routes, e.g. `/v1`. */
   readonly basePath: string;
   readonly logprobs: boolean;
-  launch(values: LaunchValues, signal?: AbortSignal, onStart?: () => void): Promise<LaunchedEngine>;
+  launch(
+    values: LaunchValues,
+    signal?: AbortSignal,
+    onStart?: (pid: number) => void,
+  ): Promise<LaunchedEngine>;
 };
 
 export type OpenEngine = (recipePath: string) => Promise<EngineSession>;
@@ -227,15 +231,30 @@ export async function runLocked(
 
       const stopThermal = monitorThermal(c.probeThermal);
       let launchStart = c.now();
+      const stopSampling = new AbortController();
+      let sampled: Promise<MemorySeries> | undefined;
+      const observe = (pid: number) => {
+        const pending = c.sampler(pid, {
+          intervalMs: c.sampleIntervalMs,
+          signal: stopSampling.signal,
+          modelFile: modelPath,
+        });
+        // Launch may still be awaiting readiness when the sampler rejects.
+        void pending.catch(() => undefined);
+        return pending;
+      };
       const engine = await session
         .launch(
           { model: modelPath, ctx: flags.ctx, ...(capMib === undefined ? {} : { capMib }) },
           signal,
-          () => {
+          (pid) => {
             launchStart = c.now();
+            sampled = observe(pid);
           },
         )
         .catch(async (error: unknown) => {
+          stopSampling.abort();
+          await sampled?.catch(() => undefined);
           await stopThermal();
           await releaseBallast?.();
           throw error;
@@ -244,16 +263,12 @@ export async function runLocked(
 
       let inRun;
       const apiBase = joinUrl(engine.baseUrl, session.basePath);
-      const stopSampling = new AbortController();
+      const observedSpawn = sampled !== undefined;
       let memory: MemorySeries;
       let run;
       let parity;
       try {
-        const sampled = c.sampler(engine.pid, {
-          intervalMs: c.sampleIntervalMs,
-          signal: stopSampling.signal,
-          modelFile: modelPath,
-        });
+        sampled ??= observe(engine.pid);
         try {
           run = await runWorkload(spec, {
             apiBase,
@@ -266,7 +281,12 @@ export async function runLocked(
           });
         } finally {
           stopSampling.abort();
-          memory = await sampled;
+          const series = await sampled;
+          memory = {
+            ...series,
+            startupCovered:
+              observedSpawn && series.samples.some((point) => point.tMs < engineStartMs),
+          };
         }
         // Without --parity the comparison is not requested: no call, no reason, no parity field.
         parity =
@@ -316,6 +336,8 @@ export async function runLocked(
     const { parity, engine } = cycles.at(-1) ?? first;
     const inRun = { ...first.inRun };
     const memory: MemorySeries = { ...first.memory, samples: [] };
+    memory.treeChanges = cycles.reduce((n, t) => n + (t.memory.treeChanges ?? 0), 0);
+    memory.startupCovered = cycles.every((t) => t.memory.startupCovered);
     const cacheReport = { ...first.cacheReport };
     const reasons: string[] = [];
     for (const trial of cycles) {

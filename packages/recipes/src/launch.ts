@@ -6,6 +6,8 @@ import { engineGuard, type EngineGuard } from './guard.ts';
 export type LaunchOptions = {
   /** Aborting before the engine is healthy stops it and rejects. */
   signal?: AbortSignal;
+  /** Called after installing cleanup handlers, before probing readiness. */
+  onSpawn?: (pid: number) => void;
   /** Working directory of the engine process (source builds use a relative argv[0]). */
   cwd?: string;
   /**
@@ -114,6 +116,12 @@ export async function launchRecipe(
     throw new RecipeError(`${recipe.id}: ${reason}${tail}`);
   };
 
+  try {
+    if (child.pid !== undefined) options.onSpawn?.(child.pid);
+  } catch (error) {
+    await stop();
+    throw error;
+  }
   let lastStatus = 'no answer';
   for (;;) {
     if (spawnError !== undefined && child.pid === undefined) {

@@ -236,7 +236,18 @@ describe('runner', () => {
         command: ['memfit', 'bench'],
       },
       collaborators({
-        openEngine: fakeOpener({ decodeRate: 20_000 }, calls),
+        openEngine: async (path) => {
+          const engine = await fakeOpener({ decodeRate: 20_000 }, calls)(path);
+          return {
+            ...engine,
+            async launch(values, signal, onStart) {
+              const handle = await engine.launch(values, signal);
+              onStart?.(handle.pid);
+              calls.push('ready');
+              return handle;
+            },
+          };
+        },
         sampler,
         validity: (context) => {
           calls.push(`validity ${context.workload} ${context.flags.enforcedGb}`);
@@ -257,6 +268,7 @@ describe('runner', () => {
       'cache cold',
       'launch true',
       'sampler start true',
+      'ready',
       'sampler stop',
       'parity true sampling=false',
       'stop',
@@ -284,6 +296,7 @@ describe('runner', () => {
     expect(record?.enforcement).toMatchObject({ mode: 'unenforced' });
     expect(record?.parity).toBeUndefined();
     expect(record?.labels).toEqual(['unenforced', 'phase0']);
+    expect(record?.memory.startupCovered).toBe(true);
     expect(record?.memory.peakCp6Bytes).toBe(1016);
   });
 
@@ -420,4 +433,30 @@ it('stops and releases the failing second cold trial before abandoning the batch
     ),
   ).rejects.toThrow(/HTTP 400/);
   expect(events).toEqual(['launch true', 'stop', 'release', 'launch true', 'stop', 'release']);
+});
+
+it('drains sampling when readiness fails after spawn', async () => {
+  const events: string[] = [];
+  await expect(
+    runBench(
+      { flags: flags(join(dir, 'not-ready'), { workloads: ['sustained'] }), command: ['m'] },
+      collaborators({
+        sampler: (pid, options) => {
+          events.push('sampling ' + String(pid));
+          return fakeSampler(pid, options).then((series) => {
+            events.push('drained');
+            return series;
+          });
+        },
+        openEngine: async (path) => ({
+          ...(await fakeOpener({})(path)),
+          async launch(_, __, onStart) {
+            onStart?.(123);
+            throw new Error('not ready');
+          },
+        }),
+      }),
+    ),
+  ).rejects.toThrow('not ready');
+  expect(events).toEqual(['sampling 123', 'drained']);
 });

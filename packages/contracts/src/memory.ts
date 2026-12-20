@@ -22,6 +22,10 @@ export type MemorySample = z.infer<typeof memorySampleSchema>;
 
 /** A sampled run: the samples, the tools that produced them and the CP6 peak. */
 export const memorySeriesSchema = z.strictObject({
+  /** Tree membership transitions observed while polling. */
+  treeChanges: z.number().int().nonnegative().optional(),
+  /** At least one measured point before readiness on every launch. */
+  startupCovered: z.boolean().optional(),
   source: z.enum(['footprint', 'top', 'rss-proxy']),
   residency: z.enum(['vmtouch', 'unknown']),
   /** Achieved sampling rate, not the requested one. */

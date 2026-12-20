@@ -24,14 +24,19 @@ async function waitUntilGone(pid: number): Promise<boolean> {
 describe('launchRecipe (AC3)', () => {
   it('waits through 503 until healthy, then stops cleanly', async () => {
     const port = await freePort();
+    let spawned: number | undefined;
     const engine = await launchRecipe(
       await fixture(),
       { model: 'none', port, ctx: 4096 },
       {
         cwd: FIXTURES,
+        onSpawn: (pid) => {
+          spawned = pid;
+        },
       },
     );
     try {
+      expect(spawned).toBe(engine.pid);
       expect(engine.url).toBe(`http://127.0.0.1:${port}`);
       expect(isAlive(engine.pid)).toBe(true);
       expect((await fetch(`${engine.url}/health`)).status).toBe(200);

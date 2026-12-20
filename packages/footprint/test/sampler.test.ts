@@ -176,7 +176,11 @@ describe('AC2: fallbacks are labelled and never throw', () => {
           ? ok(fixture('ps-rss-3proc.txt'))
           : missing(file)),
     });
-    const series = await sampleFootprint(50102, { intervalMs: 100, durationMs: 200, tools });
+    const series = await sampleFootprint(50102, {
+      intervalMs: 100,
+      durationMs: 200,
+      tools,
+    });
     expect(series.source).toBe('rss-proxy');
     expect(seriesLabels(series)).toEqual(['rss-proxy', 'residency-unknown']);
     expect(series.peakCp6Bytes).toBe((375568 + 4816 + 224) * 1024);
@@ -243,6 +247,7 @@ describe('AC2: fallbacks are labelled and never throw', () => {
       onWarning: (m) => warnings.push(m),
     });
     expect(series).toEqual({
+      treeChanges: 0,
       source: 'rss-proxy',
       residency: 'unknown',
       hz: 0,
@@ -335,4 +340,42 @@ describe('AC4: argv arrays only', () => {
       expect(text, file).not.toMatch(/\bexecFileSync\(|\bspawnSync\(/);
     }
   });
+});
+
+it('rotates the recorder for a transient child and preserves its peak', async () => {
+  let poll = 0;
+  const { tools } = fakeTools({
+    startMs: 0,
+    executable: (path) => path === '/usr/bin/footprint',
+    answer: (file, args) =>
+      file === '/bin/ps'
+        ? ok(++poll === 2 ? '1 0\n2 1' : '1 0')
+        : (systemAnswer(file, args) ?? missing(file)),
+  });
+  const groups: number[][] = [];
+  const startFootprint = async (_: string, pids: readonly number[]) => {
+    const date = new Date(groups.length * 100).toISOString();
+    groups.push([...pids]);
+    return {
+      stop: async () =>
+        ok(
+          JSON.stringify({
+            start_time: { date },
+            processes: [
+              { pid: 1, footprint: 10 },
+              { pid: 2, footprint: 90 },
+            ],
+          }),
+        ),
+    };
+  };
+  const series = await sampleFootprint(1, {
+    intervalMs: 100,
+    durationMs: 200,
+    tools: { ...tools, startFootprint },
+  });
+  expect(groups).toEqual([[1], [1, 2], [1]]);
+  expect(series.treeChanges).toBe(2);
+  expect(series.samples.map((s) => s.footprintBytes)).toEqual([10, 100, 10]);
+  expect(series.peakCp6Bytes).toBe(100);
 });
