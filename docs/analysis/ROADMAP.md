@@ -20,12 +20,12 @@
 
 | | |
 |---|---|
-| Release target | `v0.1.0 — public bench + plan launch` (current version: none, pre-code) |
-| Progress | **33.5 %** — 72 h of 215 h earned |
-| Remaining | **143 h** Opus 5.5 (139 h agent-ready once dependencies clear, 4 h blocked on the owner) |
+| Release target | `v0.1.0 — public bench + plan launch` (current CLI: `0.1.0-dev`, unreleased) |
+| Progress | **41.9 %** — 90 h of 215 h earned |
+| Remaining | **125 h** Opus 5.5 (121 h agent-ready once dependencies clear, 4 h blocked on the owner) |
 | Blocked by | launch go-ahead (W2-02); P0-08 / P0-09 need the owner at the Mac (D4 given for X1–X3) |
 | Calibration | Estimates from [mvp-features.md §2](mvp-features.md) (per-feature Opus 5.5 h); P0-01 (8 h) is done, its actual time was not measured (two sessions); P0-03 (8 h) took about 9 minutes, P0-02 (12 h) about 14 minutes and P0-04 (17 h) about 23 minutes of one session each, so agent-only stories run roughly 30 to 50 times faster than estimated; the estimates are kept as relative weights, because rescaling only the open rows would lift the percentage with no work done; P0-08, P0-09 and W2-02 are bound by machine and owner time, not by agent speed |
-| Updated | 2026-12-08 at `7877c80` |
+| Updated | 2026-12-20 at `a998818` |
 
 | ID | Item | Source | Status | Est h | Depends on |
 |---|---|---|---|---|---|
@@ -75,6 +75,7 @@
 - 2026-12-02 `dcfacb8` — 25 %, 138 h left (+9.2 pp; P0-04 done: bench runner, sealed bench record and minimal FakeEngine merged, gate green with 178 tests, medians within about 2 % of FakeEngine's scripted rates; P0-05, P0-06, P0-07 and P0-11 are unblocked; no re-estimates: the three timed stories ran 30 to 50 times under their estimates, which stay as relative weights)
 - 2026-12-02 `8918d95` — 39.1 %, 112 h left (+14.1 pp; P0-05, P0-06 and P0-07 done: run validity with `bench.lock` and the real sampler, cache states with the `--enforced` ballast, and the parity column are merged, gate green with 450 tests; the cache and ballast paths ran only against fakes, real `vmtouch` and `llama-server --mlock` are first exercised in P0-08; post-launch P0-11 is merged too, outside this table; next are the owner-run P0-08 and P0-09; no re-estimates)
 - 2026-12-08 `7877c80` — 33.5 %, 143 h left (−5.6 pp; scope growth by owner decision, no status change: +31 h in eight new rows, P0-18 to P0-21 (bench run evidence, `--dry-run`, `--matrix`, `--report` / `--compare`), W0-03 (ADR 0003 amendment) and W1-14 to W1-16 (`--smoke`, `--reproduce`, site chart / wanted rows / trend); P0-09 now also waits for P0-21, W0-01 for W0-03, W2-01 for W1-15 and W2-02 for W1-16; post-launch W2-06 added outside this table; no re-estimates)
+- 2026-12-20 `a998818` — 41.9 %, 125 h left (+8.4 pp, −18 h). P0-18 through P0-21 and W0-03 passed the merge gate. The original weights remain unchanged. X1 needs a quiet Mac with no swap in use.
 <!-- release-progress:end -->
 
 ## 1. Post-launch track (target v0.2.0: K2 + supervised run path)
