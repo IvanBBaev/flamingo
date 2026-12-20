@@ -46,12 +46,18 @@ export type Preflight = {
   readonly thermal: string;
   readonly freeBytes: number;
   readonly swapStartBytes: number;
+  readonly settleMs: number;
   readonly loadAvg1: number;
 };
 
 /** The validity report of a run whose validity checks did not run: INVALID with the reasons. */
 export function invalidValidity(reasons: readonly string[], preflight: Preflight): ValidityReport {
-  return { status: 'INVALID', reasons: [...reasons], preflight: { ...preflight } };
+  return {
+    status: 'INVALID',
+    reasons: [...reasons],
+    preflight: { ...preflight },
+    inRun: { thermalWorst: 'unknown', thermalSamples: 0 },
+  };
 }
 
 /** Replaces the home directory with `~` so records carry no user name. */

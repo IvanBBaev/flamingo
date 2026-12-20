@@ -288,6 +288,7 @@ function collaborators(storeDir: string, options: FakeEngineOptions): BenchColla
     ...defaultCollaborators(),
     openEngine: fakeOpener(options),
     probeHost: () => Promise.resolve(HOST),
+    probeThermal: () => Promise.resolve('nominal'),
     sampler: fakeSampler,
     home: dir,
     // The default is the machine-wide `~/.memfit/bench.lock`; a test never takes that one.

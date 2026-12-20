@@ -78,6 +78,7 @@ export const benchRecordSchema = z.strictObject({
   cache: cacheStateSchema,
   enforcement: enforcementReportSchema,
   results: benchResultsSchema,
+  timing: z.strictObject({ engineStartMs: nonNegative, workloadMs: nonNegative }),
   memory: memorySeriesSchema,
   parity: parityReportSchema.optional(),
   validity: validityReportSchema,

@@ -4,6 +4,7 @@ import type { PhaseContext, PhaseOutcome } from '../../runner/types.ts';
 /** Context of the validity phase: the preflight numbers the runner already collected. */
 export type ValidityContext = PhaseContext & {
   readonly freeBytes: number;
+  readonly settleMs?: number;
   readonly loadAvg1: number;
 };
 
@@ -101,7 +102,9 @@ export function checkPreflight(
   return {
     status: reasons.length === 0 ? 'valid' : 'INVALID',
     reasons,
+    inRun: { thermalWorst: 'unknown', thermalSamples: 0 },
     preflight: {
+      settleMs: context.settleMs ?? 0,
       acPower,
       thermal: host.thermal,
       freeBytes: Math.max(0, Math.round(freeBytes)),

@@ -11,7 +11,12 @@ import {
   type MemorySeries,
 } from '@memfit/contracts';
 import { fakeEngineArgs, FAKE_ENGINE_BIN, startFakeEngine } from '@memfit/engine-fake';
-import { defaultCollaborators, runBench, type OpenEngine } from '../../runner/index.ts';
+import {
+  defaultCollaborators,
+  runBench,
+  type OpenEngine,
+  type BenchCollaborators,
+} from '../../runner/index.ts';
 import { seriesSampler } from '../../sampling/index.ts';
 import {
   aaCalibration,
@@ -82,7 +87,9 @@ describe('pre-flight', () => {
     expect(report).toEqual({
       status: 'valid',
       reasons: [],
+      inRun: { thermalWorst: 'unknown', thermalSamples: 0 },
       preflight: {
+        settleMs: 0,
         acPower: true,
         thermal: 'nominal',
         freeBytes: 8 * GIB,
@@ -236,7 +243,7 @@ describe('runner wiring', () => {
       },
     });
 
-  async function runWith(samples: MemorySample[]) {
+  async function runWith(samples: MemorySample[], overrides: Partial<BenchCollaborators> = {}) {
     const run = await runBench(
       {
         flags: {
@@ -254,6 +261,7 @@ describe('runner wiring', () => {
         ...defaultCollaborators(),
         openEngine: openFake,
         probeHost: () => Promise.resolve(HOST),
+        probeThermal: () => Promise.resolve('nominal'),
         sampler: seriesSampler(series(samples)),
         freeMemory: () => 8 * GIB,
         loadAvg1: () => 0.5,
@@ -270,12 +278,54 @@ describe('runner wiring', () => {
             },
           }),
         parity: () => Promise.resolve({ status: 'not-run', reason: 'parity: not requested' }),
+        ...overrides,
       },
     );
     const only = run.records[0];
     if (only === undefined) throw new Error('no record');
     return only;
   }
+
+  it('records thermal warnings and leaves nominal workloads valid', async () => {
+    const samples = [sample(0, 0, 'normal')];
+    const hot = await runWith(samples, { probeThermal: async () => 'warning-1' });
+    expect(hot.validity).toMatchObject({
+      status: 'INVALID',
+      reasons: ['thermal in run: warning-1'],
+      inRun: { thermalWorst: 'warning-1' },
+    });
+    const clean = await runWith(samples);
+    expect(clean.validity.status).toBe('valid');
+    expect(clean.validity.inRun.thermalWorst).toBe('nominal');
+    expect(clean.validity.inRun.thermalSamples).toBeGreaterThan(0);
+  });
+
+  it.each([10_000, Infinity])(
+    'settles before launching or invalidates after 180 seconds (quiet at %s)',
+    async (quietAt) => {
+      let ms = 0;
+      let started = false;
+      const record = await runWith([sample(0, 0, 'normal')], {
+        wait: async (delay) => {
+          expect(delay).toBe(5000);
+          ms += delay;
+        },
+        now: () => (started ? ++ms : ms),
+        probeThermal: async () => {
+          started = true;
+          return 'nominal';
+        },
+        loadAvg1: () => (ms >= quietAt ? 0 : 4),
+      });
+      expect(record.validity.preflight.settleMs).toBe(Math.min(quietAt, 180_000));
+      if (Number.isFinite(quietAt)) {
+        expect(record.validity.status).toBe('valid');
+      } else {
+        expect(record.validity.status).toBe('INVALID');
+        expect(record.validity.reasons[0]).toMatch(/^background load/);
+      }
+    },
+  );
 
   it('AC3: swap growth during the run makes the record INVALID with a swap delta reason', async () => {
     const grown = await runWith([sample(0, 0, 'normal'), sample(100, 300 * MIB, 'normal')]);

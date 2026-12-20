@@ -12,6 +12,7 @@ export const validityPreflightSchema = z.strictObject({
   thermal: z.string(),
   freeBytes: bytes,
   swapStartBytes: bytes,
+  settleMs: z.number().nonnegative(),
   loadAvg1: z.number().nonnegative(),
 });
 export type ValidityPreflight = z.infer<typeof validityPreflightSchema>;
@@ -25,6 +26,10 @@ export const validityReportSchema = z
     status: z.enum(['valid', 'INVALID']),
     reasons: z.array(z.string().min(1)),
     preflight: validityPreflightSchema,
+    inRun: z.strictObject({
+      thermalWorst: z.string().min(1),
+      thermalSamples: z.int().nonnegative(),
+    }),
     /** A/A calibration of this session: spread of two runs of one recipe against its bound. */
     aa: z
       .strictObject({ spreadPct: z.number().nonnegative(), boundPct: z.number().nonnegative() })

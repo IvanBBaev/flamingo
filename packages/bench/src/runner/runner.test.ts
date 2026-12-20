@@ -94,6 +94,8 @@ function collaborators(overrides: Partial<BenchCollaborators>): BenchCollaborato
     ...defaultCollaborators(),
     openEngine: fakeOpener({}),
     probeHost: () => Promise.resolve(HOST),
+    probeThermal: () => Promise.resolve('nominal'),
+    loadAvg1: () => 0,
     sampler: fakeSampler,
     home: dir,
     lockPath: join(dir, 'bench.lock'),
@@ -267,7 +269,9 @@ describe('runner', () => {
         'parity: not run',
         'enforcement: 12 GB requested, not applied',
       ],
+      inRun: { thermalWorst: 'nominal', thermalSamples: 1 },
       preflight: {
+        settleMs: 0,
         acPower: true,
         thermal: 'nominal',
         freeBytes: expect.any(Number) as number,
@@ -312,4 +316,35 @@ describe('runner', () => {
     ).rejects.toThrow(/HTTP 400/);
     expect(calls).toEqual(['launch true', 'stop']);
   });
+});
+
+it('refreshes the host and times each launch and request interval independently', async () => {
+  let probes = 0;
+  let ticks = 0;
+  const boundaries: number[] = [];
+  const run = await runBench(
+    {
+      flags: flags(join(dir, 'timed'), { workloads: ['sustained', 'prefill-cold-12k'], reps: 1 }),
+      command: ['memfit', 'bench'],
+    },
+    collaborators({
+      openEngine: fakeOpener({ decodeRate: 20_000, prefillRate: 1_000_000 }),
+      probeHost: async () => ({ ...HOST, swapUsedBytes: probes++ * 1024 }),
+      now: () => ++ticks,
+      sampler: (pid, options) => {
+        boundaries.push(ticks);
+        return fakeSampler(pid, options).finally(() => {
+          boundaries.push(ticks);
+        });
+      },
+    }),
+  );
+  expect(probes).toBe(2);
+  expect(run.records.map((r) => r.validity.preflight.swapStartBytes)).toEqual([0, 1024]);
+  for (const [i, r] of run.records.entries()) {
+    const start = boundaries[2 * i] ?? 0;
+    const end = boundaries[2 * i + 1] ?? 0;
+    expect(r.timing).toEqual({ engineStartMs: 1, workloadMs: end - start - 1 });
+    expect(r.timing.workloadMs).toBeGreaterThan(0);
+  }
 });

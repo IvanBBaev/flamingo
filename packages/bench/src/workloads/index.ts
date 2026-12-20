@@ -1,5 +1,5 @@
 import { canonicalSha256 } from '@memfit/contracts';
-import { chatCompletion, type ChatResult, type Clock } from '../client/index.ts';
+import { chatCompletion, defaultClock, type ChatResult, type Clock } from '../client/index.ts';
 
 /**
  * The Phase 0 workloads (story P0-04). Each one is a fixed prompt size and token budget,
@@ -273,6 +273,7 @@ export type WorkloadRunOptions = {
 };
 
 export type WorkloadRun = {
+  readonly workloadMs: number;
   readonly spec: WorkloadSpec;
   readonly promptSha256: string;
   readonly results: Summary;
@@ -287,8 +288,17 @@ export async function runWorkload(
     throw new Error(`reps must be a positive integer, got ${options.reps}`);
   }
   const prompts = workloadPrompts(spec, options.reps, options.cache);
+  // The HTTP client reads its clock immediately before sending and after consuming
+  // a response. Capture the outer boundaries including warm-up, excluding prompt setup.
+  const now = options.now ?? defaultClock;
+  let firstRequest: number | undefined;
+  let lastResponse = 0;
   const client = {
-    ...(options.now === undefined ? {} : { now: options.now }),
+    now: () => {
+      lastResponse = now();
+      firstRequest ??= lastResponse;
+      return lastResponse;
+    },
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.requestTimeoutMs === undefined ? {} : { timeoutMs: options.requestTimeoutMs }),
   };
@@ -308,5 +318,11 @@ export async function runWorkload(
     );
     perRep.push(measure(spec, result));
   }
-  return { spec, promptSha256: promptSha256(prompts), results: summarize(perRep, spec.unit) };
+  if (firstRequest === undefined) throw new Error('workload sent no requests');
+  return {
+    spec,
+    workloadMs: lastResponse - firstRequest,
+    promptSha256: promptSha256(prompts),
+    results: summarize(perRep, spec.unit),
+  };
 }

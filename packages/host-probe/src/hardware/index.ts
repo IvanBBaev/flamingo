@@ -152,3 +152,9 @@ async function freeDisk(tools: HostTools, dir: string): Promise<number | null> {
     if (dirname(current) === current) return null;
   }
 }
+
+/** Lightweight in-run probe without the full hardware and tool inventory. */
+export async function probeThermal(run: RunCommand = runCommand): Promise<string> {
+  const result = await run('/usr/bin/pmset', ['-g', 'therm']);
+  return result.status === 'ok' ? parsePmsetTherm(result.stdout) : 'unknown';
+}

@@ -59,11 +59,16 @@ export async function openRecipeEngine(
     version,
     basePath: recipe.api.basePath,
     logprobs: recipe.api.logprobs,
-    async launch(values: LaunchValues, signal?: AbortSignal): Promise<LaunchedEngine> {
+    async launch(
+      values: LaunchValues,
+      signal?: AbortSignal,
+      onStart?: () => void,
+    ): Promise<LaunchedEngine> {
       const port = await pickPort();
       const recipeValues = { ...values, port };
       // Expanded first so a bad recipe fails before anything is spawned.
       const argv = recordedArgv(recipe, recipeValues);
+      onStart?.();
       const engine = await launchRecipe(recipe, recipeValues, {
         ...cwd,
         ...(signal === undefined ? {} : { signal }),

@@ -20,8 +20,14 @@ import {
   writeRecord,
   type ModelInfo,
 } from '../record/index.ts';
-import { probeHost } from '@memfit/host-probe';
-import { DEFAULT_SAMPLE_INTERVAL_MS, footprintSampler, type Sampler } from '../sampling/index.ts';
+import { monitorThermal, settle, waitForPoll } from './evidence.ts';
+import { probeHost, probeThermal } from '@memfit/host-probe';
+import {
+  DEFAULT_SAMPLE_INTERVAL_MS,
+  fakeSampler,
+  footprintSampler,
+  type Sampler,
+} from '../sampling/index.ts';
 import {
   fitsContext,
   runWorkload,
@@ -64,7 +70,7 @@ export type EngineSession = {
   /** Path prefix of the OpenAI routes, e.g. `/v1`. */
   readonly basePath: string;
   readonly logprobs: boolean;
-  launch(values: LaunchValues, signal?: AbortSignal): Promise<LaunchedEngine>;
+  launch(values: LaunchValues, signal?: AbortSignal, onStart?: () => void): Promise<LaunchedEngine>;
 };
 
 export type OpenEngine = (recipePath: string) => Promise<EngineSession>;
@@ -72,6 +78,8 @@ export type OpenEngine = (recipePath: string) => Promise<EngineSession>;
 /** Everything the runner touches outside itself; each one is replaceable in tests. */
 export type BenchCollaborators = {
   readonly openEngine: OpenEngine;
+  readonly wait: typeof waitForPoll;
+  readonly probeThermal: () => Promise<string>;
   readonly probeHost: () => Promise<HostReport>;
   readonly sampler: Sampler;
   readonly sampleIntervalMs: number;
@@ -118,6 +126,8 @@ export function defaultCollaborators(): BenchCollaborators {
   return {
     openEngine: (recipePath) => openRecipeEngine(recipePath),
     probeHost: () => probeHost(),
+    probeThermal,
+    wait: waitForPoll,
     sampler: footprintSampler,
     sampleIntervalMs: DEFAULT_SAMPLE_INTERVAL_MS,
     now: defaultClock,
@@ -171,7 +181,7 @@ async function runLocked(
   const modelPath = resolve(flags.model);
   const model = await c.describeModel(modelPath);
   const session = await c.openEngine(resolve(flags.recipe));
-  const host = await c.probeHost();
+
   const command = options.command.map((arg) => redactHome(arg, c.home));
   const capMib = flags.enforcedGb === undefined ? undefined : Math.round(flags.enforcedGb * 1024);
 
@@ -185,6 +195,11 @@ async function runLocked(
     signal?.throwIfAborted();
     const spec = WORKLOADS[name];
     const cacheState: CacheStateName = flags.cache ?? spec.defaultCache;
+    // A no-sample run is already invalid. Avoid waiting on ambient load in that mode.
+    const { host, loadAvg1, settleMs } =
+      c.sampler === fakeSampler && c.wait === waitForPoll
+        ? { host: await c.probeHost(), loadAvg1: c.loadAvg1(), settleMs: 0 }
+        : await settle(c, signal);
     const context: PhaseContext = {
       flags,
       workload: name,
@@ -194,22 +209,30 @@ async function runLocked(
       ...(signal === undefined ? {} : { signal }),
     };
     const freeBytes = c.freeMemory();
-    const loadAvg1 = c.loadAvg1();
 
-    const validity = await c.validity({ ...context, freeBytes, loadAvg1 });
+    const validity = await c.validity({ ...context, freeBytes, loadAvg1, settleMs });
     const cache = await c.cache({ ...context, freeBytes, warn: c.warn });
     // The `--enforced` ballast goes after the engine, however the launch or the run ends.
     const releaseBallast = cache.status === 'done' ? cache.report.release : undefined;
 
+    const stopThermal = monitorThermal(c.probeThermal);
+    let launchStart = c.now();
     const engine = await session
       .launch(
         { model: modelPath, ctx: flags.ctx, ...(capMib === undefined ? {} : { capMib }) },
         signal,
+        () => {
+          launchStart = c.now();
+        },
       )
       .catch(async (error: unknown) => {
+        await stopThermal();
         await releaseBallast?.();
         throw error;
       });
+    const engineStartMs = c.now() - launchStart;
+
+    let inRun;
     const apiBase = joinUrl(engine.baseUrl, session.basePath);
     const stopSampling = new AbortController();
     let memory: MemorySeries;
@@ -251,6 +274,7 @@ async function runLocked(
         : undefined;
     } finally {
       try {
+        inRun = await stopThermal();
         await engine.stop();
       } finally {
         await releaseBallast?.();
@@ -258,6 +282,7 @@ async function runLocked(
     }
 
     const reasons: string[] = [];
+    if (inRun.thermalWorst !== 'nominal') reasons.push(`thermal in run: ${inRun.thermalWorst}`);
     if (validity.status === 'not-run') reasons.push(validity.reason);
     if (cache.status === 'not-run') reasons.push(cache.reason);
     if (cache.status === 'done') reasons.push(...(cache.report.reasons ?? []));
@@ -282,6 +307,7 @@ async function runLocked(
             thermal: host.thermal,
             freeBytes,
             swapStartBytes: host.swapUsedBytes,
+            settleMs,
             loadAvg1,
           });
     const parityReport: ParityReport | undefined =
@@ -308,7 +334,8 @@ async function runLocked(
       results: run.results,
       memory,
       ...(parityReport === undefined ? {} : { parity: parityReport }),
-      validity: validityReport,
+      timing: { engineStartMs, workloadMs: run.workloadMs },
+      validity: { ...validityReport, inRun },
       labels: deriveLabels(cacheReport.enforcement, memory),
     });
     records.push(record);
