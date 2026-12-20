@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Flamingo — Local LLM benchmarks for Apple silicon</title>
+    <meta
+      name="description"
+      content="Use the memfit CLI to measure memory use, time to first token and decode speed for local models on Apple silicon."
+    />
+    <meta name="theme-color" content="#0c1411" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --green: #afff6b;
+        --muted: #a9bcb0;
+        --line: #314139;
+        --base: #0c1411;
+        font:
+          16px/1.6 'SFMono-Regular',
+          Menlo,
+          Consolas,
+          monospace;
+        color: #f4f8f6;
+        background: var(--base);
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p,
+      pre {
+        margin: 0;
+      }
+      ::selection {
+        background: var(--green);
+        color: #09130e;
+      }
+      a,
+      button {
+        color: inherit;
+        text-decoration: none;
+      }
+      button {
+        font: inherit;
+        background: transparent;
+        border: 1px solid #53675a;
+        border-radius: 4px;
+        padding: 0.4em 0.8em;
+        cursor: pointer;
+      }
+      a:hover,
+      button:hover {
+        color: var(--green);
+      }
+      :focus-visible {
+        outline: 3px solid var(--green);
+        outline-offset: 5px;
+      }
+      .wrap {
+        width: min(89%, 1180px);
+        margin: auto;
+      }
+      .intro {
+        background: radial-gradient(#9eeeb21c 1px, transparent 1px) center/18px 18px;
+      }
+      .intro .wrap {
+        min-height: min(100svh, 950px);
+        display: flex;
+        flex-direction: column;
+      }
+      header,
+      nav,
+      .brand,
+      .status,
+      .titlebar,
+      .copybar,
+      footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1em;
+      }
+      header {
+        padding: 1.55rem 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        font: 700 1.65rem/1 system-ui;
+        letter-spacing: -0.06em;
+        gap: 0.28em;
+      }
+      .brand svg {
+        height: 1.55em;
+        width: 1.36em;
+        color: var(--green);
+      }
+      nav {
+        font-size: 0.92rem;
+        gap: clamp(1rem, 3vw, 3rem);
+      }
+      .hero {
+        display: grid;
+        grid-template-columns: 45fr 52fr;
+        gap: 3%;
+        align-items: center;
+        flex: 1;
+        padding: clamp(4rem, 8vw, 8rem) 0;
+      }
+      .label {
+        font-size: 0.79rem;
+        letter-spacing: 0.11em;
+        text-transform: uppercase;
+        color: var(--green);
+      }
+      h1 {
+        font-size: clamp(3rem, 5.75vw, 5rem);
+        line-height: 1.08;
+        letter-spacing: -0.075em;
+        margin: 0.4em 0;
+      }
+      .accent {
+        color: var(--green);
+      }
+      p {
+        color: var(--muted);
+        max-width: 65ch;
+      }
+      .hero p {
+        font-size: clamp(1rem, 1.42vw, 1.18rem);
+        max-width: 36ch;
+        line-height: 1.55;
+      }
+      .cta {
+        display: inline-block;
+        background: var(--green);
+        color: #0a150e;
+        font-weight: 700;
+        border-radius: 4px;
+        padding: 0.85em 1.35em;
+        margin-top: 1.8rem;
+      }
+      .cta:hover {
+        color: #09130e;
+        background: #d1ffab;
+      }
+      .terminal {
+        background: #0b100e;
+        border: 1px solid #47584e;
+        border-radius: 13px;
+        overflow: hidden;
+        box-shadow: 0 25px 65px #0006;
+        font-size: clamp(0.85rem, 1.27vw, 1.05rem);
+      }
+      .titlebar {
+        background: #202a24;
+        padding: 0.92em 1.45em;
+        font-size: 0.92em;
+      }
+      .lights {
+        display: flex;
+        gap: 0.4em;
+      }
+      .lights i {
+        background: #ff9978;
+        display: block;
+        width: 0.76em;
+        height: 0.76em;
+        border-radius: 50%;
+      }
+      .lights i:nth-child(2) {
+        background: #f4d276;
+      }
+      .lights i:last-child {
+        background: var(--green);
+      }
+      .screen {
+        padding: 2em;
+        line-height: 1.92;
+      }
+      .comment {
+        color: #89ab96;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: max-content auto;
+        gap: 0 1.65em;
+        margin: 1.65em 0;
+      }
+      dd {
+        margin: 0;
+        color: #cbd9cf;
+      }
+      .status,
+      footer {
+        padding: 1.65rem 0;
+        border-top: 1px solid var(--line);
+        font-size: 0.88rem;
+        flex-wrap: wrap;
+      }
+      section {
+        padding: 5.5rem 0;
+        border-top: 1px solid var(--line);
+      }
+      h2 {
+        font-size: clamp(2rem, 4vw, 3.3rem);
+        line-height: 1.14;
+        letter-spacing: -0.075em;
+        margin: 0.45em 0 0.65em;
+      }
+      h3 {
+        font-size: 1.12rem;
+        margin: 0 0 0.65rem;
+      }
+      .steps {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 4%;
+        margin-top: 3rem;
+      }
+      .steps article {
+        border-top: 1px solid #587362;
+        padding-top: 1.4rem;
+      }
+      .snippet {
+        margin: 1.8rem 0 2.4rem;
+        border: 1px solid var(--line);
+        background: #090f0c;
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .copybar {
+        background: #1b2821;
+        padding: 0.7rem 1.4rem;
+        font-size: 0.86rem;
+      }
+      pre {
+        font: inherit;
+        font-size: 0.94rem;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding: 1.5rem;
+        line-height: 1.9;
+        color: var(--green);
+      }
+      code {
+        font: inherit;
+      }
+      p a,
+      footer a {
+        text-decoration: underline;
+        text-underline-offset: 0.25em;
+      }
+      footer {
+        color: var(--muted);
+      }
+      @media (max-width: 850px) {
+        .hero {
+          grid-template-columns: 1fr;
+          gap: 3rem;
+          padding: 3rem 0;
+        }
+        .hero p {
+          max-width: 42ch;
+        }
+        h1 {
+          font-size: clamp(2.4rem, 9.3vw, 4rem);
+        }
+        .screen {
+          padding: 1.5em;
+        }
+        .steps {
+          grid-template-columns: 1fr;
+          gap: 2rem;
+        }
+        section {
+          padding: 3.5rem 0;
+        }
+        header {
+          flex-wrap: wrap;
+        }
+        .status,
+        footer {
+          font-size: 0.76rem;
+        }
+      }
+      @media (max-width: 520px) {
+        header {
+          gap: 1.45rem;
+          padding: 1.3rem 0;
+        }
+        nav {
+          width: 100%;
+          font-size: 0.82rem;
+        }
+        .status {
+          justify-content: flex-start;
+        }
+        .terminal {
+          font-size: clamp(0.74rem, 3.2vw, 0.9rem);
+        }
+        .screen {
+          padding: 1.25em;
+        }
+        dl {
+          column-gap: 1em;
+        }
+        pre {
+          font-size: 0.8rem;
+          padding: 1.1rem;
+        }
+        .copybar {
+          padding: 0.75rem;
+        }
+      }
+    </style>
+  </head>
+  <body id="top">
+    <main>
+      <div class="intro">
+        <div class="wrap">
+          <header>
+            <div class="brand">
+              <svg viewBox="0 0 36 40" aria-hidden="true" fill="currentColor">
+                <path
+                  d="M4 13Q3 2 14 2C30 3 12 22 17 24Q22 12 35 15Q29 28 20 29L15 39H11L16 29C3 23 22 8 14 7Q10 6 9 12L4 13ZM4 14L10 13L6 21Z"
+                />
+              </svg>
+              flamingo_
+            </div>
+            <nav aria-label="Main">
+              <a href="#method">Method</a><a href="#quickstart">Quickstart</a
+              ><a href="https://github.com/IvanBBaev/flamingo">GitHub ↗</a>
+            </nav>
+          </header>
+          <div class="hero">
+            <div>
+              <div class="label">~/flamingo &nbsp; • &nbsp; dev</div>
+              <h1>Run local.<br />Measure<br /><span class="accent">everything_</span></h1>
+              <p>A CLI for testing local LLMs under a memory budget on Apple silicon.</p>
+              <a class="cta" href="#quickstart">$ get started →</a>
+            </div>
+            <div class="terminal" role="group" aria-label="Selected memfit benchmark options">
+              <div class="titlebar">
+                <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>memfit —
+                zsh<span aria-hidden="true">⌘</span>
+              </div>
+              <div class="screen">
+                <div class="comment"># Inspect the benchmark options</div>
+                <div><span class="accent">❯</span> memfit bench --help</div>
+                <dl>
+                  <dt>--recipe</dt>
+                  <dd>Engine recipe</dd>
+                  <dt>--model</dt>
+                  <dd>Model file</dd>
+                  <dt>--ctx</dt>
+                  <dd>Context size</dd>
+                  <dt>--reps</dt>
+                  <dd>Repetitions</dd>
+                  <dt>--parity</dt>
+                  <dd>Run parity checks</dd>
+                </dl>
+                <div class="accent" aria-hidden="true">❯ ▊</div>
+              </div>
+            </div>
+          </div>
+          <div class="status">
+            <span><span class="accent">●</span> macOS / arm64</span><span>Node.js 22.18+</span
+            ><a href="https://github.com/IvanBBaev/flamingo/blob/main/LICENSE">GPL-3.0-only</a>
+          </div>
+        </div>
+      </div>
+      <div class="wrap">
+        <section id="method">
+          <div class="label">01 / Method</div>
+          <h2>What does a run measure?</h2>
+          <p>
+            Flamingo’s command-line tool, <code>memfit</code>, starts a local engine from a recipe
+            and sends it a series of prompts. Compare runs with the same model, context and
+            workload.
+          </p>
+          <div class="steps">
+            <article>
+              <h3>Memory footprint</h3>
+              <p>
+                Check how much memory the engine uses during inference and whether it stays within
+                your budget.
+              </p>
+            </article>
+            <article>
+              <h3>Time to first token</h3>
+              <p>
+                Measure the wait between sending a prompt and receiving the first token of the
+                answer.
+              </p>
+            </article>
+            <article>
+              <h3>Decode speed</h3>
+              <p>
+                Compare the number of tokens generated per second after the first token arrives.
+              </p>
+            </article>
+          </div>
+        </section>
+        <section id="quickstart">
+          <div class="label">02 / Quickstart</div>
+          <h2>Try it on your Mac.</h2>
+          <p>
+            Start in the
+            <a href="https://github.com/IvanBBaev/flamingo">Flamingo repository</a> with Node.js
+            22.18+ and pnpm 10.34.9. These commands build the CLI and show its options without
+            loading a model.
+          </p>
+          <div class="snippet">
+            <div class="copybar">Build and inspect</div>
+            <pre><code>pnpm install --frozen-lockfile
+pnpm --filter @memfit/cli build
+node dist/memfit.mjs bench --help</code></pre>
+          </div>
+          <h3>Run a benchmark</h3>
+          <p>
+            Put a compatible <code>llama-server</code> on your PATH. Check the
+            <a href="https://github.com/IvanBBaev/flamingo/blob/main/recipes/llama-cpp-brew.json"
+              >Homebrew recipe</a
+            >
+            for supported versions and replace the example path with your local GGUF file.
+          </p>
+          <div class="snippet">
+            <div class="copybar">Local model</div>
+            <pre><code>node dist/memfit.mjs bench \
+  --recipe recipes/llama-cpp-brew.json \
+  --model "/path/to/model.gguf" \
+  --ctx 32768 --reps 3 \
+  --out results/local</code></pre>
+          </div>
+          <p>
+            <span class="accent">Developer preview.</span> Real-engine calibration is pending. Treat
+            measurements as experimental and check the validity of each record in
+            <code>results/local/</code>.
+          </p>
+        </section>
+        <footer>
+          <span>Flamingo / memfit</span
+          ><a href="https://github.com/IvanBBaev/flamingo/blob/main/LICENSE">GNU GPLv3</a
+          ><a href="#top">Back to top ↑</a>
+        </footer>
+      </div>
+    </main>
+    <script>
+      for (const snippet of document.querySelectorAll('.snippet')) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Copy';
+        button.setAttribute('aria-live', 'polite');
+        snippet.querySelector('.copybar').append(button);
+        const code = snippet.querySelector('code');
+        let timer;
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(code.textContent);
+            button.textContent = 'Copied';
+          } catch {
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            button.textContent = 'Press ⌘C';
+          }
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            button.textContent = 'Copy';
+          }, 2500);
+        });
+      }
+    </script>
+  </body>
+</html>
