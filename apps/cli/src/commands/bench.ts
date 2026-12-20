@@ -2,6 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {
   BenchLockBusyError,
+  DEFAULT_CONTEXT,
+  reportInputs,
+  makeReport,
+  reportMarkdown,
+  compareRecords,
+  compareMarkdown,
   CACHE_STATES,
   defaultCollaborators,
   fitsContext,
@@ -19,7 +25,7 @@ import {
 } from '@memfit/bench';
 import { EXIT, type Command } from '../command.ts';
 
-export const BENCH_DEFAULTS = { ctx: 32768, reps: 3, out: 'results' } as const;
+export const BENCH_DEFAULTS = { ctx: DEFAULT_CONTEXT, reps: 3, out: 'results' } as const;
 
 export const BENCH_USAGE = [
   'Usage: memfit bench --recipe <file> --model <file> [options]',
@@ -38,7 +44,11 @@ export const BENCH_USAGE = [
   '  --parity           Run the parity phase',
   `  --out <dir>        Directory for the records (default ${BENCH_DEFAULTS.out})`,
   '  --dry-run          Preview checks and workload estimates without launching an engine',
-  '  --json             Print the dry run as JSON',
+  '  --report <paths...>  Verify records and print a Markdown report',
+  '  --k1               Include K1 performance thresholds in the report',
+  '  --compare <a> <b>  Compare records or directories',
+  '  --tolerance <pct>  Maximum absolute delta for comparisons (default 10)',
+  '  --json             Print a dry run, report or comparison as JSON',
   '  --wait             Wait for another running bench instead of exiting 2',
   '  -h, --help         Show this help',
   '',
@@ -162,6 +172,60 @@ export function createBenchCommand(
       if (args.includes('--help') || args.includes('-h')) {
         io.stdout(BENCH_USAGE);
         return EXIT.ok;
+      }
+      if (args.includes('--report') || args.includes('--compare')) {
+        let request;
+        try {
+          const { values, positionals } = parseArgs({
+            args: [...args],
+            allowPositionals: true,
+            strict: true,
+            options: {
+              report: { type: 'boolean' },
+              compare: { type: 'boolean' },
+              k1: { type: 'boolean' },
+              json: { type: 'boolean' },
+              tolerance: { type: 'string' },
+            },
+          });
+          if (values.report && values.compare) throw new BenchUsageError('choose one report mode');
+          if (values.report && (!positionals.length || values.tolerance !== undefined))
+            throw new BenchUsageError(
+              '--report requires input paths and does not take --tolerance',
+            );
+          const tolerance = Number(values.tolerance ?? 10);
+          if (
+            values.compare &&
+            (positionals.length !== 2 ||
+              values.k1 ||
+              values.tolerance?.trim() === '' ||
+              !Number.isFinite(tolerance) ||
+              tolerance < 0)
+          )
+            throw new BenchUsageError('--compare requires two paths and a nonnegative tolerance');
+          request = { values, positionals, tolerance };
+        } catch (error) {
+          io.stderr('memfit bench: ' + (error as Error).message + '\n');
+          return EXIT.usage;
+        }
+        try {
+          const { values, positionals, tolerance } = request;
+          if (values.report) {
+            const report = makeReport(await reportInputs(positionals), values.k1);
+            io.stdout(values.json ? JSON.stringify(report) + '\n' : reportMarkdown(report));
+            return EXIT.ok;
+          }
+          const result = compareRecords(
+            await reportInputs([positionals[0]!]),
+            await reportInputs([positionals[1]!]),
+            tolerance,
+          );
+          io.stdout(values.json ? JSON.stringify(result) + '\n' : compareMarkdown(result));
+          return result.pass ? EXIT.ok : EXIT.failure;
+        } catch (error) {
+          io.stderr('memfit bench: ' + (error as Error).message + '\n');
+          return EXIT.failure;
+        }
       }
       if (args.some((arg) => arg === '--matrix' || arg.startsWith('--matrix='))) {
         let options;

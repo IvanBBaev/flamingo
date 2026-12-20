@@ -1,3 +1,10 @@
+import {
+  makeReport,
+  reportInputs,
+  reportMarkdown,
+  compareRecords,
+  compareMarkdown,
+} from './report.ts';
 import { readRecords } from '../runner/dry-run.ts';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -159,4 +166,103 @@ it('orders sealed timing records by timestamp and ignores tampered results', asy
     JSON.stringify({ ...newer, timing: { engineStartMs: 0, workloadMs: 0 } }),
   );
   expect(await readRecords(dir)).toEqual([newer, older]);
+});
+
+describe('benchmark reporting', () => {
+  const base = input('2026-12-01T10:00:00.000Z');
+  const good: RecordInput = {
+    ...base,
+    validity: {
+      ...base.validity,
+      status: 'valid',
+      reasons: [],
+      inRun: { thermalWorst: 'nominal', thermalSamples: 1 },
+    },
+    memory: {
+      ...base.memory,
+      source: 'footprint',
+      residency: 'vmtouch',
+      hz: 10,
+      samples: [
+        {
+          tMs: 0,
+          footprintBytes: 7 * 2 ** 30,
+          modelResidentBytes: 0,
+          swapUsedBytes: 0,
+          compressedBytes: 0,
+          pressure: 'normal',
+        },
+      ],
+      peakCp6Bytes: 7 * 2 ** 30,
+    },
+    enforcement: {
+      mode: 'enforced',
+      capBytes: 8 * 2 ** 30,
+      ballastBytes: 1024,
+      wiredVerified: true,
+    },
+    labels: ['phase0', 'enforced'],
+  };
+  const first = buildRecord(good);
+  const second = buildRecord({
+    ...good,
+    results: { ...good.results, median: 54, min: 53, max: 55, perRep: [53, 54, 55] },
+  });
+  it('verifies seals before reporting and rejects tampered records', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'memfit-report-'));
+    dirs.push(dir);
+    const a = await writeRecord(dir, first);
+    const b = await writeRecord(dir, second);
+    expect(await reportInputs([a, b])).toEqual(await reportInputs([dir]));
+    expect(await reportInputs([b, a])).toEqual(await reportInputs([dir]));
+    await writeFile(a, JSON.stringify({ ...first, results: second.results }));
+    await expect(reportInputs([dir])).rejects.toThrow('hash mismatch');
+  });
+  it('keeps INVALID rows separate and produces stable Markdown and JSON', () => {
+    const invalid = buildRecord({
+      ...base,
+      validity: { ...base.validity, reasons: ['bad | reason\nnext'] },
+    });
+    const a = makeReport([first, second, invalid], true);
+    const b = makeReport([invalid, second, first], true);
+    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+    expect(a.valid).toHaveLength(2);
+    expect(a.invalid.map((r) => r.id)).toEqual([invalid.id.slice(0, 12)]);
+    const markdown = reportMarkdown(a);
+    expect(markdown).toBe(reportMarkdown(b));
+    expect(markdown.split('## INVALID')[0]).not.toContain(invalid.id.slice(0, 12));
+    expect(markdown).toContain('bad &#124; reason next');
+  });
+  it('compares 8% at two tolerances and refuses mismatched contexts, budgets and empty pairs', () => {
+    const result = compareRecords([first], [second]);
+    expect(result.pass).toBe(true);
+    expect(compareMarkdown(result)).toContain('8.00');
+    expect(compareRecords([first], [second], 5).pass).toBe(false);
+    expect(
+      compareRecords([first], [buildRecord({ ...good, command: [...base.command, '--ctx=16384'] })])
+        .pass,
+    ).toBe(false);
+    expect(
+      compareRecords([first], [buildRecord({ ...good, enforcement: base.enforcement })]).pass,
+    ).toBe(false);
+    expect(compareRecords([], [buildRecord(base)]).pass).toBe(false);
+  });
+  it('requires all K1 measurements and cites a failing 8K minimum even with a passing median', () => {
+    const decode = buildRecord({ ...good, workload: { ...good.workload, name: 'decode-32k' } });
+    const prefill = buildRecord({
+      ...good,
+      workload: { ...good.workload, name: 'prefill-cold-12k' },
+      cache: { ...good.cache, state: 'cold' },
+      results: { ...good.results, median: 110, min: 109, max: 111, perRep: [109, 110, 111] },
+    });
+    const slow = buildRecord({
+      ...good,
+      results: { ...good.results, min: 13, perRep: [13, 50, 51] },
+    });
+    expect(makeReport([first, decode, prefill], true).k1?.[0]?.pass).toBe(true);
+    expect(makeReport([first, decode], true).k1?.[0]?.pass).toBe(false);
+    const report = makeReport([first, slow, decode, prefill], true);
+    expect(report.k1?.[0]?.pass).toBe(false);
+    expect(reportMarkdown(report)).toContain('13 FAIL (' + slow.id.slice(0, 12) + ')');
+  });
 });

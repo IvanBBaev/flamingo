@@ -159,7 +159,7 @@ export type AaCalibration = NonNullable<ValidityReport['aa']>;
 export type CanaryCheck = NonNullable<ValidityReport['canary']>;
 
 /** What two records must share to be compared (same recipe, engine, model and workload). */
-function assertComparable(a: BenchRecord, b: BenchRecord, what: string): void {
+export function assertComparable(a: BenchRecord, b: BenchRecord, what: string): void {
   const keys: [string, unknown, unknown][] = [
     ['recipe', a.engine.recipeId, b.engine.recipeId],
     ['model', a.model.sha256, b.model.sha256],
