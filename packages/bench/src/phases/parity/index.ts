@@ -67,6 +67,7 @@ export type ParityContext = PhaseContext & {
   /** Recorded argv of the running engine (home shown as `~`, no port). */
   readonly argv: readonly string[];
   readonly modelSha256: string;
+  readonly buildSha256?: string;
   /**
    * The cache state the cache phase established for this run; it differs from the requested
    * `cacheState` when that one could not be reached. Absent when the cache phase did not run.
@@ -171,6 +172,7 @@ async function runReference(
         schema: 'memfit.parity-reference/0',
         key,
         recordId,
+        ...(context.buildSha256 ? { buildSha256: context.buildSha256 } : {}),
         workload: context.workload,
         engineVersion: context.engineVersion,
         argv: [...context.argv],
@@ -199,6 +201,9 @@ async function runAgainstReference(
         `parity: no reference for ${key.recipeId}, model ${key.modelSha256.slice(0, 12)}, ` +
         `ctx ${key.ctx}; run \`memfit bench --cache reference --parity\` first`,
     };
+  }
+  if (reference.buildSha256 !== context.buildSha256) {
+    return { status: 'not-run', reason: 'parity: incompatible reference build or settings' };
   }
   const outputs = await requestAll(context, timeoutMs);
   if (!comparable(reference.outputs, outputs)) {
@@ -267,6 +272,12 @@ async function requestAll(context: ParityContext, timeoutMs: number): Promise<Pa
         ...(context.signal === undefined ? {} : { signal: context.signal }),
       },
     );
+    if (
+      result.completionTokens !== PARITY_MAX_TOKENS ||
+      (context.logprobs && result.logprobs?.length !== PARITY_MAX_TOKENS)
+    ) {
+      throw new Error('incomplete parity response');
+    }
     outputs.push({
       pieces: [...(result.pieces ?? [])],
       logprobs: result.logprobs === null ? null : result.logprobs.map(copyLogprob),

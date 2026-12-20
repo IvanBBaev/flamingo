@@ -1,3 +1,5 @@
+import { canonicalSha256 } from '@memfit/contracts';
+import { REFERENCE_MIN_PCT } from '../phases/cache/residency.ts';
 import { randomUUID } from 'node:crypto';
 import { configuration, type buildIdentity } from './identity.ts';
 import { engineCap } from './types.ts';
@@ -305,6 +307,7 @@ export async function runLocked(
                 engineVersion: session.version ?? 'unknown',
                 argv: engine.argv.map((arg) => redactHome(arg, c.home)),
                 modelSha256: model.sha256,
+                buildSha256: canonicalSha256({ build: session.build, version: session.version }),
                 // What the cache phase reached, not what was asked for: only a run that really is
                 // in the `reference` state may become the parity reference.
                 ...(cache.status === 'done'
@@ -392,6 +395,28 @@ export async function runLocked(
       reasons.push(`enforcement: ${flags.enforcedGb} GB requested, not applied`);
     }
     reasons.push(...inRunReasons(memory, host.swapUsedBytes));
+    if (flags.parity && cacheState === 'reference' && parity?.status === 'done') {
+      if (!session.build?.executableSha256 || !session.version || session.version === 'unknown')
+        reasons.push('parity: unknown reference build');
+      if (capMib !== undefined || cacheReport.enforcement.mode !== 'unenforced')
+        reasons.push('parity: reference must be uncapped');
+      if (
+        cacheReport.cache.state !== 'reference' ||
+        (cacheReport.cache.residencyBeforePct ?? 0) < REFERENCE_MIN_PCT ||
+        memory.residency !== 'vmtouch' ||
+        !memory.samples.length ||
+        memory.samples.some(
+          (sample) =>
+            sample.modelResidentBytes === null ||
+            sample.modelResidentBytes < (model.sizeBytes * REFERENCE_MIN_PCT) / 100,
+        ) ||
+        memory.quality?.missingSamples !== 0 ||
+        memory.quality.residentPolls !== memory.quality.polls
+      )
+        reasons.push('parity: reference residency incomplete');
+      if (!parity.report.pass || first.run.results.perRep.length !== flags.reps)
+        reasons.push('parity: incomplete or failed reference');
+    }
     const uniqueReasons = [...new Set(reasons)];
     const timing = {
       engineStartMs: cycles.reduce((sum, t) => sum + t.engineStartMs, 0),
@@ -458,7 +483,8 @@ export async function runLocked(
       labels: deriveLabels(cacheReport.enforcement, memory),
     });
     records.push(record);
-    const onSealed = parity?.status === 'done' ? parity.onSealed : undefined;
+    const onSealed =
+      record.validity.status === 'valid' && parity?.status === 'done' ? parity.onSealed : undefined;
     if (defer) defer(record, onSealed);
     else {
       paths.push(await c.writeRecord(flags.out, record));

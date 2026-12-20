@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ import {
   type FakeEngineHandle,
   type FakeEngineOptions,
 } from '@memfit/engine-fake';
-import { fakeSampler } from '../../sampling/index.ts';
+import { seriesSampler } from '../../sampling/index.ts';
 import { fakeBallastTools, refusingRun } from '../cache/fakes.ts';
 import { createCachePhase, type CachePhase } from '../cache/index.ts';
 import {
@@ -258,6 +258,7 @@ function fakeOpener(options: FakeEngineOptions): OpenEngine {
     Promise.resolve({
       recipeId: 'fake-engine',
       version: '0.0.0-fake',
+      build: { recipeSha256: MODEL_SHA, executableSha256: MODEL_SHA, scripts: [], argv: [] },
       basePath: '/v1',
       logprobs: true,
       async launch(values) {
@@ -278,7 +279,11 @@ const establishedCache: CachePhase = (context) =>
   Promise.resolve({
     status: 'done',
     report: {
-      cache: { state: context.cacheState, residencyBeforePct: null, method: 'none' },
+      cache: {
+        state: context.cacheState,
+        residencyBeforePct: context.cacheState === 'reference' ? 100 : 0,
+        method: 'none',
+      },
       enforcement: { mode: 'unenforced', freeBytes: context.freeBytes },
     },
   });
@@ -289,12 +294,35 @@ function collaborators(storeDir: string, options: FakeEngineOptions): BenchColla
     openEngine: fakeOpener(options),
     probeHost: () => Promise.resolve(HOST),
     probeThermal: () => Promise.resolve('nominal'),
-    sampler: fakeSampler,
+    freeMemory: () => 12 * 2 ** 30,
+    loadAvg1: () => 0,
+    sampler: seriesSampler({
+      source: 'footprint',
+      residency: 'vmtouch',
+      hz: 10,
+      peakCp6Bytes: 1025,
+      quality: {
+        polls: 2,
+        residentPolls: 2,
+        missingSamples: 0,
+        maxGapMs: 100,
+        requestedHz: 10,
+        ballastVerified: null,
+      },
+      samples: [0, 100].map((tMs) => ({
+        tMs,
+        footprintBytes: 1,
+        modelResidentBytes: 1024,
+        compressedBytes: 0,
+        swapUsedBytes: 0,
+        pressure: 'normal',
+      })),
+    }),
     home: dir,
     // The default is the machine-wide `~/.memfit/bench.lock`; a test never takes that one.
     lockPath: join(dir, 'bench.lock'),
     warn: () => undefined,
-    validity: () => Promise.resolve({ status: 'not-run', reason: 'validity: not run' }),
+
     cache: establishedCache,
     parity: createParityPhase({ storeDir }),
   };
@@ -430,3 +458,56 @@ describe('parity in the runner', () => {
     );
   });
 });
+
+it('preserves the active reference on invalid, capped or unknown builds and archives on replacement', async () => {
+  const storeDir = join(dir, 'history-test');
+  const defaults = collaborators(storeDir, { seed: 7 });
+  const run = async (
+    overrides: Partial<BenchCollaborators> = {},
+    extra: Partial<BenchFlags> = {},
+  ) => {
+    const result = await runBench(
+      {
+        flags: benchFlags(join(dir, 'history-rows'), {
+          parity: true,
+          cache: 'reference',
+          ...extra,
+        }),
+        command: ['memfit', 'bench'],
+      },
+      { ...defaults, ...overrides },
+    );
+    return result.records[0]!;
+  };
+  const initial = await run();
+  expect(initial.validity.status).toBe('valid');
+  const key = {
+    recipeId: initial.engine.recipeId,
+    modelSha256: initial.model.sha256,
+    ctx: 32768,
+    promptSha256: PARITY_PROMPT_SHA256,
+  };
+  const unknown: OpenEngine = async (path) => ({
+    ...(await defaults.openEngine(path)),
+    version: null,
+  });
+  const incompatible: OpenEngine = async (path) => ({
+    ...(await defaults.openEngine(path)),
+    version: 'another-build',
+  });
+  for (const rejected of [
+    await run({ probeThermal: async () => 'warning-1' }),
+    await run({ openEngine: unknown }),
+    await run({}, { capMib: 8192 }),
+    await run({ openEngine: incompatible }, { cache: 'warm' }),
+  ])
+    expect(rejected.validity.status).toBe('INVALID');
+  expect((await loadReference(storeDir, key))?.recordId).toBe(initial.id);
+  expect(await readdir(storeDir)).toHaveLength(1);
+  const replacement = await run();
+  expect((await loadReference(storeDir, key))?.recordId).toBe(replacement.id);
+  const history = join(storeDir, 'history');
+  const archive = join(history, (await readdir(history))[0]!);
+  const file = join(archive, (await readdir(archive))[0]!);
+  expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ recordId: initial.id });
+}, 20000);
