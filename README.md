@@ -1,8 +1,11 @@
-# memfit
+# Flamingo
 
-How much memory does a local LLM use on Apple silicon, and how fast does it generate
-tokens at a given context size? `memfit bench` runs an inference engine with a local
-model and records memory and performance measurements for each workload.
+Flamingo aims to optimize local inference on Apple silicon so larger language
+models can run with less RAM while staying responsive.
+
+The current developer preview provides the `memfit bench` CLI. Use it to compare
+memory use, response time and output across configurations. Automatic optimization
+is planned.
 
 **Pre-release** · [GPLv3](LICENSE) · [Roadmap](docs/analysis/ROADMAP.md) · [Architecture](docs/architecture/README.md)
 

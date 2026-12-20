@@ -3,29 +3,27 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Flamingo — Local LLM benchmarks for Apple silicon</title>
+    <title>Flamingo — Local LLM optimization for Apple silicon</title>
     <meta
       name="description"
-      content="Use the memfit CLI to measure memory use, time to first token and decode speed for local models on Apple silicon."
+      content="Flamingo aims to run larger language models on Apple silicon with less memory. Try the benchmark CLI in the developer preview."
     />
-    <meta name="theme-color" content="#0c1411" />
+    <meta name="theme-color" content="#fafafa" />
     <style>
       * {
         box-sizing: border-box;
       }
       :root {
-        color-scheme: dark;
-        --green: #afff6b;
-        --muted: #a9bcb0;
-        --line: #314139;
-        --base: #0c1411;
+        --blue: #1265dd;
+        --dim: #515966;
+        --line: #dce1ea;
         font:
-          16px/1.6 'SFMono-Regular',
-          Menlo,
-          Consolas,
-          monospace;
-        color: #f4f8f6;
-        background: var(--base);
+          16px/1.5 'Helvetica Neue',
+          Arial,
+          sans-serif;
+        color: #151619;
+        background: #fff;
+        letter-spacing: -0.02em;
       }
       body,
       h1,
@@ -35,48 +33,18 @@
       pre {
         margin: 0;
       }
-      ::selection {
-        background: var(--green);
-        color: #09130e;
-      }
-      a,
-      button {
-        color: inherit;
-        text-decoration: none;
-      }
-      button {
-        font: inherit;
-        background: transparent;
-        border: 1px solid #53675a;
-        border-radius: 4px;
-        padding: 0.4em 0.8em;
-        cursor: pointer;
-      }
-      a:hover,
-      button:hover {
-        color: var(--green);
-      }
-      :focus-visible {
-        outline: 3px solid var(--green);
-        outline-offset: 5px;
-      }
       .wrap {
-        width: min(89%, 1180px);
+        width: min(89%, 1320px);
         margin: auto;
       }
       .intro {
-        background: radial-gradient(#9eeeb21c 1px, transparent 1px) center/18px 18px;
-      }
-      .intro .wrap {
-        min-height: min(100svh, 950px);
-        display: flex;
-        flex-direction: column;
+        background: radial-gradient(ellipse at bottom, #cedeef, #fafafa 65%);
+        overflow: hidden;
       }
       header,
       nav,
       .brand,
-      .status,
-      .titlebar,
+      .actions,
       .copybar,
       footer {
         display: flex;
@@ -85,135 +53,108 @@
         gap: 1em;
       }
       header {
-        padding: 1.55rem 0;
-        border-bottom: 1px solid var(--line);
+        height: clamp(72px, 8vw, 116px);
       }
       .brand {
-        font: 700 1.65rem/1 system-ui;
+        font-size: clamp(20px, 2.25vw, 32px);
+        font-weight: 700;
         letter-spacing: -0.06em;
-        gap: 0.28em;
+        gap: 0.35em;
       }
       .brand svg {
-        height: 1.55em;
-        width: 1.36em;
-        color: var(--green);
+        height: 1.4em;
+        width: 1.3em;
+        color: var(--blue);
       }
       nav {
-        font-size: 0.92rem;
-        gap: clamp(1rem, 3vw, 3rem);
+        font-size: clamp(14px, 1.4vw, 18px);
+        gap: 2.1em;
+        font-weight: 500;
+      }
+      a {
+        color: var(--blue);
+        text-decoration: none;
+      }
+      nav a {
+        color: inherit;
+      }
+      a:hover {
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+      :focus-visible {
+        outline: 3px solid #1854aa;
+        outline-offset: 5px;
       }
       .hero {
-        display: grid;
-        grid-template-columns: 45fr 52fr;
-        gap: 3%;
-        align-items: center;
-        flex: 1;
-        padding: clamp(4rem, 8vw, 8rem) 0;
-      }
-      .label {
-        font-size: 0.79rem;
-        letter-spacing: 0.11em;
-        text-transform: uppercase;
-        color: var(--green);
+        text-align: center;
+        padding-top: min(2.6vw, 40px);
+        font-size: clamp(16px, 1.55vw, 22px);
       }
       h1 {
-        font-size: clamp(3rem, 5.75vw, 5rem);
-        line-height: 1.08;
-        letter-spacing: -0.075em;
-        margin: 0.4em 0;
-      }
-      .accent {
-        color: var(--green);
-      }
-      p {
-        color: var(--muted);
-        max-width: 65ch;
+        font-size: min(5.85vw, 86px);
+        letter-spacing: -0.069em;
+        line-height: 1.04;
+        font-weight: 700;
       }
       .hero p {
-        font-size: clamp(1rem, 1.42vw, 1.18rem);
-        max-width: 36ch;
-        line-height: 1.55;
+        margin: 1em auto;
+        color: var(--dim);
+        line-height: 1.45;
+        max-width: 54ch;
+        text-wrap: balance;
+      }
+      .actions {
+        justify-content: center;
+        gap: 1.1em;
+        font-weight: 500;
       }
       .cta {
-        display: inline-block;
-        background: var(--green);
-        color: #0a150e;
-        font-weight: 700;
-        border-radius: 4px;
-        padding: 0.85em 1.35em;
-        margin-top: 1.8rem;
+        border-radius: 100px;
+        padding: 0.82em 1.4em;
+        font-size: 0.92em;
+        color: white;
+        background: var(--blue);
+        font-weight: 600;
       }
       .cta:hover {
-        color: #09130e;
-        background: #d1ffab;
+        background: #084daa;
+        text-decoration: none;
       }
-      .terminal {
-        background: #0b100e;
-        border: 1px solid #47584e;
-        border-radius: 13px;
-        overflow: hidden;
-        box-shadow: 0 25px 65px #0006;
-        font-size: clamp(0.85rem, 1.27vw, 1.05rem);
-      }
-      .titlebar {
-        background: #202a24;
-        padding: 0.92em 1.45em;
-        font-size: 0.92em;
-      }
-      .lights {
-        display: flex;
-        gap: 0.4em;
-      }
-      .lights i {
-        background: #ff9978;
+      .chip {
         display: block;
-        width: 0.76em;
-        height: 0.76em;
-        border-radius: 50%;
-      }
-      .lights i:nth-child(2) {
-        background: #f4d276;
-      }
-      .lights i:last-child {
-        background: var(--green);
-      }
-      .screen {
-        padding: 2em;
-        line-height: 1.92;
-      }
-      .comment {
-        color: #89ab96;
-      }
-      dl {
-        display: grid;
-        grid-template-columns: max-content auto;
-        gap: 0 1.65em;
-        margin: 1.65em 0;
-      }
-      dd {
-        margin: 0;
-        color: #cbd9cf;
-      }
-      .status,
-      footer {
-        padding: 1.65rem 0;
-        border-top: 1px solid var(--line);
-        font-size: 0.88rem;
-        flex-wrap: wrap;
+        width: 68%;
+        margin: 1em auto 0;
+        overflow: visible;
       }
       section {
-        padding: 5.5rem 0;
+        padding: clamp(3.5rem, 7vw, 7.5rem) 0;
+      }
+      section + section,
+      footer {
         border-top: 1px solid var(--line);
       }
+      .label,
+      .accent {
+        color: var(--blue);
+        font-weight: 600;
+      }
       h2 {
-        font-size: clamp(2rem, 4vw, 3.3rem);
-        line-height: 1.14;
-        letter-spacing: -0.075em;
-        margin: 0.45em 0 0.65em;
+        font-size: clamp(2rem, 4.2vw, 4rem);
+        line-height: 1.1;
+        letter-spacing: -0.055em;
+        margin: 0.4em 0;
       }
       h3 {
-        font-size: 1.12rem;
-        margin: 0 0 0.65rem;
+        font-size: 1.35rem;
+        letter-spacing: -0.035em;
+        margin-bottom: 0.5em;
+      }
+      section p {
+        font-size: clamp(1rem, 1.4vw, 1.22rem);
+        max-width: 68ch;
+        color: var(--dim);
+        line-height: 1.6;
       }
       .steps {
         display: grid;
@@ -222,98 +163,101 @@
         margin-top: 3rem;
       }
       .steps article {
-        border-top: 1px solid #587362;
-        padding-top: 1.4rem;
+        border-top: 1px solid var(--line);
+        padding-top: 1.5rem;
       }
       .snippet {
-        margin: 1.8rem 0 2.4rem;
-        border: 1px solid var(--line);
-        background: #090f0c;
-        border-radius: 8px;
+        margin: 1.6rem 0 2.4rem;
+        background: #f4f6fa;
+        border-radius: 16px;
         overflow: hidden;
       }
       .copybar {
-        background: #1b2821;
-        padding: 0.7rem 1.4rem;
-        font-size: 0.86rem;
+        border-bottom: 1px solid var(--line);
+        padding: 0.8rem 1.5rem;
+        font-weight: 600;
+      }
+      button {
+        color: var(--blue);
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 30px;
+        font: inherit;
+        font-size: 0.9rem;
+        padding: 0.45em 1em;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: var(--blue);
       }
       pre {
-        font: inherit;
-        font-size: 0.94rem;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
         padding: 1.5rem;
-        line-height: 1.9;
-        color: var(--green);
+        line-height: 1.8;
       }
       code {
-        font: inherit;
-      }
-      p a,
-      footer a {
-        text-decoration: underline;
-        text-underline-offset: 0.25em;
+        font:
+          0.93em/1.8 Menlo,
+          monospace;
       }
       footer {
-        color: var(--muted);
+        padding: 2rem 0;
+        color: var(--dim);
+        flex-wrap: wrap;
+        font-size: 0.94rem;
       }
-      @media (max-width: 850px) {
-        .hero {
-          grid-template-columns: 1fr;
-          gap: 3rem;
-          padding: 3rem 0;
+      @media (max-width: 740px) {
+        header {
+          height: 72px;
         }
-        .hero p {
-          max-width: 42ch;
+        nav {
+          gap: 1em;
+          font-size: 13px;
+        }
+        .hero {
+          padding-top: 3rem;
         }
         h1 {
-          font-size: clamp(2.4rem, 9.3vw, 4rem);
+          font-size: 10vw;
+          line-height: 1.06;
+          text-wrap: balance;
         }
-        .screen {
-          padding: 1.5em;
+        h1 span {
+          display: block;
+        }
+        .hero p {
+          margin: 1.4rem auto;
+        }
+        .chip {
+          width: 110%;
+          margin: 2.8rem -5% 0;
         }
         .steps {
           grid-template-columns: 1fr;
-          gap: 2rem;
-        }
-        section {
-          padding: 3.5rem 0;
-        }
-        header {
-          flex-wrap: wrap;
-        }
-        .status,
-        footer {
-          font-size: 0.76rem;
-        }
-      }
-      @media (max-width: 520px) {
-        header {
-          gap: 1.45rem;
-          padding: 1.3rem 0;
-        }
-        nav {
-          width: 100%;
-          font-size: 0.82rem;
-        }
-        .status {
-          justify-content: flex-start;
-        }
-        .terminal {
-          font-size: clamp(0.74rem, 3.2vw, 0.9rem);
-        }
-        .screen {
-          padding: 1.25em;
-        }
-        dl {
-          column-gap: 1em;
+          gap: 1.5rem;
         }
         pre {
-          font-size: 0.8rem;
-          padding: 1.1rem;
+          font-size: 0.86rem;
+          padding: 1rem;
         }
         .copybar {
-          padding: 0.75rem;
+          padding: 0.75rem 1rem;
+        }
+      }
+      @media (max-width: 480px) {
+        nav a:first-child {
+          display: none;
+        }
+        .actions {
+          font-size: 14px;
+          gap: 0.85em;
+        }
+        .brand {
+          font-size: 18px;
+        }
+        footer {
+          font-size: 0.8rem;
         }
       }
     </style>
@@ -326,10 +270,11 @@
             <div class="brand">
               <svg viewBox="0 0 36 40" aria-hidden="true" fill="currentColor">
                 <path
+                  id="flamingo"
                   d="M4 13Q3 2 14 2C30 3 12 22 17 24Q22 12 35 15Q29 28 20 29L15 39H11L16 29C3 23 22 8 14 7Q10 6 9 12L4 13ZM4 14L10 13L6 21Z"
                 />
               </svg>
-              flamingo_
+              Flamingo
             </div>
             <nav aria-label="Main">
               <a href="#method">Method</a><a href="#quickstart">Quickstart</a
@@ -337,70 +282,94 @@
             </nav>
           </header>
           <div class="hero">
-            <div>
-              <div class="label">~/flamingo &nbsp; • &nbsp; dev</div>
-              <h1>Run local.<br />Measure<br /><span class="accent">everything_</span></h1>
-              <p>A CLI for testing local LLMs under a memory budget on Apple silicon.</p>
-              <a class="cta" href="#quickstart">$ get started →</a>
+            <h1>Run bigger models. <span>Use less RAM.</span></h1>
+            <p>
+              Flamingo aims to optimize memory use on Apple silicon.<br />Try the benchmark tools in
+              the developer preview.
+            </p>
+            <div class="actions">
+              <a class="cta" href="#quickstart">Get started</a
+              ><a href="#method">Explore the method ›</a>
             </div>
-            <div class="terminal" role="group" aria-label="Selected memfit benchmark options">
-              <div class="titlebar">
-                <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>memfit —
-                zsh<span aria-hidden="true">⌘</span>
-              </div>
-              <div class="screen">
-                <div class="comment"># Inspect the benchmark options</div>
-                <div><span class="accent">❯</span> memfit bench --help</div>
-                <dl>
-                  <dt>--recipe</dt>
-                  <dd>Engine recipe</dd>
-                  <dt>--model</dt>
-                  <dd>Model file</dd>
-                  <dt>--ctx</dt>
-                  <dd>Context size</dd>
-                  <dt>--reps</dt>
-                  <dd>Repetitions</dd>
-                  <dt>--parity</dt>
-                  <dd>Run parity checks</dd>
-                </dl>
-                <div class="accent" aria-hidden="true">❯ ▊</div>
-              </div>
-            </div>
-          </div>
-          <div class="status">
-            <span><span class="accent">●</span> macOS / arm64</span><span>Node.js 22.18+</span
-            ><a href="https://github.com/IvanBBaev/flamingo/blob/main/LICENSE">GPL-3.0-only</a>
+            <svg class="chip" viewBox="0 0 650 254" aria-hidden="true">
+              <defs>
+                <linearGradient id="metal" x2="1" y2=".6">
+                  <stop stop-color="#a1aabe" />
+                  <stop offset=".25" stop-color="#fff" />
+                  <stop offset=".5" stop-color="#b0bcce" />
+                  <stop offset=".75" stop-color="#707887" />
+                  <stop offset="1" stop-color="#fdfcfa" />
+                </linearGradient>
+                <linearGradient id="silicon" x2=".8" y2="1">
+                  <stop stop-color="#393f54" />
+                  <stop offset=".5" stop-color="#121422" />
+                  <stop offset="1" stop-color="#232837" />
+                </linearGradient>
+                <pattern id="grain" width="320" height="9" patternUnits="userSpaceOnUse">
+                  <path d="M0 1H320" stroke="#ffffff0f" />
+                </pattern>
+                <path
+                  id="traces"
+                  d="M0 37H105l37 28H482l45 -28H650 M0 47H108l37 28H482l45 -28H650 M0 57H111l37 28H482l45 -28H650 M0 67H114l37 28H482l45 -28H650 M0 77H117l37 28H482l45 -28H650"
+                />
+                <rect id="layer" x="-172" y="-172" width="344" height="344" rx="33" />
+              </defs>
+              <g fill="none" stroke="#9baccc88" stroke-width="1.2">
+                <use href="#traces" />
+                <use href="#traces" y="50" />
+                <use href="#traces" y="100" />
+                <use href="#traces" y="150" />
+              </g>
+              <g transform="translate(325 147) scale(1 .56) rotate(45)">
+                <g fill="url(#metal)" stroke="#8690a2">
+                  <use href="#layer" />
+                  <use href="#layer" x="-2" y="-2" />
+                  <use href="#layer" x="-4" y="-4" />
+                  <use href="#layer" x="-6" y="-6" />
+                  <use href="#layer" x="-8" y="-8" />
+                  <use href="#layer" x="-10" y="-10" />
+                  <use href="#layer" x="-12" y="-12" />
+                  <use href="#layer" x="-14" y="-14" />
+                  <use href="#layer" x="-16" y="-16" />
+                  <use href="#layer" x="-18" y="-18" />
+                </g>
+                <rect x="-179" y="-179" width="320" height="320" rx="26" fill="url(#silicon)" />
+                <rect x="-150" y="-157" width="262" height="288" fill="url(#grain)" />
+              </g>
+              <use href="#flamingo" transform="translate(288 69) scale(2.1)" fill="#ff709d" />
+            </svg>
           </div>
         </div>
       </div>
       <div class="wrap">
         <section id="method">
           <div class="label">01 / Method</div>
-          <h2>What does a run measure?</h2>
+          <h2>How we test an optimization</h2>
           <p>
-            Flamingo’s command-line tool, <code>memfit</code>, starts a local engine from a recipe
-            and sends it a series of prompts. Compare runs with the same model, context and
-            workload.
+            Saving memory helps only if the model still responds quickly and produces useful
+            answers. Use <code>memfit bench</code> to compare the same model and workload before and
+            after a change.
           </p>
           <div class="steps">
             <article>
-              <h3>Memory footprint</h3>
+              <h3>Reduce memory use</h3>
               <p>
-                Check how much memory the engine uses during inference and whether it stays within
-                your budget.
+                Compare peak memory at the same context length. A shorter context alone can make a
+                change look better than it is.
               </p>
             </article>
             <article>
-              <h3>Time to first token</h3>
+              <h3>Keep responses fast</h3>
               <p>
-                Measure the wait between sending a prompt and receiving the first token of the
-                answer.
+                Check both the time to the first token and the speed of the rest of the answer. A
+                smaller footprint can come at a cost to either.
               </p>
             </article>
             <article>
-              <h3>Decode speed</h3>
+              <h3>Check output quality</h3>
               <p>
-                Compare the number of tokens generated per second after the first token arrives.
+                Use <code>--parity</code> to compare output against a reference. Review differences
+                before adopting a new configuration.
               </p>
             </article>
           </div>
@@ -444,7 +413,7 @@ node dist/memfit.mjs bench --help</code></pre>
         </section>
         <footer>
           <span>Flamingo / memfit</span
-          ><a href="https://github.com/IvanBBaev/flamingo/blob/main/LICENSE">GNU GPLv3</a
+          ><a href="https://github.com/IvanBBaev/flamingo/blob/main/LICENSE">GPL-3.0-only</a
           ><a href="#top">Back to top ↑</a>
         </footer>
       </div>
