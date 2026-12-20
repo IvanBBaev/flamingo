@@ -5,6 +5,8 @@ export const EXIT = {
   failure: 1,
   /** Usage error, refusal with a reason, or not implemented. */
   usage: 2,
+  mixed: 3,
+  invalid: 4,
 } as const;
 
 export type ExitCode = (typeof EXIT)[keyof typeof EXIT];

@@ -8,7 +8,13 @@ import { defaultCollaborators, fakeSampler, type BenchCollaborators } from '@mem
 import { benchRecordSchema, type HostReport } from '@memfit/contracts';
 import { FAKE_ENGINE_BIN, FAKE_ENGINE_RECIPE } from '@memfit/engine-fake';
 import { EXIT, type CliIo } from '../command.ts';
-import { BENCH_DEFAULTS, benchCommand, createBenchCommand, parseBenchArgs } from './bench.ts';
+import {
+  measurementExit,
+  BENCH_DEFAULTS,
+  benchCommand,
+  createBenchCommand,
+  parseBenchArgs,
+} from './bench.ts';
 
 const HOST: HostReport = {
   schema: 'memfit.host-report/0',
@@ -165,7 +171,7 @@ describe('memfit bench', () => {
       const out = join(dir, `out-${ac1Attempt}`);
       const io = capture();
       const args = ['--recipe', recipe, '--model', model, '--reps', '3', '--out', out];
-      expect(await command.run(args, io)).toBe(EXIT.ok);
+      expect(await command.run(args, io)).toBe(EXIT.invalid);
       expect(io.err).toBe('');
 
       // The fixture recipe runs FakeEngine at 1000 tok/s decode and 50 000 tok/s prefill.
@@ -221,17 +227,23 @@ describe('memfit bench', () => {
 function benchProcess(
   home: string,
   args: readonly string[],
+  mode = 'invalid',
 ): { pid: number; done: Promise<{ code: number | null; stdout: string; stderr: string }> } {
   // The driver runs the real command with the fake host probe and sampler; bench.lock comes
   // from the default collaborators, i.e. `$HOME/.memfit/bench.lock`.
   const driver = [
     "import { defaultCollaborators, fakeSampler } from '@memfit/bench';",
     "import { createBenchCommand } from './src/commands/bench.ts';",
-    'const { host, args } = JSON.parse(process.env.MEMFIT_TEST_BENCH);',
+    'let index=0; const { host, args,mode } = JSON.parse(process.env.MEMFIT_TEST_BENCH);',
     'const command = createBenchCommand(() => ({',
     '  ...defaultCollaborators(),',
     '  probeHost: () => Promise.resolve(host),',
-    '  sampler: fakeSampler,',
+    '  loadAvg1:()=>0, freeMemory:()=>12*2**30, probeThermal:async()=>"nominal",',
+    '  sampler: mode==="invalid"?fakeSampler:async (pid,options)=>{',
+    '    const series=await fakeSampler(pid,options);',
+    '    if(mode==="mixed" && index++>0) return series;',
+    '    return {...series,samples:[{tMs:0,footprintBytes:1,modelResidentBytes:null,swapUsedBytes:0,compressedBytes:0,pressure:"normal"}],peakCp6Bytes:1};',
+    '  },',
     '}));',
     'const io = { stdout: (t) => process.stdout.write(t), stderr: (t) => process.stderr.write(t) };',
     'process.exitCode = await command.run(args, io);',
@@ -241,7 +253,11 @@ function benchProcess(
     ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', driver],
     {
       cwd: fileURLToPath(new URL('../..', import.meta.url)),
-      env: { ...process.env, HOME: home, MEMFIT_TEST_BENCH: JSON.stringify({ host: HOST, args }) },
+      env: {
+        ...process.env,
+        HOME: home,
+        MEMFIT_TEST_BENCH: JSON.stringify({ host: HOST, args, mode }),
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
@@ -298,8 +314,8 @@ describe('memfit bench: bench.lock across processes (ADR 0002 §6)', () => {
     const runs = [benchProcess(home, args('a')), benchProcess(home, args('b'))];
     const results = await Promise.all(runs.map((run) => run.done));
     const codes = results.map((result) => result.code);
-    expect([...codes].sort(), JSON.stringify(results)).toEqual([EXIT.ok, EXIT.usage]);
-    const winner = codes.indexOf(EXIT.ok);
+    expect([...codes].sort(), JSON.stringify(results)).toEqual([EXIT.usage, EXIT.invalid]);
+    const winner = codes.indexOf(EXIT.invalid);
     const loser = 1 - winner;
     expect(results[loser]?.stderr).toContain(`PID ${runs[winner]?.pid}`);
     expect(results[loser]?.stdout).toBe('');
@@ -320,7 +336,7 @@ describe('memfit bench: bench.lock across processes (ADR 0002 §6)', () => {
     expect(
       results.map((result) => result.code),
       JSON.stringify(results),
-    ).toEqual([EXIT.ok, EXIT.ok]);
+    ).toEqual([EXIT.invalid, EXIT.invalid]);
     const waited = results.findIndex((result) => result.stderr.includes('waiting for'));
     expect(waited, JSON.stringify(results)).toBeGreaterThanOrEqual(0);
     // The waiter names the holder's PID, or only the lock path when it read the lock file in the
@@ -337,4 +353,45 @@ describe('memfit bench: bench.lock across processes (ADR 0002 §6)', () => {
     expect(await readdir(join(home, 'wait-b'))).toHaveLength(1);
     expect(await readdir(join(home, '.memfit'))).toEqual([]);
   }, 60_000);
+});
+
+it('returns strict shell statuses and retains diagnostic rows', async () => {
+  const home = join(dir, 'status');
+  const args = [
+    '--recipe',
+    recipe,
+    '--model',
+    model,
+    '--reps',
+    '1',
+    '--workload',
+    'decode-8k',
+    '--workload',
+    'ttft-warm-16k',
+  ];
+  for (const [mode, code] of [
+    ['valid', 0],
+    ['mixed', 3],
+    ['invalid', 4],
+  ] as const) {
+    const out = join(home, mode);
+    const result = await benchProcess(home, [...args, '--out', out], mode).done;
+    expect(result.code, JSON.stringify(result)).toBe(code);
+    expect(await readdir(out)).toHaveLength(2);
+    expect(result.stdout.match(/INVALID/g)?.length ?? 0).toBe(
+      mode === 'valid' ? 0 : mode === 'mixed' ? 1 : 2,
+    );
+  }
+  expect((await benchProcess(home, []).done).code).toBe(2);
+  expect(
+    (await benchProcess(home, ['--recipe', recipe, '--model', join(home, 'missing')]).done).code,
+  ).toBe(1);
+}, 30000);
+
+it('includes resumed rows and gives matrix execution errors priority', () => {
+  expect(measurementExit(['resumed', 'valid'])).toBe(0);
+  expect(measurementExit(['resumed', 'INVALID'])).toBe(3);
+  expect(measurementExit(['mixed'])).toBe(3);
+  expect(measurementExit(['valid', 'error', 'INVALID'])).toBe(1);
+  expect(measurementExit([])).toBe(4);
 });

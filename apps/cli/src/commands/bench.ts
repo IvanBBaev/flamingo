@@ -27,6 +27,15 @@ import { EXIT, type Command } from '../command.ts';
 
 export const BENCH_DEFAULTS = { ctx: DEFAULT_CONTEXT, reps: 3, out: 'results' } as const;
 
+export function measurementExit(
+  statuses: readonly ('error' | 'valid' | 'resumed' | 'mixed' | 'INVALID')[],
+) {
+  if (statuses.includes('error')) return EXIT.failure;
+  const anyValid = statuses.some((s) => s === 'resumed' || s === 'valid');
+  if (statuses.includes('mixed') || (anyValid && statuses.includes('INVALID'))) return EXIT.mixed;
+  return anyValid ? EXIT.ok : EXIT.invalid;
+}
+
 export const BENCH_USAGE = [
   'Usage: memfit bench --recipe <file> --model <file> [options]',
   '',
@@ -51,6 +60,10 @@ export const BENCH_USAGE = [
   '  --json             Print a dry run, report or comparison as JSON',
   '  --wait             Wait for another running bench instead of exiting 2',
   '  -h, --help         Show this help',
+  '',
+  'Measurement exits: 0 all valid or resumed, 1 execution error, 2 usage or refusal,',
+  '                   3 mixed valid and invalid, 4 no valid measurements.',
+  'Invalid records are retained. Failed dry-run preflight exits 2.',
   '',
   'Matrix file example:',
   '  {"out":"results/local","aa":true,"cells":[{"recipe":"recipes/llama-cpp-brew.json","model":"model.gguf"}]}',
@@ -287,9 +300,7 @@ export function createBenchCommand(
             io.stdout(
               'Cell ' + (row.index + 1) + ': ' + row.status + ' (' + row.attempts + ' attempts)\n',
             );
-          return summaries.every((r) => r.status === 'valid' || r.status === 'resumed')
-            ? EXIT.ok
-            : EXIT.failure;
+          return measurementExit(summaries.map((row) => row.status));
         } catch (error) {
           io.stderr('memfit bench: ' + (error as Error).message + '\n');
           return error instanceof BenchLockBusyError ? EXIT.usage : EXIT.failure;
@@ -324,7 +335,7 @@ export function createBenchCommand(
               `${status}  ${run.paths[index] ?? ''}\n`,
           );
         });
-        return EXIT.ok;
+        return measurementExit(run.records.map((r) => r.validity.status));
       } catch (error) {
         io.stderr(`memfit bench: ${(error as Error).message}\n`);
         // Another bench holds bench.lock (ADR 0002 §6): a usage conflict, not a failed run.

@@ -57,7 +57,7 @@ export type Matrix = z.infer<typeof matrixSchema>;
 type Cell = Matrix['cells'][number];
 export type CellSummary = {
   index: number;
-  status: 'valid' | 'INVALID' | 'resumed' | 'error';
+  status: 'valid' | 'mixed' | 'INVALID' | 'resumed' | 'error';
   attempts: number;
   error?: string;
 };
@@ -325,7 +325,12 @@ async function executeMatrix(
       if (!rows) return { index, status: 'resumed', attempts: attempts - 1 };
       return {
         index,
-        status: rows.every((r) => r.validity.status === 'valid') ? 'valid' : 'INVALID',
+        status:
+          rows.length && rows.every((r) => r.validity.status === 'valid')
+            ? 'valid'
+            : rows.some((r) => r.validity.status === 'valid')
+              ? 'mixed'
+              : 'INVALID',
         attempts,
       };
     } catch (error) {
@@ -335,7 +340,8 @@ async function executeMatrix(
   for (let i = matrix.aa ? 1 : 0; i < matrix.cells.length; i++) summaries.push(await runCell(i, 1));
   if (redo)
     for (const s of summaries)
-      if (s.status === 'INVALID') summaries[s.index] = await runCell(s.index, s.attempts + 1);
+      if (s.status === 'INVALID' || s.status === 'mixed')
+        summaries[s.index] = await runCell(s.index, s.attempts + 1);
   signal.throwIfAborted();
   return summaries;
 }
