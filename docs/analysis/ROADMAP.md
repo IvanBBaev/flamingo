@@ -1026,15 +1026,27 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 See [gap review and feature backlog](measurement-review.md) for evidence, acceptance criteria
 and sequencing before collecting decision-grade data. This work is tracked separately from
-the estimated release table. P0-23 through P0-29 are proposals pending scheduling.
+the estimated release table. Schedule P0-23 through P0-29 in dependency order while X1 awaits a quiet host.
+These items share the bench lane and run serially. Each owns the relevant bench code,
+fixtures and tests. Additional paths by item:
+
+- P0-23: cache preparation and per-trial timing in the v0 bench record.
+- P0-24 and P0-25: recipe launch observation, footprint sampling and the v0 memory contract.
+- P0-26: configuration metadata in the v0 bench record, recipe and host probes.
+- P0-27: local parity reference handling and the v0 parity contract.
+- P0-28: CLI bench exit status and command tests.
+- P0-29: calibration and the v0 bench statistics fields.
+
+Keep real-engine calibration and the double-counting check in X1. Use synthetic
+fixtures for the implementation checks.
 
 | ID | Item | Status | Depends on |
 |---|---|---|---|
 | P0-22 | Reject incomplete streams and unsupported token counts | done | P0-04 |
-| P0-23 | Independent cold repetitions | proposed | P0-22, P0-06 |
-| P0-24 | Startup and process tree coverage | proposed | P0-05 |
-| P0-25 | Sample quality and missing data | proposed | P0-24 |
-| P0-26 | Configuration identity | proposed | P0-04 |
-| P0-27 | Reference eligibility and history | proposed | P0-26, P0-07 |
-| P0-28 | Strict exit status | proposed | P0-05 |
-| P0-29 | Comparable calibration and uncertainty | proposed | P0-26, P0-25 |
+| P0-23 | Independent cold repetitions | open | P0-22, P0-06 |
+| P0-24 | Startup and process tree coverage | open | P0-05 |
+| P0-25 | Sample quality and missing data | open | P0-24 |
+| P0-26 | Configuration identity | open | P0-04 |
+| P0-27 | Reference eligibility and history | open | P0-26, P0-07 |
+| P0-28 | Strict exit status | open | P0-05 |
+| P0-29 | Comparable calibration and uncertainty | open | P0-26, P0-25 |
