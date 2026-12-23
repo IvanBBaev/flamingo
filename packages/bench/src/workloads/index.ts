@@ -4,8 +4,9 @@ import { canonicalSha256 } from '@memfit/contracts';
 import { chatCompletion, defaultClock, type ChatResult, type Clock } from '../client/index.ts';
 
 /**
- * The Phase 0 workloads (story P0-04). Each one is a fixed prompt size and token budget,
- * repeated N times; the result is the median, min, max and spread of one metric.
+ * The Phase 0 workloads (story P0-04). Each one is a prompt size and token budget, repeated
+ * N times; the result is the median, min, max and spread of one metric. Prompt sizes are in
+ * tokens as the engine reports them (P0-32), found by the sizing pass in `sizing.ts`.
  */
 
 export const WORKLOAD_NAMES = [
@@ -22,8 +23,13 @@ export type Metric = 'decode' | 'prefill' | 'ttft';
 
 export type WorkloadSpec = {
   readonly name: WorkloadName;
-  /** Prompt length in words; each word is one token for FakeEngine and close to one elsewhere. */
-  readonly promptWords: number;
+  /**
+   * Context the workload is named after (`decode-8k`: 8192 tokens). Its prompt is sized in
+   * tokens by the sizing pass (P0-32); null for `sustained`, which keeps a short fixed prompt.
+   */
+  readonly nominalCtx: number | null;
+  /** Prompt words of an unsized workload; null for the sized ones. */
+  readonly fixedWords: number | null;
   readonly maxTokens: number;
   readonly metric: Metric;
   readonly unit: 'tok/s' | 'ms';
@@ -31,42 +37,26 @@ export type WorkloadSpec = {
   readonly defaultCache: 'cold' | 'warm';
 };
 
+const sized = (name: WorkloadName, nominalCtx: number, maxTokens: number, metric: Metric) =>
+  ({
+    name,
+    nominalCtx,
+    fixedWords: null,
+    maxTokens,
+    metric,
+    unit: metric === 'ttft' ? 'ms' : 'tok/s',
+    defaultCache: metric === 'prefill' ? 'cold' : 'warm',
+  }) as const satisfies WorkloadSpec;
+
 export const WORKLOADS: Readonly<Record<WorkloadName, WorkloadSpec>> = {
-  'decode-8k': {
-    name: 'decode-8k',
-    promptWords: 8000,
-    maxTokens: 256,
-    metric: 'decode',
-    unit: 'tok/s',
-    defaultCache: 'warm',
-  },
-  'decode-32k': {
-    name: 'decode-32k',
-    promptWords: 32000,
-    maxTokens: 256,
-    metric: 'decode',
-    unit: 'tok/s',
-    defaultCache: 'warm',
-  },
-  'prefill-cold-12k': {
-    name: 'prefill-cold-12k',
-    promptWords: 12000,
-    maxTokens: 1,
-    metric: 'prefill',
-    unit: 'tok/s',
-    defaultCache: 'cold',
-  },
-  'ttft-warm-16k': {
-    name: 'ttft-warm-16k',
-    promptWords: 16000,
-    maxTokens: 1,
-    metric: 'ttft',
-    unit: 'ms',
-    defaultCache: 'warm',
-  },
+  'decode-8k': sized('decode-8k', 8192, 256, 'decode'),
+  'decode-32k': sized('decode-32k', 32768, 256, 'decode'),
+  'prefill-cold-12k': sized('prefill-cold-12k', 12288, 1, 'prefill'),
+  'ttft-warm-16k': sized('ttft-warm-16k', 16384, 1, 'ttft'),
   sustained: {
     name: 'sustained',
-    promptWords: 64,
+    nominalCtx: null,
+    fixedWords: 64,
     maxTokens: 1024,
     metric: 'decode',
     unit: 'tok/s',
@@ -74,13 +64,52 @@ export const WORKLOADS: Readonly<Record<WorkloadName, WorkloadSpec>> = {
   },
 };
 
-/** Room left for the chat template's own tokens when checking a workload against `ctx`. */
-export const TEMPLATE_MARGIN_TOKENS = 64;
+/** Tokens kept free for the chat template and the request label below the nominal context. */
+export const TEMPLATE_RESERVE_TOKENS = 64;
 
-/** True if the workload's prompt and budget fit into a context of `ctx` tokens. */
-export function fitsContext(spec: WorkloadSpec, ctx: number): boolean {
-  return spec.promptWords + spec.maxTokens + TEMPLATE_MARGIN_TOKENS <= ctx;
+/**
+ * Reported prompt tokens a sized workload aims at: the nominal context minus the output
+ * budget and the template reserve (`decode-8k`: 8192 - 256 - 64 = 7872). Null when unsized.
+ */
+export function promptTarget(spec: WorkloadSpec): number | null {
+  return spec.nominalCtx === null
+    ? null
+    : spec.nominalCtx - spec.maxTokens - TEMPLATE_RESERVE_TOKENS;
 }
+
+/** Prompt words at one word per token: the fixed words, or the target as the fallback size. */
+export function nominalWords(spec: WorkloadSpec): number {
+  return promptTarget(spec) ?? spec.fixedWords ?? 1;
+}
+
+/**
+ * True if the workload fits into a context of `ctx` tokens: a sized workload when its nominal
+ * context does, `sustained` when its words, budget and the template reserve do.
+ */
+export function fitsContext(spec: WorkloadSpec, ctx: number): boolean {
+  if (spec.nominalCtx !== null) return spec.nominalCtx <= ctx;
+  return nominalWords(spec) + spec.maxTokens + TEMPLATE_RESERVE_TOKENS <= ctx;
+}
+
+/** A measured request's prompt may lie at most this far, in percent, below the target. */
+export const MEASURED_BAND_PCT = 2;
+
+/** Reported prompt counts a measured request of a sized workload must stay within. */
+export function measuredBand(target: number): { readonly min: number; readonly max: number } {
+  return { min: Math.ceil((target * (100 - MEASURED_BAND_PCT)) / 100), max: target };
+}
+
+/** The result of the sizing pass for one sized workload (P0-32). */
+export type PromptSize = {
+  readonly nominalCtx: number;
+  readonly target: number;
+  /** Prompt words that give the target, or the one-word-per-token fallback. */
+  readonly words: number;
+  /** Null when the engine's reported counts confirmed the size; otherwise the INVALID reason. */
+  readonly reason: string | null;
+  /** Confirmation and correction requests the pass sent for this workload. */
+  readonly requests: number;
+};
 
 const WORDS = [
   'the',
@@ -184,11 +213,12 @@ export function workloadPrompts(
   reps: number,
   cache: string = spec.defaultCache,
   offset = 0,
+  words: number = nominalWords(spec),
 ): WorkloadPrompts {
   return {
     warmup: cache === 'warm' ? buildPrompt(`${spec.name}-warmup`, WARMUP.words) : null,
     reps: Array.from({ length: reps }, (_, rep) =>
-      buildPrompt(`${spec.name}-r${offset + rep + 1}`, spec.promptWords),
+      buildPrompt(`${spec.name}-r${offset + rep + 1}`, words),
     ),
   };
 }
@@ -274,6 +304,8 @@ export type WorkloadRunOptions = {
   readonly now?: Clock;
   readonly signal?: AbortSignal;
   readonly requestTimeoutMs?: number;
+  /** The sizing pass's result for a sized workload; without it the prompt is nominal. */
+  readonly size?: PromptSize;
 };
 
 export type WorkloadRun = {
@@ -283,7 +315,28 @@ export type WorkloadRun = {
   readonly spec: WorkloadSpec;
   readonly promptSha256: string;
   readonly results: Summary;
+  /** Smallest and largest prompt count the measured requests reported; null without usage. */
+  readonly promptTokens: { readonly min: number; readonly max: number } | null;
 };
+
+/**
+ * Rejects a measured request of a confirmed size whose reported prompt count lies outside
+ * the band, as the client rejects an incomplete stream. An unconfirmed size is already
+ * INVALID; its counts are only recorded.
+ */
+export function checkPromptBand(
+  spec: WorkloadSpec,
+  size: PromptSize | undefined,
+  reported: number | null,
+): void {
+  if (size === undefined || size.reason !== null) return;
+  const { min, max } = measuredBand(size.target);
+  if (reported === null || reported < min || reported > max) {
+    throw new Error(
+      `${spec.name}: prompt of ${reported ?? 'unreported'} tokens outside ${min}..${max}`,
+    );
+  }
+}
 
 /** Sends the warm-up (if any) and N timed requests, one at a time. */
 export async function runWorkload(
@@ -293,7 +346,13 @@ export async function runWorkload(
   if (!Number.isInteger(options.reps) || options.reps < 1) {
     throw new Error(`reps must be a positive integer, got ${options.reps}`);
   }
-  const prompts = workloadPrompts(spec, options.reps, options.cache, options.offset);
+  const prompts = workloadPrompts(
+    spec,
+    options.reps,
+    options.cache,
+    options.offset,
+    options.size?.words,
+  );
   // The HTTP client reads its clock immediately before sending and after consuming
   // a response. Capture the outer boundaries including warm-up, excluding prompt setup.
   const now = options.now ?? defaultClock;
@@ -318,12 +377,15 @@ export async function runWorkload(
   const latencies: Latency[] = [];
   const requests: WorkloadRun['requests'] = [];
   const perRep: number[] = [];
+  const counts: number[] = [];
   for (const prompt of prompts.reps) {
     const result = await chatCompletion(
       options.apiBase,
       { prompt, maxTokens: spec.maxTokens },
       client,
     );
+    checkPromptBand(spec, options.size, result.promptTokens);
+    if (result.promptTokens !== null) counts.push(result.promptTokens);
     requests.push({
       ttftMs: result.ttftMs,
       loadMs: result.loadMs ?? null,
@@ -340,5 +402,6 @@ export async function runWorkload(
     workloadMs: lastResponse - firstRequest,
     promptSha256: promptSha256(prompts),
     results: summarize(perRep, spec.unit),
+    promptTokens: counts.length ? { min: Math.min(...counts), max: Math.max(...counts) } : null,
   };
 }
