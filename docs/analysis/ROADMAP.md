@@ -1088,7 +1088,7 @@ fixtures for the implementation checks.
 | P0-29 | Comparable calibration and uncertainty | done | P0-26, P0-25 |
 | P0-30 | Recipe version range check | done | P0-26 |
 | P0-31 | Stale lock and orphaned ballast recovery | done | P0-30 |
-| P0-32 | Prompt sizing in tokens | open | P0-31 |
+| P0-32 | Prompt sizing in tokens | done | P0-31 |
 | P0-33 | Data contracts document in step with the v0 schemas | open | P0-32 |
 
 ### Round 2 (owner decision 2026-12-23)
