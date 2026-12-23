@@ -1,0 +1,108 @@
+# Privacy
+
+What memfit sends over the network, what it writes on your Mac, and how to check both. It
+is written for people who run memfit and for people who review it.
+
+**Status: developer preview.** No memfit command makes an outbound call yet. The first one
+will be `memfit pull` (roadmap story W1-08). This document already lists that call, because
+the code that decides which calls are possible is in place and a test keeps the list below
+in step with it.
+
+## 1. No telemetry
+
+memfit sends no usage data, no crash reports, no identifiers and no "check for updates"
+request. Nothing is uploaded: every outbound call is a download, and no call has a request
+body. A result is shared only when you open a pull request with it yourself.
+
+## 2. Every outbound call
+
+An outbound call is a connection to another machine. All of them go through one module,
+`packages/net`; a lint rule stops every other package from opening one. A call states its
+purpose, and a purpose can reach only the hosts listed for it.
+
+| Purpose | Command | Hosts | Sent | Received |
+|---|---|---|---|---|
+| `model-download` | `memfit pull` | `huggingface.co`, `*.huggingface.co`, `*.hf.co` | The repository, the pinned revision and the file name of a catalogue entry, in the URL; a byte range when a download is resumed | The model file |
+
+`*.huggingface.co` and `*.hf.co` are the hosts the repository redirects a download to. A
+redirect is followed only to a listed host, and each step is checked and logged as a call
+of its own.
+
+A call that is not in this table is refused: another purpose, another host, plain `http`
+to another machine, or a URL that carries a user name or a password.
+
+### What a call carries
+
+- The URL, as above.
+- The header `User-Agent: memfit`. It names no version, no machine and no user.
+- The standard headers of the HTTP client, and `Accept-Encoding: identity`.
+- Optionally `Accept`, `Range`, `If-Range` and `If-None-Match`. A request with any other
+  header is refused, so a call cannot carry a cookie or a credential.
+- No body.
+
+A call never carries a prompt, a completion, a measurement, the name of your Mac or
+anything read from your files.
+
+## 3. `--offline`
+
+With `--offline`, every outbound call is refused before a connection is opened. The command
+that needed the call stops with a reason, for example:
+
+```text
+offline (--offline): refused GET https://huggingface.co/<repository>/resolve/<revision>/<file> (model-download)
+```
+
+A refusal is still written to the call log. `bench`, `plan` and every other command that
+needs no download work the same with and without `--offline`.
+
+The switch is in the `net` module and is tested there. The command-line flag arrives with
+the first command that makes a call (`memfit pull`, W1-08).
+
+## 4. The call log
+
+Every outbound call that memfit makes or refuses is one line in
+`~/.memfit/logs/net.jsonl`. The directory is readable by you only (mode 0700) and so is the
+file (0600). If the log cannot be written, the call is not made.
+
+A line holds: the time, the purpose, the method, the scheme, the host, the URL path, the
+outcome (`response`, `error`, `refused-offline` or `refused-host`), the HTTP status, the
+number of body bytes sent and received, and the duration. The exact shape is `NetCall` in
+[data-contracts.md §3.9](architecture/data-contracts.md).
+
+A line never holds the query string of the URL, a header or a body. The query string is
+left out because a download host may put a signature in it.
+
+To see what memfit contacted:
+
+```sh
+cat ~/.memfit/logs/net.jsonl
+```
+
+## 5. Connections on your Mac
+
+`memfit bench` talks to the engine it started over HTTP on `127.0.0.1`. That connection
+does not leave the machine and is not in the call log. Every recipe in `recipes/` starts
+its engine bound to `127.0.0.1` with a model file that is already on disk.
+
+An engine is a separate program by other authors. memfit starts it with the arguments in
+its recipe and does not control what else it does. Read the recipe and the engine's own
+documentation if that matters to you.
+
+## 6. What memfit writes on your Mac
+
+| Where | What |
+|---|---|
+| The `--out` directory of `bench` (for example `results/local/`) | One record per run: the host report (chip, core counts, memory, macOS version, power and thermal state, the paths of `vmtouch` and `llama-server`), the engine and its arguments, the model file's name, size and SHA-256, the measurements and the memory samples |
+| `~/.memfit/bench.lock` | The process id and start time of the running `bench` |
+| `~/.memfit/run/` | Filler files of the memory ballast, removed when the run ends |
+| `~/.memfit/parity/` | The reference output of an engine for memfit's fixed parity prompts |
+| `~/.memfit/logs/net.jsonl` | The call log |
+
+- A record has no host name and no serial number. Paths under your home directory are
+  written with `~` in the command and in the engine's arguments.
+- The host report holds the paths of `vmtouch` and `llama-server` as they were found on
+  your `PATH`, unchanged. If one of them is installed under your home directory, that path
+  contains your user name. Look at `host.tools` before you share a record.
+- The prompts `bench` sends are generated by memfit. It reads none of your prompts, and it
+  keeps no prompt and no completion in a log.
+- Delete `~/.memfit/` and your `--out` directories to remove everything memfit wrote.

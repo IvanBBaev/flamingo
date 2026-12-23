@@ -2,7 +2,20 @@ import { describe, expect, it } from 'vitest';
 import * as mod from '../src/index.ts';
 
 describe('@memfit/net', () => {
-  it('loads and exports its API', () => {
-    expect(Object.values(mod).some((member) => typeof member === 'function')).toBe(true);
+  it('exports the client, the call registry, the log and the errors', () => {
+    for (const name of [
+      'createNetClient',
+      'OUTBOUND_CALLS',
+      'refusalReason',
+      'fileLog',
+      'memoryLog',
+      'defaultLogPath',
+      'NetOfflineError',
+      'NetHostError',
+      'NetLogError',
+      'NetRequestError',
+    ]) {
+      expect(mod, name).toHaveProperty(name);
+    }
   });
 });
