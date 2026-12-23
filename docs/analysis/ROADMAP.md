@@ -1,11 +1,11 @@
 # Roadmap — `memfit` v0.1.0 and the post-launch track
 
-> **TL;DR.** 36 stories lead to the v0.1.0 launch (public `bench` + `plan`, 215 Opus 5.5
+> **TL;DR.** 37 stories lead to the v0.1.0 launch (public `bench` + `plan`, 215 Opus 5.5
 > hours) and 8 more form the post-launch track (`run` / `serve` / `connect`, gated by K2, and
 > a quality-aware `plan/2`). One serial skeleton story (P0-01) pre-creates every shared file,
 > so up to four sessions can then work in parallel without touching the same file.
 > Measurements on the Mac are serial and need the owner's go-ahead (D4). The critical path is
-> about 96 h plus machine time.
+> about 93 h plus machine time.
 >
 > Name `memfit` (D3, decided in W0-02). Architecture: [docs/architecture/](../architecture/README.md).
 > Features: [mvp-features.md](mvp-features.md). Build protocol:
@@ -45,20 +45,21 @@
 | P0-20 | `bench --matrix`: serial cells with resume, session A/A and canary; `--cap-mib`, `--workload` | owner addition 2026-12-08; improvement I-6 | `done` | 8 | P0-19 |
 | P0-21 | `bench --report` / `--compare`: Markdown tables, K1 table and deltas from records | owner addition 2026-12-08; REL-F8 | `done` | 4 | P0-20 |
 | W0-02 | Owner: accept ADRs, choose the name (D3), confirm the licence; rename if needed | ADR 0001–0009 | done | 1 | — |
-| W0-01 | Contracts v1 freeze | data-contracts §1 | `open` | 6 | P0-15, W0-02, W0-03 |
+| W0-01a | Contracts v1 freeze, part 1: `gguf`, `net`, `catalogue` | data-contracts §1; owner decision 2026-12-23 | `open` | 2 | W0-02, W0-03, P0-33 |
+| W0-01b | Contracts v1 freeze, part 2: the bench record and every other contract | data-contracts §1 | `open` | 4 | P0-15, W0-01a |
 | W0-03 | ADR 0003 amendment: `plan/1` ranks one model file | owner addition 2026-12-08; synthesis S-6 | `done` | 1 | — |
-| W1-01 | Bench migration to contracts v1 | data-contracts §1 | `open` | 4 | W0-01 |
-| W1-02 | `engine-llama` + FakeEngine lifecycle (F18) | mvp-features F18 | `open` | 10 | W0-01 |
-| W1-03 | `doctor` (F08) | mvp-features F08 | `open` | 3 | W0-01 |
-| W1-04 | `gguf-meta` reader (F12) | mvp-features F12 | `open` | 6 | W0-01 |
+| W1-01 | Bench migration to contracts v1 | data-contracts §1 | `open` | 4 | W0-01b |
+| W1-02 | `engine-llama` + FakeEngine lifecycle (F18) | mvp-features F18 | `open` | 10 | W0-01b |
+| W1-03 | `doctor` (F08) | mvp-features F08 | `open` | 3 | W0-01b |
+| W1-04 | `gguf-meta` reader (F12) | mvp-features F12 | `open` | 6 | W0-01a |
 | W1-05 | `plan --mem N` (F13) | mvp-features F13 | `open` | 10 | W1-04, W1-10 |
-| W1-06 | Gateway (F19 part 1) | mvp-features F19 | `open` | 8 | W0-01 |
-| W1-07 | `net` module and privacy baseline (F16) | mvp-features F16 | `open` | 3 | W0-01 |
+| W1-06 | Gateway (F19 part 1) | mvp-features F19 | `open` | 8 | W0-01b |
+| W1-07 | `net` module and privacy baseline (F16) | mvp-features F16 | `open` | 3 | W0-01a |
 | W1-08 | Catalogue and verified pull (F14) | mvp-features F14 | `open` | 8 | W1-07 |
 | W1-09 | Model store and import (F15) | mvp-features F15 | `open` | 6 | W1-08 |
-| W1-10 | Results repository and checker (F09) | mvp-features F09 | `open` | 6 | W0-01 |
+| W1-10 | Results repository and checker (F09) | mvp-features F09 | `open` | 6 | W0-01b |
 | W1-11 | Results site (F10) | mvp-features F10 | `open` | 10 | W1-10 |
-| W1-12 | Method and dispute document (F11) | mvp-features F11 | `open` | 4 | W0-01 |
+| W1-12 | Method and dispute document (F11) | mvp-features F11 | `open` | 4 | W0-01a |
 | W1-13 | Nightly engine compatibility job | ADR 0005 §3 | `open` | 3 | W1-02 |
 | W1-14 | `bench --smoke`: recipe self-test for engine authors | owner addition 2026-12-08; ADR 0008 §5 | `open` | 3 | W1-01 |
 | W1-15 | `bench --reproduce <row>`: repeat a published row and write a `community` row | owner addition 2026-12-08; joint session K3 | `open` | 6 | W1-10, W1-14 |
@@ -101,7 +102,9 @@ the machine is free.
   if K1 fails for every stock engine. It feeds CP2 criterion 2
   ([ADR 0001](../architecture/adr/0001-no-engine-code.md)).
 - **K1 says stop** (P0-15): the owner removes the Wave 1 / Wave 2 rows or rewrites the
-  release target; sessions never do this on their own.
+  release target; sessions never do this on their own. Work merged before K1 under the
+  owner decision of 2026-12-23 (W0-01a and the stories behind it) stays in the tree until
+  the owner decides what to keep.
 - **K2 fails** (P0-17): W2-03 and W2-04 are removed with a History note; v0.1.0 is unaffected.
 
 ## 2. Waves and concurrency
@@ -115,26 +118,28 @@ At most **four** sessions at once. Measurement stories run one at a time, under
 | 2 | P0-02 · P0-03 · P0-04 · P0-12 | Four independent lanes. |
 | 3 | P0-05 · P0-06 · P0-07 · P0-11 | Each owns one bench phase directory. |
 | 3a | P0-18 → P0-19 → P0-20 → P0-21 · W0-03 | The four P0 stories share one lane and run in this order: each edits `packages/bench`. Agent-only; not while a measurement runs on the Mac. |
+| 3b | W0-01a → W1-04 · W1-07 · W1-12 | Before K1 by owner decision of 2026-12-23: contracts and stories that no measurement can change. W1-08 and W1-09 follow W1-07. Agent-only. |
 | 4 | Owner: P0-08 → P0-09 (W0-02 at any time) | Serial on the Mac; needs D4. P0-09 waits for P0-21. |
 | 5 | P0-15 · P0-16 | Short; can share a step. |
-| 6 | W0-01 | Alone (edits the contracts index, a hot file). |
-| 7 | W1-01 · W1-02 · W1-04 · W1-10 | |
-| 8 | W1-03 · W1-06 · W1-07 · W1-12 | |
-| 9 | W1-05 · W1-08 · W1-11 · W1-14 | |
-| 10 | W1-09 · W1-13 · W1-15 · W1-16 | Post-launch P0-13 / P0-17 take a lane when one is free. |
+| 6 | W0-01b | Alone (edits the contracts index, a hot file). |
+| 7 | W1-01 · W1-02 · W1-10 | |
+| 8 | W1-03 · W1-06 | |
+| 9 | W1-05 · W1-11 · W1-14 | |
+| 10 | W1-13 · W1-15 · W1-16 | Post-launch P0-13 / P0-17 take a lane when one is free. |
 | 11 | W2-01 → W2-02 | W2-02 is owner-led. |
 
-**Critical path (≈ 96 h + machine time):**
+**Critical path (≈ 93 h + machine time):**
 P0-01 (8) → P0-04 (17) → P0-07 (10) → P0-18 (3) → P0-19 (2) → P0-20 (8) → P0-21 (4) →
-P0-09 (7, + 12–16 machine h) → P0-15 (2) → W0-01 (6) → W1-07 (3) → W1-08 (8) → W1-09 (6) →
-W2-01 (8) → W2-02 (4). The W1-04 → W1-05 route is one hour shorter.
+P0-09 (7, + 12–16 machine h) → P0-15 (2) → W0-01b (4) → W1-10 (6) → W1-05 (10) →
+W2-01 (8) → W2-02 (4). W1-04, W1-07, W1-08, W1-09 and W1-12 no longer wait for K1
+(owner decision 2026-12-23, see W0-01a).
 
 The long pole is not code: it is D4 and the machine hours of P0-09. Until the owner gives D4,
 only steps 1–3 and the post-launch harness stories can move.
 
 ## 3. Ownership and hot files
 
-**Hot files** — only P0-01, W0-01 and W0-02 edit them. Anyone else stops and reports:
+**Hot files** — only P0-01, W0-01a, W0-01b and W0-02 edit them. Anyone else stops and reports:
 
 - root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.base.json`,
   `eslint.config.mjs`, `.prettierrc`, `.gitignore`;
@@ -170,7 +175,8 @@ This roadmap file is shared too, but a story changes **only its own status cell*
 | P0-20 | `packages/bench/**`; `apps/cli/src/commands/bench.ts` |
 | P0-21 | `packages/bench/**`; `apps/cli/src/commands/bench.ts` |
 | W0-02 | ADR status lines; name change across the repo if D3 ≠ `memfit`; `LICENSE` if the licence changes |
-| W0-01 | `packages/contracts/**` (all files); hot files if a dependency is missing |
+| W0-01a | `packages/contracts/src/{gguf,net,catalogue,index}.ts`; `packages/contracts/scripts/**`; `packages/contracts/test/**`; `docs/architecture/data-contracts.md` (§1, §2 and the sections of the three contracts) |
+| W0-01b | `packages/contracts/**` (all files); hot files if a dependency is missing |
 | W0-03 | `docs/architecture/adr/0003-neutral-ranking-rule.md`; `docs/architecture/data-contracts.md` §3.6 |
 | W1-01 | `packages/bench/**`; `apps/cli/src/commands/bench.ts` |
 | W1-02 | `packages/engine-llama/**`; `packages/engine-fake/**` |
@@ -609,17 +615,46 @@ Unless stated otherwise the gate is `pnpm gate`.
 - **AC:** no ADR remains Proposed; `pnpm gate` green after a rename.
 - **Stop if:** an ADR is rejected: the dependent stories wait for a new ADR.
 
-### W0-01 — Contracts v1 freeze
+### W0-01a — Contracts v1 freeze, part 1
 
-**Feature:** all · **Wave:** W0 · **Est:** 6 h · **Deps:** P0-15, W0-02, W0-03
+**Feature:** F12, F14, F16 · **Wave:** W0 · **Est:** 2 h · **Deps:** W0-02, W0-03, P0-33
+
+Owner decision 2026-12-23: the contracts that no measurement can change are frozen before
+K1, so the stories that use only them (W1-04, W1-07, W1-08, W1-09, W1-12) can start. The
+bench record and every contract inside it wait for K1 (W0-01b).
+
+- **Owns:** `packages/contracts/src/{gguf,net,catalogue,index}.ts`;
+  `packages/contracts/scripts/**`; `packages/contracts/test/**`;
+  `docs/architecture/data-contracts.md` (§1, §2 and the sections of these three contracts).
+- **Reads:** data-contracts (all); ADR 0007 §5; overview §3 rule 3 and §8; mvp-features F12,
+  F14, F16; the stories W1-04, W1-07 and W1-08; the public GGUF format specification.
+- **Build:** v1 of `GgufSummary` and `MemoryBreakdown` (`gguf.ts`), `NetCall` (`net.ts`) and
+  `CatalogueEntry` (`catalogue.ts`): `.strict()` for committed data, schema ids ending in
+  `/1`, a valid and an invalid fixture per contract, their shapes written into
+  data-contracts.md, and the JSON Schema export for the frozen contracts only. No other
+  contract file changes.
+- **AC:**
+  1. Each of the three contracts has a valid and an invalid fixture test.
+  2. `pnpm -C packages/contracts build` writes a JSON Schema for each frozen contract and
+     none for the others.
+  3. data-contracts.md marks the three contracts as frozen at v1 and every other contract
+     as still v0.
+  4. Every v0 contract file and every `bench` test is unchanged.
+- **Stop if:** a shape depends on a measured value or on the bench record: leave that
+  contract to W0-01b and report it.
+
+### W0-01b — Contracts v1 freeze, part 2
+
+**Feature:** all · **Wave:** W0 · **Est:** 4 h · **Deps:** P0-15, W0-01a
 
 - **Owns:** `packages/contracts/**`; hot files only if a dependency is missing.
 - **Reads:** data-contracts (all); engine-contract §2–§5; the Phase 0 reports; ADR 0003 as
   amended by W0-03.
-- **Build:** v1 of every contract (the v0 ones plus `gguf`, `plan`, `catalogue`, `engine`,
-  `stats`, `gateway`, `connect`, `net`), `.strict()` for committed data, JSON Schema export,
-  fixtures per contract, a v0 → v1 reader for `phase0` rows. `BenchRecord` v1 also gets the
-  optional `reproduces` field: the id of the row a `community` record reproduces (W1-15).
+- **Build:** v1 of every remaining contract (the v0 ones plus `plan`, `engine`, `stats`,
+  `gateway`, `connect`), `.strict()` for committed data, JSON Schema export, fixtures per
+  contract, a v0 → v1 reader for `phase0` rows. `BenchRecord` v1 also gets the optional
+  `reproduces` field: the id of the row a `community` record reproduces (W1-15). A change
+  to a contract frozen in W0-01a follows data-contracts §1.
 - **AC:**
   1. Every contract has a valid and an invalid fixture test.
   2. All `phase0` rows parse through the v0 → v1 reader and keep their label.
@@ -650,7 +685,7 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W1-01 — Bench migration to contracts v1
 
-**Feature:** F02–F07 · **Wave:** W1 · **Est:** 4 h · **Deps:** W0-01
+**Feature:** F02–F07 · **Wave:** W1 · **Est:** 4 h · **Deps:** W0-01b
 
 - **Owns:** `packages/bench/**`; `apps/cli/src/commands/bench.ts`.
 - **Reads:** data-contracts v1.
@@ -660,7 +695,7 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W1-02 — `engine-llama` and FakeEngine lifecycle
 
-**Feature:** F18 · **Wave:** W1 · **Est:** 10 h · **Deps:** W0-01
+**Feature:** F18 · **Wave:** W1 · **Est:** 10 h · **Deps:** W0-01b
 
 - **Owns:** `packages/engine-llama/**`; `packages/engine-fake/**`.
 - **Reads:** [engine-contract.md](../architecture/engine-contract.md); ADR 0004, 0006.
@@ -677,7 +712,7 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W1-03 — `doctor`
 
-**Feature:** F08 · **Wave:** W1 · **Est:** 3 h · **Deps:** W0-01
+**Feature:** F08 · **Wave:** W1 · **Est:** 3 h · **Deps:** W0-01b
 
 - **Owns:** `packages/host-probe/src/{engines,doctor}/**`, `packages/host-probe/src/index.ts`; `apps/cli/src/commands/doctor.ts`.
 - **Reads:** mvp-features F08.
@@ -688,7 +723,7 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W1-04 — `gguf-meta` reader
 
-**Feature:** F12 · **Wave:** W1 · **Est:** 6 h · **Deps:** W0-01
+**Feature:** F12 · **Wave:** W1 · **Est:** 6 h · **Deps:** W0-01a
 
 - **Owns:** `packages/gguf-meta/**`.
 - **Reads:** data-contracts (gguf); the GGUF format spec (public).
@@ -717,7 +752,7 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W1-06 — Gateway
 
-**Feature:** F19 part 1 · **Wave:** W1 · **Est:** 8 h · **Deps:** W0-01
+**Feature:** F19 part 1 · **Wave:** W1 · **Est:** 8 h · **Deps:** W0-01b
 
 - **Owns:** `packages/gateway/**`.
 - **Reads:** [ADR 0004](../architecture/adr/0004-local-listener-security.md).
@@ -730,7 +765,7 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W1-07 — `net` module and privacy baseline
 
-**Feature:** F16 · **Wave:** W1 · **Est:** 3 h · **Deps:** W0-01
+**Feature:** F16 · **Wave:** W1 · **Est:** 3 h · **Deps:** W0-01a
 
 - **Owns:** `packages/net/**`; `docs/privacy.md`.
 - **Reads:** overview §3 rule 3, §8.
@@ -767,7 +802,7 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W1-10 — Results repository and checker
 
-**Feature:** F09 · **Wave:** W1 · **Est:** 6 h · **Deps:** W0-01
+**Feature:** F09 · **Wave:** W1 · **Est:** 6 h · **Deps:** W0-01b
 
 - **Owns:** `packages/results/**`; `results/README.md`.
 - **Reads:** data-contracts §3.3, §4.
@@ -791,12 +826,13 @@ Unless stated otherwise the gate is `pnpm gate`.
 
 ### W1-12 — Method and dispute document
 
-**Feature:** F11 · **Wave:** W1 · **Est:** 4 h · **Deps:** W0-01
+**Feature:** F11 · **Wave:** W1 · **Est:** 4 h · **Deps:** W0-01a
 
 - **Owns:** `docs/method.md`.
 - **Reads:** ADR 0002, 0003, 0008.
 - **Build:** definitions (CP6, cache states, parity modes), vendor-recommended flags, the
-  ranking rule, correction by recipe pull request.
+  ranking rule, correction by recipe pull request. Written before X1 (W0-01a): every value
+  that X1 calibrates is marked provisional and names the story that settles it.
 - **AC:** every term used on the site is defined; the dispute process is a numbered list.
 - **Stop if:** —
 
@@ -1193,7 +1229,7 @@ FakeEngine only, no real engine and no model file.
   - State the `id` and `hash` rule in §4 exactly as the code computes it, naming every
     excluded field.
   - Where the document and the code disagree on a rule, describe what the code does and
-    list the difference under a short heading "Open for W0-01".
+    list the difference under a short heading "Open for W0-01b".
   - A test walks every key of the six schemas, nested objects included, and fails when the
     document does not mention one.
 - **AC:**
