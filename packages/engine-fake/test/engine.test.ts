@@ -223,15 +223,22 @@ describe('FakeEngine in process', () => {
 
 describe('FakeEngine as a child process', () => {
   it('runs bin.mjs, turns healthy after the load time and stops on SIGTERM', async () => {
-    const engine = await start({ loadMs: 300 }, { spawn });
+    // The first request must arrive while the child is still loading. With more runnable
+    // work than cores that request can be late by seconds, so the load time is longer there
+    // and the healthy state is awaited instead of expected at a fixed moment.
+    const loaded = (loadavg()[0] ?? 0) > availableParallelism();
+    const loadMs = loaded ? 5000 : 300;
+    const engine = await start({ loadMs }, { spawn });
     expect(engine.pid).not.toBe(process.pid);
     expect(engine.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-    expect((await fetch(`${engine.url}/health`)).status).toBe(503);
-    await new Promise((resolve) => setTimeout(resolve, 350));
-    expect((await fetch(`${engine.url}/health`)).status).toBe(200);
+    const health = async (): Promise<number> => (await fetch(`${engine.url}/health`)).status;
+    expect(await health()).toBe(503);
+    await new Promise((resolve) => setTimeout(resolve, loadMs + 50));
+    if (loaded) await expect.poll(health, { timeout: 30_000, interval: 100 }).toBe(200);
+    else expect(await health()).toBe(200);
     await engine.stop();
     expect(() => process.kill(engine.pid, 0)).toThrow();
-  });
+  }, 60_000);
 
   it('fails fast on a bad flag', async () => {
     await expect(startFakeEngine({ decodeRate: -1 }, { spawn })).rejects.toThrow(/exited/);
