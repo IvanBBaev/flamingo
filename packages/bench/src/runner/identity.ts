@@ -3,7 +3,13 @@ import { access, stat } from 'node:fs/promises';
 import { delimiter, resolve } from 'node:path';
 import { canonicalSha256, type BenchRecord, type HostReport, type Recipe } from '@memfit/contracts';
 import { describeModel } from '../record/index.ts';
-import { promptSha256, workloadPrompts, WORKLOADS, type WorkloadName } from '../workloads/index.ts';
+import {
+  promptSha256,
+  promptTarget,
+  workloadPrompts,
+  WORKLOADS,
+  type WorkloadName,
+} from '../workloads/index.ts';
 import { engineCap, type BenchFlags } from './types.ts';
 import type { EngineSession } from './index.ts';
 
@@ -56,7 +62,7 @@ export function configuration(
   const cache = flags.cache ?? spec.defaultCache;
   const argv = session.build?.argv ?? [];
   const fields = {
-    method: 'bench/2',
+    method: 'bench/3',
     machineSha256: canonicalSha256({ chip, cores, memBytes, wireLimitBytes, macos }),
     recipeId: session.recipeId,
     version: session.version ?? 'unknown',
@@ -79,7 +85,9 @@ export function configuration(
     maxTokens: spec.maxTokens,
     repetitions: flags.reps,
     parity: flags.parity,
+    // The prompts at their nominal size: the identity is known before the sizing pass runs.
     promptSha256: promptSha256(workloadPrompts(spec, flags.reps, cache)),
+    promptTarget: promptTarget(spec),
   };
   return { ...fields, id: canonicalSha256(fields) };
 }

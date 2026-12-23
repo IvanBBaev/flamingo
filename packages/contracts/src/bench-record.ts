@@ -83,6 +83,8 @@ export const benchRecordSchema = z.strictObject({
       repetitions: z.int().positive(),
       parity: z.boolean(),
       promptSha256: sha256Schema,
+      /** Reported prompt tokens the workload aims at (P0-32); null for `sustained`. */
+      promptTarget: z.int().positive().nullable().optional(),
     })
     .refine(({ id, ...fields }) => canonicalSha256(fields) === id, 'configuration digest mismatch')
     .optional(),
@@ -109,6 +111,19 @@ export const benchRecordSchema = z.strictObject({
     promptSha256: sha256Schema,
     maxTokens: z.int().positive(),
     repetitions: z.int().positive(),
+    /**
+     * Prompt size in tokens (P0-32): the nominal context and the target (null for
+     * `sustained`), and the smallest and largest prompt count the measured requests
+     * reported (null without usage). Absent on rows before `bench/3`.
+     */
+    prompt: z
+      .strictObject({
+        nominalCtx: z.int().positive().nullable(),
+        target: z.int().positive().nullable(),
+        tokensMin: z.int().nonnegative().nullable(),
+        tokensMax: z.int().nonnegative().nullable(),
+      })
+      .optional(),
   }),
   cache: cacheStateSchema,
   enforcement: enforcementReportSchema,
@@ -128,6 +143,8 @@ export const benchRecordSchema = z.strictObject({
   timing: z.strictObject({
     engineStartMs: nonNegative,
     workloadMs: nonNegative,
+    /** The session's sizing pass: engine start, requests and stop (P0-32). */
+    sizingMs: nonNegative.optional(),
     coldTrials: z
       .array(
         z.strictObject({

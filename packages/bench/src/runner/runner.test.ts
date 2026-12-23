@@ -16,7 +16,7 @@ import { realSweepTools, sweepOrphanedBallast } from '../phases/cache/sweep.ts';
 import { createCachePhase, type CachePhase } from '../phases/cache/index.ts';
 import type { ParityPhase } from '../phases/parity/index.ts';
 import { fakeSampler, type Sampler } from '../sampling/index.ts';
-import { WORKLOADS, type WorkloadName } from '../workloads/index.ts';
+import { promptTarget, WORKLOADS, type WorkloadName } from '../workloads/index.ts';
 import {
   defaultCollaborators,
   runBench,
@@ -158,7 +158,7 @@ describe('runner', () => {
         'decode-8k': DECODE,
         'decode-32k': DECODE,
         'prefill-cold-12k': PREFILL,
-        'ttft-warm-16k': (WORKLOADS['ttft-warm-16k'].promptWords / PREFILL) * 1000,
+        'ttft-warm-16k': ((promptTarget(WORKLOADS['ttft-warm-16k']) ?? 0) / PREFILL) * 1000,
         sustained: DECODE,
       };
       for (const record of run.records) {
@@ -403,11 +403,14 @@ it.each(['cold', 'warm'] as const)(
         }),
       }),
     );
-    expect(events).toEqual(
-      cache === 'cold'
+    // The first launch and stop are the sizing pass.
+    expect(events).toEqual([
+      'launch true',
+      'stop',
+      ...(cache === 'cold'
         ? Array(3).fill(['evict', 'verify', 'launch true', 'stop']).flat()
-        : ['verify', 'launch true', 'stop'],
-    );
+        : ['verify', 'launch true', 'stop']),
+    ]);
     const record = result.records[0];
     expect(record?.results.perRep).toHaveLength(3);
     expect(record?.cache.state).toBe(cache);
@@ -446,13 +449,23 @@ it('stops and releases the failing second cold trial before abandoning the batch
           const engine = await fakeOpener({ prefillRate: 1_000_000 }, events)(path);
           return {
             ...engine,
-            launch: (values) => engine.launch({ ...values, ctx: ++trial === 2 ? 32 : values.ctx }),
+            // Launch 1 is the sizing pass, launch 3 the second cold trial.
+            launch: (values) => engine.launch({ ...values, ctx: ++trial === 3 ? 32 : values.ctx }),
           };
         },
       }),
     ),
   ).rejects.toThrow(/HTTP 400/);
-  expect(events).toEqual(['launch true', 'stop', 'release', 'launch true', 'stop', 'release']);
+  expect(events).toEqual([
+    'launch true',
+    'stop',
+    'launch true',
+    'stop',
+    'release',
+    'launch true',
+    'stop',
+    'release',
+  ]);
 });
 
 it('drains sampling when readiness fails after spawn', async () => {

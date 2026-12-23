@@ -23,7 +23,7 @@ import {
 import { buildRecord, redactHome } from '../record/index.ts';
 import { WORKLOAD_NAMES, WORKLOADS, fitsContext } from '../workloads/index.ts';
 import { dryRun, readRecords, type DryRunPlan } from './dry-run.ts';
-import { runLocked, type BenchCollaborators } from './index.ts';
+import { runLocked, type BenchCollaborators, type SizeCache } from './index.ts';
 import { CACHE_STATES, type BenchFlags } from './types.ts';
 
 const path = z.string().trim().min(1);
@@ -125,9 +125,11 @@ export async function previewMatrix(matrix: Matrix, c: BenchCollaborators) {
   for (const cell of matrix.cells) plans.push(await dryRun(flagsOf(cell, matrix.out), c));
   const check = canary ? await dryRun(flagsOf(canary.cell, matrix.out), c) : undefined;
   const scheduled = [...(check ? [check] : []), ...plans, ...(matrix.aa ? [plans[0]!] : [])];
-  const times = scheduled.flatMap((p) =>
-    p.workloads.filter((w) => !w.skip).map((w) => w.estimateMs),
-  );
+  // Each plan's sizing pass counts once; cells that reuse sizes make this an upper bound.
+  const times = scheduled.flatMap((p) => [
+    p.sizing.estimateMs,
+    ...p.workloads.filter((w) => !w.skip).map((w) => w.estimateMs),
+  ]);
   const totalMs = times.includes(null) ? null : times.reduce<number>((sum, n) => sum + (n ?? 0), 0);
   return {
     plans,
@@ -207,6 +209,8 @@ async function executeMatrix(
     held.push({ record, ...(onSealed ? { onSealed } : {}) });
   let calibration: Calibration = {};
   const failures: string[] = [];
+  // Cells with the same recipe, executable and model digests share one sizing pass (P0-32).
+  const sizeCache: SizeCache = new Map();
   async function log(index: number, error: unknown) {
     signal.throwIfAborted();
     const message = redactHome(error instanceof Error ? error.message : String(error), c.home);
@@ -269,6 +273,7 @@ async function executeMatrix(
             },
       },
       buffer ? hold : undefined,
+      sizeCache,
     );
     return result.records;
   }

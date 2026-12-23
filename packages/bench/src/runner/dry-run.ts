@@ -23,7 +23,7 @@ import { inspectBallast } from '../phases/cache/ballast.ts';
 import { realBallastTools } from '../phases/cache/tools.ts';
 import { ballastRunDir, findOrphans, realSweepTools, type Orphan } from '../phases/cache/sweep.ts';
 import { checkPreflight } from '../phases/validity/index.ts';
-import { fitsContext, WORKLOAD_NAMES, WORKLOADS } from '../workloads/index.ts';
+import { fitsContext, promptTarget, WORKLOAD_NAMES, WORKLOADS } from '../workloads/index.ts';
 import { freeLoopbackPort } from './engine.ts';
 import type { BenchCollaborators } from './index.ts';
 import { CACHE_STATES, type BenchFlags } from './types.ts';
@@ -62,6 +62,14 @@ export const dryRunSchema = z.strictObject({
       estimateMs: z.number().nonnegative().nullable(),
     }),
   ),
+  /**
+   * The sizing pass before the first pre-flight (P0-32): the sized workloads that will run and
+   * the pass's time from an earlier record of the model (null without one).
+   */
+  sizing: z.strictObject({
+    workloads: z.array(benchWorkloadNameSchema),
+    estimateMs: z.number().nonnegative().nullable(),
+  }),
 });
 export type DryRunPlan = z.infer<typeof dryRunSchema>;
 
@@ -200,6 +208,12 @@ export async function dryRun(
       estimateMs: !skip && timing ? timing.engineStartMs + timing.workloadMs : null,
     };
   });
+  const sized = workloads
+    .filter((row) => !row.skip && promptTarget(WORKLOADS[row.name]) !== null)
+    .map((row) => row.name);
+  const sizingMs = history.find(
+    (r) => r.model.sha256 === sha && r.timing.sizingMs !== undefined,
+  )?.timing.sizingMs;
   return dryRunSchema.parse({
     recipeId: recipe.id,
     status: reasons.length ? 'INVALID' : 'valid',
@@ -209,6 +223,7 @@ export async function dryRun(
     ballast,
     orphans,
     workloads,
+    sizing: { workloads: sized, estimateMs: sized.length === 0 ? 0 : (sizingMs ?? null) },
   });
 }
 
@@ -237,6 +252,10 @@ export function formatDryRun(plan: DryRunPlan, json = false): string {
     lines.push(
       `- ${orphan.path} ${orphan.bytes} bytes` +
         (orphan.pids.length === 0 ? ', no process' : `, PID ${orphan.pids.join(', ')}`),
+    );
+  if (plan.sizing.workloads.length > 0)
+    lines.push(
+      `sizing pass (${plan.sizing.workloads.join(', ')}) ${plan.sizing.estimateMs === null ? 'unknown' : plan.sizing.estimateMs + ' ms'}`,
     );
   for (const row of plan.workloads) {
     lines.push(

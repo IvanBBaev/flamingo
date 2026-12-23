@@ -182,6 +182,8 @@ export function comparisonKey(r: BenchRecord, mode: Comparison = 'strict') {
     workload: r.workload.name,
     unit: r.results.unit,
     prompt: r.workload.promptSha256,
+    // P0-32: prompts sized to different token targets never compare.
+    target: r.workload.prompt?.target ?? null,
     tokens: r.workload.maxTokens,
     repetitions: r.workload.repetitions,
     cache: r.cache.state,

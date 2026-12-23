@@ -49,6 +49,7 @@ import {
 } from '../sampling/index.ts';
 import {
   fitsContext,
+  promptTarget,
   runWorkload,
   promptSha256,
   workloadPrompts,
@@ -58,6 +59,7 @@ import {
   type WorkloadName,
 } from '../workloads/index.ts';
 import { openRecipeEngine } from './engine.ts';
+import { sizingPass, type SizeCache } from './sizing.ts';
 import type { BenchFlags, CacheStateName, PhaseContext } from './types.ts';
 
 export * from './types.ts';
@@ -67,6 +69,7 @@ export {
   recordedArgv,
   type RecipeEngineOptions,
 } from './engine.ts';
+export { sizingPass, type SizeCache, type SizingResult } from './sizing.ts';
 
 /** Values the runner hands to an engine launch (the recipe placeholders it controls). */
 export type LaunchValues = {
@@ -207,14 +210,16 @@ export async function runBench(
 }
 
 /**
- * Runs every selected workload, one at a time. Per workload: validity phase, cache phase,
- * engine launch, sampler start, warm-up and repetitions, sampler stop, parity phase, engine
- * stop, then one sealed record written to `flags.out`.
+ * Runs every selected workload, one at a time. First the sizing pass (P0-32) for the sized
+ * workloads, before any pre-flight. Then per workload: validity phase, cache phase, engine
+ * launch, sampler start, warm-up and repetitions, sampler stop, parity phase, engine stop,
+ * then one sealed record written to `flags.out`. A matrix passes `sizes` to reuse them.
  */
 export async function runLocked(
   options: BenchRunOptions,
   collaborators: BenchCollaborators,
   defer?: (record: BenchRecord, onSealed?: (id: string) => Promise<void>) => void,
+  sizeCache?: SizeCache,
 ): Promise<BenchRun> {
   const { flags, signal } = options;
   const c = collaborators;
@@ -229,11 +234,27 @@ export async function runLocked(
   const skipped = selected.filter((name) => !fitsContext(WORKLOADS[name], flags.ctx));
   const records: BenchRecord[] = [];
   const paths: string[] = [];
+  const launchValues = {
+    model: modelPath,
+    ctx: flags.ctx,
+    ...(capMib === undefined ? {} : { capMib }),
+  };
+  const sizing = await sizingPass({
+    session,
+    values: launchValues,
+    names: selected.filter((name) => !skipped.includes(name)),
+    modelSha256: model.sha256,
+    now: c.now,
+    requestTimeoutMs: c.requestTimeoutMs,
+    ...(sizeCache === undefined ? {} : { cache: sizeCache }),
+    ...(signal === undefined ? {} : { signal }),
+  });
 
   for (const name of selected) {
     if (skipped.includes(name)) continue;
     signal?.throwIfAborted();
     const spec = WORKLOADS[name];
+    const size = sizing.sizes.get(name);
     const cacheState: CacheStateName = flags.cache ?? spec.defaultCache;
     // A no-sample run is already invalid. Avoid waiting on ambient load in that mode.
     const { host, loadAvg1, settleMs } =
@@ -279,7 +300,7 @@ export async function runLocked(
       };
       const engine = await session
         .launch(
-          { model: modelPath, ctx: flags.ctx, ...(capMib === undefined ? {} : { capMib }) },
+          launchValues,
           signal,
           (pid) => {
             launchStart = c.now();
@@ -311,6 +332,7 @@ export async function runLocked(
             cache: cacheState,
             now: c.now,
             requestTimeoutMs: c.requestTimeoutMs,
+            ...(size === undefined ? {} : { size }),
             ...(signal === undefined ? {} : { signal }),
           });
         } finally {
@@ -418,6 +440,7 @@ export async function runLocked(
     if (session.versionCheck === 'out-of-range')
       reasons.unshift(versionRangeReason(session.version ?? 'unknown', session.versions ?? '?'));
     if (validity.status === 'not-run') reasons.unshift(validity.reason);
+    if (size?.reason) reasons.push(size.reason);
     if (parity?.status === 'not-run') reasons.push(parity.reason);
     if (flags.enforcedGb !== undefined && cycles.some((t) => t.cache.status === 'not-run')) {
       reasons.push(`enforcement: ${flags.enforcedGb} GB requested, not applied`);
@@ -449,6 +472,7 @@ export async function runLocked(
     const timing = {
       engineStartMs: cycles.reduce((sum, t) => sum + t.engineStartMs, 0),
       workloadMs: cycles.reduce((sum, t) => sum + t.run.workloadMs, 0),
+      ...(sizing.ms === null ? {} : { sizingMs: sizing.ms }),
       ...(cold
         ? {
             coldTrials: cycles.flatMap((t) =>
@@ -473,6 +497,9 @@ export async function runLocked(
             settleMs,
             loadAvg1,
           });
+    const reported = cycles.flatMap((t) =>
+      t.run.promptTokens === null ? [] : [t.run.promptTokens.min, t.run.promptTokens.max],
+    );
     const parityReport: ParityReport | undefined =
       parity?.status === 'done' ? parity.report : undefined;
 
@@ -492,10 +519,16 @@ export async function runLocked(
       workload: {
         name,
         promptSha256: cold
-          ? promptSha256(workloadPrompts(spec, flags.reps, cacheState))
+          ? promptSha256(workloadPrompts(spec, flags.reps, cacheState, 0, size?.words))
           : first.run.promptSha256,
         maxTokens: spec.maxTokens,
         repetitions: flags.reps,
+        prompt: {
+          nominalCtx: spec.nominalCtx,
+          target: promptTarget(spec),
+          tokensMin: reported.length ? Math.min(...reported) : null,
+          tokensMax: reported.length ? Math.max(...reported) : null,
+        },
       },
       cache: cacheReport.cache,
       enforcement: cacheReport.enforcement,
