@@ -1050,3 +1050,155 @@ fixtures for the implementation checks.
 | P0-27 | Reference eligibility and history | done | P0-26, P0-07 |
 | P0-28 | Strict exit status | done | P0-05 |
 | P0-29 | Comparable calibration and uncertainty | done | P0-26, P0-25 |
+| P0-30 | Recipe version range check | open | P0-26 |
+| P0-31 | Stale lock and orphaned ballast recovery | open | P0-30 |
+| P0-32 | Prompt sizing in tokens | open | P0-31 |
+| P0-33 | Data contracts document in step with the v0 schemas | open | P0-32 |
+
+### Round 2 (owner decision 2026-12-23)
+
+Four more items while X1 waits for a quiet host. They close what the review of 2026-12-22
+still found open in the measurement core. Same rules as round 1: outside the estimated
+release table, one at a time in the order of the table above, synthetic fixtures and
+FakeEngine only, no real engine and no model file.
+
+### P0-30 — Recipe version range check
+
+**Feature:** F06 · **Wave:** P0 · **Deps:** P0-26
+
+- **Owns:** `packages/recipes/**`; `packages/bench/**`; `packages/engine-fake/**`; contracts
+  `recipe.ts`, `bench-record.ts`; `apps/cli/src/commands/bench.ts`.
+- **Reads:** ADR 0008; data-contracts §3.2; `packages/recipes/src/{probe,check}.ts`;
+  `packages/bench/src/runner/{engine,identity}.ts`.
+- **Build:**
+  - A recipe's `versions` is either a range or a description. A range is one or more
+    comparators separated by spaces, each `>=`, `>`, `<=`, `<` or `=` followed by
+    `MAJOR.MINOR.PATCH`. Any text that does not start with a comparator is a description
+    (for example a source build named by its pull request).
+  - `packages/recipes` compares the probed version with the range and answers `in-range`,
+    `out-of-range` or `unchecked`. `unchecked` covers a description, a probe that found no
+    version, and a probed version that is not `MAJOR.MINOR.PATCH`.
+  - The recipe check in the gate rejects a `versions` value that starts with a comparator
+    and does not parse.
+  - `bench` stores the answer in the record next to the engine version. `out-of-range` adds
+    an INVALID reason that names the probed version and the range; the record is kept.
+    `--dry-run` shows the answer and fails its pre-flight on `out-of-range`. The report
+    prints it; `--k1` does not accept an `out-of-range` row.
+  - No recipe file changes its range here: a new range needs a validation run on the Mac.
+- **AC:**
+  1. Unit tests cover both bounds, each comparator, a description, a missing probe result
+     and a probed version that is not three numbers.
+  2. A negative fixture with a malformed range fails the recipe check.
+  3. A FakeEngine run whose probed version lies outside the range writes an INVALID record
+     with the reason and ends with the exit status for no valid measurements.
+  4. `--dry-run` for the same setup exits 2 and names the range.
+  5. The record round-trips with the new field and the report shows it.
+- **Stop if:** an existing recipe needs a range the grammar cannot express.
+
+### P0-31 — Stale lock and orphaned ballast recovery
+
+**Feature:** F03, F04 · **Wave:** P0 · **Deps:** P0-30
+
+- **Owns:** `packages/bench/src/lock/**`; `packages/bench/src/phases/cache/**`;
+  `packages/bench/src/runner/**`.
+- **Reads:** ADR 0002 §5, §6; `packages/bench/src/lock/index.ts`;
+  `packages/bench/src/phases/cache/{ballast,registry,tools}.ts`.
+- **Build:**
+  - Lock: a holder is stale when its PID is gone, when its recorded start is earlier than
+    the last boot, or when the live process with that PID started later than the recorded
+    start. An unknown process start time keeps the lock live. The takeover guard and the
+    warning stay as they are. Boot time and process start time are injectable.
+  - Sweep: once the lock is held and before the first pre-flight, find every
+    `ballast-*.gguf` in the run directory and every process whose command line names one of
+    them. Under the lock no other bench runs, so these are orphans. End the processes
+    (SIGTERM, a grace period, then SIGKILL), wait until they are gone, remove the files and
+    warn with the count and the bytes freed.
+  - A process that cannot be ended stops the run with a refusal that names its PID; its
+    file stays. Never signal PID 0 or 1, the bench process itself, or a process whose
+    command line does not name a filler in the run directory.
+  - `--dry-run` lists orphans and removes nothing.
+- **AC:**
+  1. Lock tests: a start before the last boot is taken over; a live PID with a later
+     process start is taken over; a live PID with a matching start stays busy; an unknown
+     start time stays busy.
+  2. Sweep tests with fakes: process and file are both removed with a warning; a file
+     without a process is removed; a process that refuses to end gives the refusal and
+     keeps the file; PID 0 and 1 are never signalled.
+  3. A child-process test: a fixture places a stand-in ballast, is ended with SIGKILL, and
+     the next run removes both the stand-in process and its file.
+  4. The run's own ballast, placed after the sweep, is never touched by it.
+- **Stop if:** an orphan can only be found by guessing (no file in the run directory names
+  it).
+
+### P0-32 — Prompt sizing in tokens
+
+**Feature:** F02 · **Wave:** P0 · **Deps:** P0-31
+
+- **Owns:** `packages/bench/src/{workloads,client,runner,record}/**`;
+  `packages/engine-fake/**`; contracts `bench-record.ts`; `apps/cli/src/commands/bench.ts`.
+- **Reads:** measurement-review §P0-22; ADR 0008 §3; `packages/bench/src/workloads/index.ts`;
+  `packages/bench/src/runner/{index,identity}.ts`.
+- **Build:**
+  - A sized workload names a nominal context instead of a word count: `decode-8k` 8192,
+    `decode-32k` 32768, `prefill-cold-12k` 12288, `ttft-warm-16k` 16384. Its prompt target
+    is the nominal context minus `maxTokens` minus the template reserve. It fits when the
+    nominal context is at most `--ctx`. `sustained` keeps its short fixed prompt.
+  - Sizing pass: once per engine session and model, before the first pre-flight. Launch the
+    engine, send two `max_tokens: 1` requests with different word counts, read
+    `usage.prompt_tokens`, fit a line, choose the word count for each selected workload,
+    confirm it with one request and correct it until the reported count is at most the
+    target and no more than 1 % below it. At most six requests per workload. Stop the
+    engine. Only the OpenAI chat route is used.
+  - Every measured request must report a prompt count that is at most the target and no
+    more than 2 % below it. A request outside that band is rejected like an incomplete
+    stream.
+  - No usable count in the sizing pass: fall back to one word per token and add the INVALID
+    reason `prompt size unverified`.
+  - The record stores the nominal context, the target and the smallest and largest reported
+    prompt count. The method version becomes `bench/3` and the comparison key includes the
+    target.
+  - A matrix reuses the sizes for cells with the same recipe, executable and model digests.
+  - A cold repetition still evicts and verifies residency after the sizing pass; no request
+    runs between the eviction and the measured cold request.
+  - FakeEngine gets options for tokens per word, template tokens and an irregular
+    tokenizer, so tests cover a tokenizer that is not one token per word.
+  - `--dry-run` counts the sizing pass in its time estimate.
+- **AC:**
+  1. With FakeEngine at 1.3 tokens per word and 21 template tokens, every measured request
+     of `decode-8k` reports a prompt count inside the band, and `decode-8k` runs at
+     `--ctx 8192`.
+  2. With the irregular tokenizer the sizing pass converges within the request limit, or
+     the record is INVALID with a reason.
+  3. Without usage the fallback applies, the record is INVALID with `prompt size
+     unverified`, and the run ends with the exit status for no valid measurements.
+  4. The record round-trips with the new fields; a comparison across different targets is
+     refused in strict mode.
+  5. For a cold workload a test proves the order: sizing pass, eviction, residency check,
+     measured request.
+  6. The existing FakeEngine timing tests keep their medians within their current
+     tolerance.
+- **Stop if:** sizing needs an endpoint outside the OpenAI chat API (ADR 0008 §3).
+
+### P0-33 — Data contracts document in step with the v0 schemas
+
+**Feature:** F07 · **Wave:** P0 · **Deps:** P0-32
+
+- **Owns:** `docs/architecture/data-contracts.md`; `packages/contracts/test/docs.test.ts`.
+- **Reads:** `packages/contracts/src/{bench-record,memory,validity,cache-state,parity,recipe}.ts`;
+  `packages/contracts/src/canonical.ts`; `packages/bench/src/record/index.ts`.
+- **Build:**
+  - Rewrite the shapes in §3 from the six persisted v0 schemas, including the fields added
+    by P0-18 to P0-32 (configuration and execution identity, timing, latency, sample
+    quality, in-run evidence, the version check and the prompt counts).
+  - State the `id` and `hash` rule in §4 exactly as the code computes it, naming every
+    excluded field.
+  - Where the document and the code disagree on a rule, describe what the code does and
+    list the difference under a short heading "Open for W0-01".
+  - A test walks every key of the six schemas, nested objects included, and fails when the
+    document does not mention one.
+- **AC:**
+  1. The test passes on the rewritten document and fails for a synthetic schema with a key
+     the document does not mention.
+  2. §4 matches `canonical.ts` and the record builder.
+  3. Nothing outside §3, §4 and the new heading changes.
+- **Stop if:** a disagreement cannot be described without choosing a side: report it.
