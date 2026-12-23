@@ -1087,7 +1087,7 @@ fixtures for the implementation checks.
 | P0-28 | Strict exit status | done | P0-05 |
 | P0-29 | Comparable calibration and uncertainty | done | P0-26, P0-25 |
 | P0-30 | Recipe version range check | done | P0-26 |
-| P0-31 | Stale lock and orphaned ballast recovery | open | P0-30 |
+| P0-31 | Stale lock and orphaned ballast recovery | done | P0-30 |
 | P0-32 | Prompt sizing in tokens | open | P0-31 |
 | P0-33 | Data contracts document in step with the v0 schemas | open | P0-32 |
 
@@ -1136,7 +1136,8 @@ FakeEngine only, no real engine and no model file.
 **Feature:** F03, F04 · **Wave:** P0 · **Deps:** P0-30
 
 - **Owns:** `packages/bench/src/lock/**`; `packages/bench/src/phases/cache/**`;
-  `packages/bench/src/runner/**`.
+  `packages/bench/src/runner/**`; `apps/cli/src/commands/bench.ts` (the exit status of the
+  refusal).
 - **Reads:** ADR 0002 §5, §6; `packages/bench/src/lock/index.ts`;
   `packages/bench/src/phases/cache/{ballast,registry,tools}.ts`.
 - **Build:**
