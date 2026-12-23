@@ -8,8 +8,11 @@ import {
   BenchLockBusyError,
   defaultLockPath,
   LOCK_WRITE_GRACE_MS,
+  parseElapsed,
   parseLockHolder,
   pidIsAlive,
+  psProcessStart,
+  START_TIME_SLACK_MS,
 } from './index.ts';
 
 let dir = '';
@@ -185,5 +188,107 @@ describe('bench.lock', () => {
       expect(parseLockHolder(text)).toBeNull();
     }
     expect(pidIsAlive(process.pid)).toBe(true);
+  });
+
+  describe('P0-31: stale holders beyond a dead PID', () => {
+    const recorded = '2026-12-23T10:00:00.000Z';
+    const at = Date.parse(recorded);
+
+    /** A lock file left by `pid` that took the lock at `recorded`. */
+    async function leftBy(pid: number): Promise<string> {
+      const path = lockPath();
+      await acquireBenchLock({ path, pid, now: () => new Date(recorded), releaseOnSignals: false });
+      return path;
+    }
+
+    async function attempt(
+      path: string,
+      options: {
+        bootTime?: () => number | null;
+        processStart?: (pid: number) => Promise<number | null>;
+      },
+    ) {
+      const warnings: string[] = [];
+      const result = await acquireBenchLock({
+        path,
+        pid: 1,
+        isAlive: () => true,
+        onWarning: (message) => warnings.push(message),
+        releaseOnSignals: false,
+        ...options,
+      }).catch((caught: unknown) => caught);
+      return { result, warnings };
+    }
+
+    it('AC1: a start recorded before the last boot is taken over', async () => {
+      const path = await leftBy(777);
+      const { result, warnings } = await attempt(path, {
+        bootTime: () => at + 60_000,
+        processStart: async () => at - 1000,
+      });
+      expect(result).not.toBeInstanceOf(Error);
+      expect(warnings).toEqual([
+        expect.stringContaining('PID 777 recorded before the last boot (since 2026-12-23T10:00:00'),
+      ]);
+      await (result as Awaited<ReturnType<typeof acquireBenchLock>>).release();
+    });
+
+    it('AC1: a live PID whose process started after the recorded start is taken over', async () => {
+      const path = await leftBy(777);
+      const { result, warnings } = await attempt(path, {
+        bootTime: () => at - 3_600_000,
+        processStart: async () => at + START_TIME_SLACK_MS + 1000,
+      });
+      expect(result).not.toBeInstanceOf(Error);
+      expect(warnings).toEqual([
+        expect.stringContaining('a reused PID 777 (since 2026-12-23T10:00:00.000Z)'),
+      ]);
+      await (result as Awaited<ReturnType<typeof acquireBenchLock>>).release();
+    });
+
+    it('AC1: a live PID with a matching start stays busy', async () => {
+      const path = await leftBy(777);
+      for (const start of [at - 5000, at, at + START_TIME_SLACK_MS]) {
+        const { result } = await attempt(path, {
+          bootTime: () => at - 3_600_000,
+          processStart: async () => start,
+        });
+        expect(result).toBeInstanceOf(BenchLockBusyError);
+        expect((result as BenchLockBusyError).holder?.pid).toBe(777);
+      }
+    });
+
+    it('AC1: an unknown process start time stays busy', async () => {
+      const path = await leftBy(777);
+      const { result } = await attempt(path, {
+        bootTime: () => null,
+        processStart: async () => null,
+      });
+      expect(result).toBeInstanceOf(BenchLockBusyError);
+    });
+
+    it('reads the process start from ps -o etime', async () => {
+      const calls: string[][] = [];
+      const run = async (file: string, args: readonly string[]) => {
+        calls.push([file, ...args]);
+        return { status: 'ok' as const, stdout: '  1-02:03:04\n', detail: '' };
+      };
+      expect(await psProcessStart(42, run, () => 100_000_000)).toBe(
+        100_000_000 - (86_400 + 2 * 3600 + 3 * 60 + 4) * 1000,
+      );
+      expect(calls).toEqual([['/bin/ps', '-o', 'etime=', '-p', '42']]);
+      const missing = async () => ({ status: 'failed' as const, stdout: '', detail: 'gone' });
+      expect(await psProcessStart(42, missing)).toBeNull();
+      expect(parseElapsed('05:06')).toBe(306);
+      expect(parseElapsed('01:05:06')).toBe(3906);
+      expect(parseElapsed('')).toBeNull();
+      expect(parseElapsed('abc')).toBeNull();
+    });
+
+    it('the real process start of this process precedes now', async () => {
+      const start = await psProcessStart(process.pid);
+      expect(start).not.toBeNull();
+      expect(start as number).toBeLessThanOrEqual(Date.now());
+    });
   });
 });

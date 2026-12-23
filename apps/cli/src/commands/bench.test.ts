@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { defaultCollaborators, fakeSampler, type BenchCollaborators } from '@memfit/bench';
+import {
+  BallastSweepError,
+  defaultCollaborators,
+  fakeSampler,
+  type BenchCollaborators,
+} from '@memfit/bench';
 import { benchRecordSchema, type HostReport } from '@memfit/contracts';
 import { FAKE_ENGINE_BIN, FAKE_ENGINE_RECIPE } from '@memfit/engine-fake';
 import { EXIT, type CliIo } from '../command.ts';
@@ -220,6 +225,25 @@ describe('memfit bench', () => {
     } finally {
       await rm(lockPath, { force: true });
     }
+  });
+
+  it('P0-31: exits 2 naming the PID when an orphaned ballast cannot be ended', async () => {
+    const filler = join(dir, 'run', 'ballast-4321-1.gguf');
+    const refusing = createBenchCommand((): BenchCollaborators => ({
+      ...defaultCollaborators(),
+      probeHost: () => Promise.resolve(HOST),
+      sampler: fakeSampler,
+      lockPath: join(dir, 'bench.lock'),
+      sweepBallast: () => Promise.reject(new BallastSweepError([4321], [filler])),
+    }));
+    const io = capture();
+    const args = ['--recipe', recipe, '--model', model, '--out', join(dir, 'refused')];
+    expect(await refusing.run(args, io)).toBe(EXIT.usage);
+    expect(io.err).toContain('PID 4321');
+    expect(io.err).toContain(filler);
+    expect(io.out).toBe('');
+    // The refusal comes before any engine launch: nothing was written.
+    await expect(readdir(join(dir, 'refused'))).rejects.toThrow();
   });
 });
 

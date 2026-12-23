@@ -12,6 +12,15 @@ export { placeBallast, type BallastProcess, type BallastTools } from './ballast.
 export { planFiller, writeFillerFile, type FillerPlan, type FillerShape } from './gguf-filler.ts';
 export { createBallastRegistry, type BallastRegistry, type SignalHost } from './registry.ts';
 export { parseResidencyPct, prepareCacheState } from './residency.ts';
+export {
+  BallastSweepError,
+  ballastRunDir,
+  findOrphans,
+  sweepOrphanedBallast,
+  type Orphan,
+  type SweepResult,
+  type SweepTools,
+} from './sweep.ts';
 
 /** What the cache phase sees: the phase context plus the preflight free memory. */
 export type CacheContext = PhaseContext & {

@@ -1,11 +1,16 @@
 import { readFileSync, unlinkSync } from 'node:fs';
 import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
+import { runCommand, TOOL_PATHS, type RunCommand } from '@memfit/footprint';
 
 /**
  * `~/.memfit/bench.lock` (ADR 0002 §6): one bench run per machine. The lock is a file created
- * exclusively (`open` with `wx`) that holds the holder's PID and start time. A lock whose PID
- * no longer exists is stale and is taken over with a warning. Pure Node, no native API.
+ * exclusively (`open` with `wx`) that holds the holder's PID and start time. A lock is stale and
+ * is taken over with a warning when its PID no longer exists, when its recorded start is
+ * earlier than the last boot, or when the live process with that PID started after the
+ * recorded start (the PID was reused). An unknown process start time keeps the lock live.
+ * No native API: the boot time comes from Node, a process start time from `ps`.
  */
 
 /** Who holds the lock, as written into the lock file. */
@@ -54,6 +59,10 @@ export type AcquireLockOptions = {
   readonly pid?: number;
   readonly now?: () => Date;
   readonly isAlive?: (pid: number) => boolean;
+  /** Epoch ms of the last boot, or null when unknown (the boot check is then skipped). */
+  readonly bootTime?: () => number | null;
+  /** Epoch ms at which the live process `pid` started, or null when unknown. */
+  readonly processStart?: (pid: number) => Promise<number | null>;
   /**
    * Release on SIGINT / SIGTERM and on process exit (default true). With no other listener
    * for the signal, the signal is re-raised after the release so the process still ends.
@@ -76,6 +85,40 @@ export const LOCK_WRITE_GRACE_MS = 2000;
 
 /** A takeover guard older than this belongs to a process that died while taking over. */
 export const TAKEOVER_GUARD_STALE_MS = 10_000;
+
+/**
+ * Tolerance of the start-time checks: `ps` reports the elapsed time in whole seconds and the
+ * boot time comes from a whole-second uptime, so a holder may look up to a second younger.
+ */
+export const START_TIME_SLACK_MS = 2000;
+
+/** Epoch ms of the last boot, from the system uptime. */
+export function systemBootTime(): number | null {
+  const seconds = uptime();
+  return Number.isFinite(seconds) && seconds > 0 ? Date.now() - seconds * 1000 : null;
+}
+
+/** Seconds in a `ps -o etime` value (`[[dd-]hh:]mm:ss`), or null when it does not parse. */
+export function parseElapsed(text: string): number | null {
+  const match = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(text.trim());
+  if (match === null) return null;
+  const [, days, hours, minutes, seconds] = match;
+  return (
+    Number(days ?? 0) * 86_400 + Number(hours ?? 0) * 3600 + Number(minutes) * 60 + Number(seconds)
+  );
+}
+
+/** Epoch ms at which `pid` started, from `ps -o etime=`; null when `ps` cannot tell. */
+export async function psProcessStart(
+  pid: number,
+  run: RunCommand = runCommand,
+  now: () => number = Date.now,
+): Promise<number | null> {
+  const result = await run(TOOL_PATHS.ps, ['-o', 'etime=', '-p', String(pid)]);
+  if (result.status !== 'ok') return null;
+  const elapsed = parseElapsed(result.stdout);
+  return elapsed === null ? null : now() - elapsed * 1000;
+}
 
 /** True while `pid` exists; EPERM means it exists but belongs to another user. */
 export function pidIsAlive(pid: number): boolean {
@@ -114,13 +157,39 @@ type Observed =
   | { readonly kind: 'live'; readonly holder: LockHolder | null }
   | { readonly kind: 'stale'; readonly text: string; readonly why: string };
 
+type Liveness = {
+  readonly ownPid: number;
+  readonly now: () => Date;
+  readonly isAlive: (pid: number) => boolean;
+  readonly bootTime: () => number | null;
+  readonly processStart: (pid: number) => Promise<number | null>;
+};
+
+/** Why a parsed holder is stale, or null while it still runs. */
+async function staleness(holder: LockHolder, live: Liveness): Promise<string | null> {
+  const since = `(since ${holder.startedAt})`;
+  const started = Date.parse(holder.startedAt);
+  const boot = live.bootTime();
+  if (Number.isFinite(started) && boot !== null && started < boot - START_TIME_SLACK_MS) {
+    return `PID ${holder.pid} recorded before the last boot ${since}`;
+  }
+  // Our own PID in the file is a live holder: this process already runs a bench.
+  if (holder.pid === live.ownPid) return null;
+  if (!live.isAlive(holder.pid)) return `a dead PID ${holder.pid} ${since}`;
+  if (!Number.isFinite(started)) return null;
+  const processStart = await live.processStart(holder.pid);
+  if (processStart !== null && processStart > started + START_TIME_SLACK_MS) {
+    return (
+      `a reused PID ${holder.pid} ${since}: the live process started ` +
+      new Date(processStart).toISOString()
+    );
+  }
+  return null;
+}
+
 /** Reads an existing lock file and decides whether its holder still runs. */
-async function observe(
-  path: string,
-  isAlive: (pid: number) => boolean,
-  ownPid: number,
-  now: () => Date,
-): Promise<Observed> {
+async function observe(path: string, live: Liveness): Promise<Observed> {
+  const { now } = live;
   let text: string;
   let mtimeMs: number;
   try {
@@ -137,9 +206,8 @@ async function observe(
     if (now().getTime() - mtimeMs < LOCK_WRITE_GRACE_MS) return { kind: 'live', holder: null };
     return { kind: 'stale', text, why: 'an unreadable lock file' };
   }
-  // Our own PID in the file is a live holder: this process already runs a bench.
-  if (holder.pid === ownPid || isAlive(holder.pid)) return { kind: 'live', holder };
-  return { kind: 'stale', text, why: `a dead PID ${holder.pid} (since ${holder.startedAt})` };
+  const why = await staleness(holder, live);
+  return why === null ? { kind: 'live', holder } : { kind: 'stale', text, why };
 }
 
 /**
@@ -197,13 +265,20 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 /**
  * Takes the bench lock. Busy: throws `BenchLockBusyError`, or with `wait` polls until the
- * holder is gone. Stale (dead PID): takes it over and warns.
+ * holder is gone. Stale (dead PID, a start before the last boot, a reused PID): takes it over
+ * and warns.
  */
 export async function acquireBenchLock(options: AcquireLockOptions): Promise<BenchLock> {
   const { path } = options;
   const ownPid = options.pid ?? process.pid;
   const now = options.now ?? (() => new Date());
-  const isAlive = options.isAlive ?? pidIsAlive;
+  const live: Liveness = {
+    ownPid,
+    now,
+    isAlive: options.isAlive ?? pidIsAlive,
+    bootTime: options.bootTime ?? systemBootTime,
+    processStart: options.processStart ?? ((pid) => psProcessStart(pid)),
+  };
   const warn = options.onWarning ?? (() => undefined);
   const pollMs = Math.max(1, options.pollMs ?? DEFAULT_LOCK_POLL_MS);
   await mkdir(dirname(path), { recursive: true });
@@ -220,7 +295,7 @@ export async function acquireBenchLock(options: AcquireLockOptions): Promise<Ben
       if (code(error) !== 'EEXIST') throw error;
     }
 
-    const seen = await observe(path, isAlive, ownPid, now);
+    const seen = await observe(path, live);
     if (seen.kind === 'gone') continue;
     if (seen.kind === 'stale') {
       if (await removeStale(path, seen.text, now)) {

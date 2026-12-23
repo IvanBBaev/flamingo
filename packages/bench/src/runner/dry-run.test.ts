@@ -7,7 +7,8 @@ import { expect, it, vi } from 'vitest';
 import { loadRecipe } from '@memfit/recipes';
 import { FAKE_ENGINE_RECIPE } from '@memfit/engine-fake';
 import type { HostReport } from '@memfit/contracts';
-import { fakeBallastTools, vmStatText } from '../phases/cache/fakes.ts';
+import { fakeBallastTools, fakeSweepTools, vmStatText } from '../phases/cache/fakes.ts';
+import { findOrphans } from '../phases/cache/sweep.ts';
 import { ballastBytes, GIB } from '../phases/cache/ballast-size.ts';
 import { defaultCollaborators } from './index.ts';
 import { dryRun, dryRunSchema, formatDryRun, readRecords } from './dry-run.ts';
@@ -53,6 +54,7 @@ const tools = {
   probeVersion: async () => '1.0',
   port: async () => 9001,
   records: async () => [],
+  orphans: async () => [],
   ballast: () =>
     fakeBallastTools({
       shape: DEFAULT_FILLER_SHAPE,
@@ -154,5 +156,34 @@ it('P0-30: shows the version check and fails its pre-flight on an out-of-range e
   ]);
   expect(formatDryRun(outside)).toContain('Recipe versions: >=1.0.0 <1.1.0 (out-of-range)');
   expect((await ranged('>=1.0.0', null)).versions.check).toBe('unchecked');
+  expect(never).not.toHaveBeenCalled();
+});
+
+it('P0-31: lists orphaned ballast and removes nothing', async () => {
+  const lockPath = '/h/.memfit/bench.lock';
+  const filler = '/h/.memfit/run/ballast-77-1.gguf';
+  const sweep = fakeSweepTools({
+    listFiles: async (dir) =>
+      dir === '/h/.memfit/run' ? [{ name: 'ballast-77-1.gguf', bytes: 4096 }] : [],
+    listProcesses: async () => [
+      { pid: 78, command: `/opt/homebrew/bin/vmtouch -l -m 1024G ${filler}` },
+      { pid: 79, command: 'node unrelated.js' },
+    ],
+    kill: never,
+    removeFile: never,
+  });
+  const plan = await dryRun(
+    flags,
+    { ...c, lockPath },
+    {
+      ...tools,
+      orphans: (runDir) => findOrphans(runDir, sweep),
+    },
+  );
+  expect(plan.orphans).toEqual([{ path: filler, bytes: 4096, pids: [78] }]);
+  expect(plan.status).toBe('valid');
+  const text = formatDryRun(plan);
+  expect(text).toContain('Orphaned ballast (the run removes it): 1');
+  expect(text).toContain(`- ${filler} 4096 bytes, PID 78`);
   expect(never).not.toHaveBeenCalled();
 });

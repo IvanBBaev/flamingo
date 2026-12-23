@@ -10,6 +10,7 @@ import {
   type BenchRecord,
 } from '@memfit/contracts';
 import { acquireBenchLock } from '../lock/index.ts';
+import { ballastRunDir } from '../phases/cache/sweep.ts';
 import {
   aaCalibration,
   calibrationReasons,
@@ -175,6 +176,7 @@ export async function runMatrix(
       releaseOnSignals: false,
     });
     try {
+      await c.sweepBallast(ballastRunDir(c.lockPath), c.warn);
       const stop = (options.keepAwake ?? preventSleep)(c.warn);
       try {
         return await executeMatrix(matrix, c, signal, options.redoInvalid ?? false);

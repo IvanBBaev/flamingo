@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {
+  BallastSweepError,
   BenchLockBusyError,
   DEFAULT_CONTEXT,
   PROFILES,
@@ -25,7 +26,7 @@ import {
   type BenchFlags,
   type CacheStateName,
 } from '@memfit/bench';
-import { EXIT, type Command } from '../command.ts';
+import { EXIT, type Command, type ExitCode } from '../command.ts';
 
 export const BENCH_DEFAULTS = { ctx: DEFAULT_CONTEXT, reps: 3, out: 'results' } as const;
 
@@ -36,6 +37,16 @@ export function measurementExit(
   const anyValid = statuses.some((s) => s === 'resumed' || s === 'valid');
   if (statuses.includes('mixed') || (anyValid && statuses.includes('INVALID'))) return EXIT.mixed;
   return anyValid ? EXIT.ok : EXIT.invalid;
+}
+
+/**
+ * A refusal, not a failed run: another bench holds bench.lock (ADR 0002 §6), or an orphaned
+ * ballast process could not be ended (P0-31). Everything else is an execution error.
+ */
+function refusalExit(error: unknown): ExitCode {
+  return error instanceof BenchLockBusyError || error instanceof BallastSweepError
+    ? EXIT.usage
+    : EXIT.failure;
 }
 
 export const BENCH_USAGE = [
@@ -319,7 +330,7 @@ export function createBenchCommand(
           return measurementExit(summaries.map((row) => row.status));
         } catch (error) {
           io.stderr('memfit bench: ' + (error as Error).message + '\n');
-          return error instanceof BenchLockBusyError ? EXIT.usage : EXIT.failure;
+          return refusalExit(error);
         }
       }
       let flags: BenchFlags;
@@ -354,8 +365,7 @@ export function createBenchCommand(
         return measurementExit(run.records.map((r) => r.validity.status));
       } catch (error) {
         io.stderr(`memfit bench: ${(error as Error).message}\n`);
-        // Another bench holds bench.lock (ADR 0002 §6): a usage conflict, not a failed run.
-        return error instanceof BenchLockBusyError ? EXIT.usage : EXIT.failure;
+        return refusalExit(error);
       }
     },
   };

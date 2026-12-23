@@ -19,6 +19,12 @@ import { cachePhase, type CachePhase, type CacheReport } from '../phases/cache/i
 import { parityPhase, type ParityPhase } from '../phases/parity/index.ts';
 import { acquireBenchLock, defaultLockPath } from '../lock/index.ts';
 import {
+  ballastRunDir,
+  realSweepTools,
+  sweepOrphanedBallast,
+  type SweepResult,
+} from '../phases/cache/sweep.ts';
+import {
   inRunReasons,
   validityPhase,
   withReasons,
@@ -125,6 +131,11 @@ export type BenchCollaborators = {
   readonly lockPath: string;
   /** Warnings that do not stop the run (stale lock taken over, waiting for the lock). */
   readonly warn: (message: string) => void;
+  /**
+   * Ends and removes orphaned ballast in `runDir` (P0-31). Called once the lock is held and
+   * before the first pre-flight; throws when an orphan cannot be ended.
+   */
+  readonly sweepBallast: (runDir: string, warn: (message: string) => void) => Promise<SweepResult>;
 };
 
 export type BenchRunOptions = {
@@ -168,12 +179,14 @@ export function defaultCollaborators(): BenchCollaborators {
     requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
     lockPath: defaultLockPath(homedir()),
     warn: (message) => process.stderr.write(`memfit bench: ${message}\n`),
+    sweepBallast: (runDir, warn) => sweepOrphanedBallast(runDir, realSweepTools({ warn })),
   };
 }
 
 /**
  * Runs `memfit bench` under `bench.lock`: a second run waits (`flags.wait`) or fails with
- * `BenchLockBusyError`. The lock is released when the run ends, however it ends.
+ * `BenchLockBusyError`. Orphaned ballast is swept once the lock is held. The lock is released
+ * when the run ends, however it ends.
  */
 export async function runBench(
   options: BenchRunOptions,
@@ -186,6 +199,7 @@ export async function runBench(
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
   try {
+    await collaborators.sweepBallast(ballastRunDir(collaborators.lockPath), collaborators.warn);
     return await runLocked(options, collaborators);
   } finally {
     await lock.release();

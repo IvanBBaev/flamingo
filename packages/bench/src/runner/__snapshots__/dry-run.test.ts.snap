@@ -7,6 +7,7 @@ engine: 1.0
 vmtouch: 1.0
 llamaServer: missing
 Recipe versions: fixture (unchecked)
+Orphaned ballast: none
 skip decode-8k [warm] unknown
   ["node","--disable-warning=ExperimentalWarning","packages/engine-fake/bin.mjs","--port","9001","--ctx","2048","--model","<model>","--decode-rate","1000","--prefill-rate","50000"]
 skip decode-32k [warm] unknown

@@ -4,6 +4,7 @@ import type { RunCommand } from '@memfit/footprint';
 import type { BallastTools } from './ballast.ts';
 import type { FillerShape } from './gguf-filler.ts';
 import { createBallastRegistry, type SignalHost } from './registry.ts';
+import type { SweepTools } from './sweep.ts';
 
 /** A `RunCommand` for which no tool is installed. */
 export const refusingRun: RunCommand = (file) =>
@@ -89,6 +90,24 @@ export function fakeBallastTools(overrides: Partial<BallastTools> = {}): Ballast
     pid: 1,
     pollMs: 1,
     wireTimeoutMs: 0,
+    ...overrides,
+  };
+}
+
+/** Sweep tools with no file, no process and no effect, unless overridden. */
+export function fakeSweepTools(overrides: Partial<SweepTools> = {}): SweepTools {
+  return {
+    listFiles: () => Promise.resolve([]),
+    listProcesses: () => Promise.resolve([]),
+    kill: () => undefined,
+    removeFile: () => Promise.resolve(),
+    sleep: () => Promise.resolve(),
+    now: () => 0,
+    warn: () => undefined,
+    ownPid: 4242,
+    graceMs: 0,
+    killWaitMs: 0,
+    pollMs: 1,
     ...overrides,
   };
 }

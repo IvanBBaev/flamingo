@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { missingResidencyTool } from '../phases/cache/residency.ts';
 import { inspectBallast } from '../phases/cache/ballast.ts';
 import { realBallastTools } from '../phases/cache/tools.ts';
+import { ballastRunDir, findOrphans, realSweepTools, type Orphan } from '../phases/cache/sweep.ts';
 import { checkPreflight } from '../phases/validity/index.ts';
 import { fitsContext, WORKLOAD_NAMES, WORKLOADS } from '../workloads/index.ts';
 import { freeLoopbackPort } from './engine.ts';
@@ -44,6 +45,14 @@ export const dryRunSchema = z.strictObject({
       wireCheck: z.enum(['pass', 'fail', 'unknown', 'unneeded']),
     })
     .nullable(),
+  /** Ballast files left in the run directory and the processes naming them (P0-31). */
+  orphans: z.array(
+    z.strictObject({
+      path: z.string(),
+      bytes: z.number().int().nonnegative(),
+      pids: z.array(z.number().int().positive()),
+    }),
+  ),
   workloads: z.array(
     z.strictObject({
       name: benchWorkloadNameSchema,
@@ -102,6 +111,8 @@ const defaults = {
   port: freeLoopbackPort,
   ballast: realBallastTools,
   records: readRecords,
+  /** Lists orphaned ballast; never signals a process or removes a file. */
+  orphans: (runDir: string): Promise<readonly Orphan[]> => findOrphans(runDir, realSweepTools()),
 };
 
 export async function dryRun(
@@ -173,6 +184,8 @@ export async function dryRun(
     };
     if (reason) reasons.push(reason);
   }
+  // Listed only: the run removes them once it holds the lock.
+  const orphans = await tools.orphans(ballastRunDir(c.lockPath));
   const workloads = names.map((name) => {
     const cache = flags.cache ?? WORKLOADS[name].defaultCache;
     const skip = !fitsContext(WORKLOADS[name], flags.ctx);
@@ -194,6 +207,7 @@ export async function dryRun(
     tools: { engine, vmtouch, llamaServer },
     versions: { range: recipe.versions, check: versionCheck },
     ballast,
+    orphans,
     workloads,
   });
 }
@@ -213,6 +227,16 @@ export function formatDryRun(plan: DryRunPlan, json = false): string {
   if (b)
     lines.push(
       `Ballast: ${b.targetBytes ?? 'unknown'} bytes, filler ${b.fillerBytes ?? 'unknown'} bytes, wire limit ${b.wireLimitBytes ?? 'unknown'} bytes (${b.wireCheck})`,
+    );
+  lines.push(
+    plan.orphans.length === 0
+      ? 'Orphaned ballast: none'
+      : `Orphaned ballast (the run removes it): ${plan.orphans.length}`,
+  );
+  for (const orphan of plan.orphans)
+    lines.push(
+      `- ${orphan.path} ${orphan.bytes} bytes` +
+        (orphan.pids.length === 0 ? ', no process' : `, PID ${orphan.pids.join(', ')}`),
     );
   for (const row of plan.workloads) {
     lines.push(
