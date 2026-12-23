@@ -101,6 +101,34 @@ export function countTokens(text: string): number {
   return count;
 }
 
+export type PromptTokenizer = {
+  readonly tokenizer: 'words' | 'irregular';
+  readonly tokensPerWord: number;
+  readonly templateTokens: number;
+};
+
+/** Word index from which the `irregular` tokenizer charges its second extra token. */
+export const IRREGULAR_BREAK_WORDS = 2048;
+
+/**
+ * Prompt tokens as FakeEngine reports them: the chat template's tokens plus the prompt's.
+ * `words`: `round(words * tokensPerWord)`. `irregular`: word `i` costs one token, one more
+ * when `i % 4 === 3`, and from word 2048 on one more again when `i` is even, so the rate
+ * changes from 1.25 to 1.75 tokens per word and no straight line fits every length.
+ */
+export function promptTokens(text: string, tokenizer: PromptTokenizer): number {
+  const words = countTokens(text);
+  let tokens: number;
+  if (tokenizer.tokenizer === 'irregular') {
+    tokens = words + Math.floor(words / 4);
+    const late = Math.max(0, words - IRREGULAR_BREAK_WORDS);
+    tokens += Math.ceil(late / 2);
+  } else {
+    tokens = Math.round(words * tokenizer.tokensPerWord);
+  }
+  return tokenizer.templateTokens + tokens;
+}
+
 export type TopLogprob = { readonly token: string; readonly logprob: number };
 export type FakeToken = {
   readonly text: string;

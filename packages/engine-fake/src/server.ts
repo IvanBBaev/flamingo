@@ -6,7 +6,7 @@ import {
   type FakeEngineOptions,
   type ResolvedFakeEngineOptions,
 } from './options.ts';
-import { countTokens, generateTokens, type FakeToken } from './tokens.ts';
+import { generateTokens, promptTokens, type FakeToken } from './tokens.ts';
 
 /** Only loopback; FakeEngine never listens on another interface. */
 export const FAKE_ENGINE_HOST = '127.0.0.1';
@@ -107,7 +107,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     });
     const created = Math.floor(Date.now() / 1000);
     const usage = {
-      prompt_tokens: chat.promptTokens,
+      ...(resolved.usage === 'no-prompt' ? {} : { prompt_tokens: chat.promptTokens }),
       completion_tokens: tokens.length,
       total_tokens: chat.promptTokens + tokens.length,
     };
@@ -258,22 +258,22 @@ function parseChat(raw: string, options: ResolvedFakeEngineOptions): ChatRequest
       return messageText((message as Record<string, unknown>)['content']);
     })
     .join('\n');
-  const promptTokens = countTokens(prompt);
+  const tokens = promptTokens(prompt, options);
   const rawMax = request['max_tokens'] ?? request['max_completion_tokens'];
   const maxTokens = rawMax === undefined || rawMax === null ? DEFAULT_MAX_TOKENS : rawMax;
   if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1) {
     throw new BadRequest('max_tokens must be a positive integer');
   }
-  if (promptTokens + maxTokens > options.ctx) {
+  if (tokens + maxTokens > options.ctx) {
     throw new BadRequest(
-      `prompt (${promptTokens}) + max_tokens (${maxTokens}) exceeds the context size ${options.ctx}`,
+      `prompt (${tokens}) + max_tokens (${maxTokens}) exceeds the context size ${options.ctx}`,
     );
   }
   const streamOptions = request['stream_options'];
   const topLogprobs = request['top_logprobs'];
   return {
     prompt,
-    promptTokens,
+    promptTokens: tokens,
     maxTokens,
     stream: request['stream'] === true,
     includeUsage:

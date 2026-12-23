@@ -20,7 +20,20 @@ export type FakeEngineOptions = {
   readonly ctx?: number;
   /** Model path or name, reported by `/v1/models`. */
   readonly model?: string;
+  /** Prompt tokens per whitespace word of the `words` tokenizer (1 by default). */
+  readonly tokensPerWord?: number;
+  /** Tokens the chat template adds to every prompt; part of the reported prompt count. */
+  readonly templateTokens?: number;
+  /** `words` (linear) or `irregular`: a cost per word that depends on its position. */
+  readonly tokenizer?: FakeTokenizer;
+  /** `full` usage, or `no-prompt`: usage without `prompt_tokens` (an engine that hides it). */
+  readonly usage?: FakeUsage;
 };
+
+export const FAKE_TOKENIZERS = ['words', 'irregular'] as const;
+export type FakeTokenizer = (typeof FAKE_TOKENIZERS)[number];
+export const FAKE_USAGES = ['full', 'no-prompt'] as const;
+export type FakeUsage = (typeof FAKE_USAGES)[number];
 
 export type ResolvedFakeEngineOptions = {
   readonly port: number;
@@ -32,6 +45,10 @@ export type ResolvedFakeEngineOptions = {
   readonly loadMs: number;
   readonly ctx: number;
   readonly model: string;
+  readonly tokensPerWord: number;
+  readonly templateTokens: number;
+  readonly tokenizer: FakeTokenizer;
+  readonly usage: FakeUsage;
 };
 
 export const FAKE_ENGINE_DEFAULTS = {
@@ -44,6 +61,10 @@ export const FAKE_ENGINE_DEFAULTS = {
   loadMs: 0,
   ctx: 32768,
   model: 'fake-model',
+  tokensPerWord: 1,
+  templateTokens: 0,
+  tokenizer: 'words',
+  usage: 'full',
 } as const satisfies ResolvedFakeEngineOptions;
 
 function check(name: string, value: number, min: number, integer: boolean): number {
@@ -65,7 +86,18 @@ export function resolveOptions(options: FakeEngineOptions = {}): ResolvedFakeEng
     loadMs: check('load-ms', merged.loadMs, 0, true),
     ctx: check('ctx', merged.ctx, 1, true),
     model: merged.model,
+    tokensPerWord: check('tokens-per-word', merged.tokensPerWord, Number.MIN_VALUE, false),
+    templateTokens: check('template-tokens', merged.templateTokens, 0, true),
+    tokenizer: oneOf('tokenizer', merged.tokenizer, FAKE_TOKENIZERS),
+    usage: oneOf('usage', merged.usage, FAKE_USAGES),
   };
+}
+
+function oneOf<T extends string>(name: string, value: string, allowed: readonly T[]): T {
+  if (!(allowed as readonly string[]).includes(value)) {
+    throw new RangeError(`--${name} must be one of ${allowed.join(', ')}`);
+  }
+  return value as T;
 }
 
 function stripUndefined(options: FakeEngineOptions): FakeEngineOptions {
@@ -83,7 +115,11 @@ const FLAGS = {
   rssMib: 'rss-mib',
   loadMs: 'load-ms',
   ctx: 'ctx',
+  tokensPerWord: 'tokens-per-word',
+  templateTokens: 'template-tokens',
 } as const;
+
+const STRING_FLAGS = { model: 'model', tokenizer: 'tokenizer', usage: 'usage' } as const;
 
 /** Command-line flags of `bin.mjs` for `options` (only the ones that are set). */
 export function fakeEngineArgs(options: FakeEngineOptions = {}): string[] {
@@ -92,7 +128,10 @@ export function fakeEngineArgs(options: FakeEngineOptions = {}): string[] {
     const value = options[key];
     if (value !== undefined && value !== null) args.push(`--${flag}`, String(value));
   }
-  if (options.model !== undefined) args.push('--model', options.model);
+  for (const [key, flag] of Object.entries(STRING_FLAGS) as [keyof typeof STRING_FLAGS, string][]) {
+    const value = options[key];
+    if (value !== undefined) args.push(`--${flag}`, value);
+  }
   return args;
 }
 
@@ -103,15 +142,22 @@ export function parseFakeEngineArgs(argv: readonly string[]): ResolvedFakeEngine
     strict: true,
     allowPositionals: false,
     options: {
-      ...Object.fromEntries(Object.values(FLAGS).map((flag) => [flag, { type: 'string' }])),
-      model: { type: 'string' },
+      ...Object.fromEntries(
+        [...Object.values(FLAGS), ...Object.values(STRING_FLAGS)].map((flag) => [
+          flag,
+          { type: 'string' },
+        ]),
+      ),
     } as Record<string, { type: 'string' }>,
   });
   const number = (flag: string): number | undefined => {
     const raw = values[flag];
     return typeof raw === 'string' ? Number(raw) : undefined;
   };
-  const model = values['model'];
+  const text = (flag: string): string | undefined => {
+    const raw = values[flag];
+    return typeof raw === 'string' ? raw : undefined;
+  };
   return resolveOptions({
     port: number(FLAGS.port),
     seed: number(FLAGS.seed),
@@ -121,6 +167,10 @@ export function parseFakeEngineArgs(argv: readonly string[]): ResolvedFakeEngine
     rssMib: number(FLAGS.rssMib),
     loadMs: number(FLAGS.loadMs),
     ctx: number(FLAGS.ctx),
-    model: typeof model === 'string' ? model : undefined,
+    model: text(STRING_FLAGS.model),
+    tokensPerWord: number(FLAGS.tokensPerWord),
+    templateTokens: number(FLAGS.templateTokens),
+    tokenizer: text(STRING_FLAGS.tokenizer) as FakeTokenizer | undefined,
+    usage: text(STRING_FLAGS.usage) as FakeUsage | undefined,
   });
 }

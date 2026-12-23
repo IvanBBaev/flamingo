@@ -7,6 +7,7 @@ import {
   fakeEngineArgs,
   generateTokens,
   parseFakeEngineArgs,
+  promptTokens,
   startFakeEngine,
   type FakeEngineHandle,
 } from '../src/index.ts';
@@ -65,6 +66,26 @@ describe('tokens', () => {
   });
 });
 
+describe('prompt tokenizer', () => {
+  const words1 = { tokenizer: 'words', tokensPerWord: 1, templateTokens: 0 } as const;
+
+  it('counts words, scales them and adds the template tokens', () => {
+    expect(promptTokens(words(100), words1)).toBe(100);
+    expect(promptTokens(words(100), { ...words1, tokensPerWord: 1.3, templateTokens: 21 })).toBe(
+      151,
+    );
+  });
+
+  it('irregular: 1.25 tokens per word up to word 2048, 1.75 after it', () => {
+    const irregular = { ...words1, tokenizer: 'irregular' } as const;
+    expect(promptTokens(words(8), irregular)).toBe(10);
+    expect(promptTokens(words(2048), irregular)).toBe(2560);
+    expect(promptTokens(words(2052), irregular)).toBe(2560 + 5 + 2);
+    // Two short prompts predict 1.25; at 6000 words the count is far above that line.
+    expect(promptTokens(words(6000), irregular)).toBe(6000 + 1500 + 1976);
+  });
+});
+
 describe('flags', () => {
   it('round-trip through fakeEngineArgs and parseFakeEngineArgs', () => {
     const args = fakeEngineArgs({ port: 9, decodeRate: 12.5, divergeAt: 4, model: '/m.gguf' });
@@ -79,6 +100,25 @@ describe('flags', () => {
   it('rejects unknown flags and bad values', () => {
     expect(() => parseFakeEngineArgs(['--nope', '1'])).toThrow();
     expect(() => parseFakeEngineArgs(['--decode-rate', '0'])).toThrow(/decode-rate/);
+    expect(() => parseFakeEngineArgs(['--tokenizer', 'bpe'])).toThrow(/tokenizer/);
+    expect(() => parseFakeEngineArgs(['--usage', 'none'])).toThrow(/usage/);
+    expect(() => parseFakeEngineArgs(['--template-tokens', '1.5'])).toThrow(/template-tokens/);
+  });
+
+  it('round-trip the tokenizer and usage options', () => {
+    const options = {
+      tokensPerWord: 1.3,
+      templateTokens: 21,
+      tokenizer: 'irregular',
+      usage: 'no-prompt',
+    } as const;
+    expect(parseFakeEngineArgs(fakeEngineArgs(options))).toMatchObject(options);
+    expect(parseFakeEngineArgs([])).toMatchObject({
+      tokensPerWord: 1,
+      templateTokens: 0,
+      tokenizer: 'words',
+      usage: 'full',
+    });
   });
 });
 
@@ -105,6 +145,21 @@ describe('FakeEngine in process', () => {
     expect(body.usage).toMatchObject({ prompt_tokens: 30, completion_tokens: 5 });
     expect(body.choices[0]?.logprobs.content).toHaveLength(5);
     expect(body.choices[0]?.logprobs.content[0]?.top_logprobs).toHaveLength(2);
+  });
+
+  it('reports template and scaled prompt tokens, or hides them with usage no-prompt', async () => {
+    const scaled = await start({ tokensPerWord: 1.3, templateTokens: 21, prefillRate: 100_000 });
+    const one = (await (
+      await chat(scaled.url, { messages: [{ role: 'user', content: words(100) }], max_tokens: 1 })
+    ).json()) as { usage: Record<string, number> };
+    expect(one.usage).toMatchObject({ prompt_tokens: 151, completion_tokens: 1 });
+
+    const hidden = await start({ usage: 'no-prompt', prefillRate: 100_000 });
+    const two = (await (
+      await chat(hidden.url, { messages: [{ role: 'user', content: words(10) }], max_tokens: 2 })
+    ).json()) as { usage: Record<string, number> };
+    expect(two.usage).not.toHaveProperty('prompt_tokens');
+    expect(two.usage).toMatchObject({ completion_tokens: 2 });
   });
 
   it('rejects a request beyond the context size with 400', async () => {

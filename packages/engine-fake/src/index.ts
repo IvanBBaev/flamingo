@@ -5,14 +5,26 @@ import { createFakeEngine, FAKE_ENGINE_HOST } from './server.ts';
 
 export {
   FAKE_ENGINE_DEFAULTS,
+  FAKE_TOKENIZERS,
+  FAKE_USAGES,
   fakeEngineArgs,
   parseFakeEngineArgs,
   resolveOptions,
   type FakeEngineOptions,
+  type FakeTokenizer,
+  type FakeUsage,
   type ResolvedFakeEngineOptions,
 } from './options.ts';
 export { createFakeEngine, FAKE_ENGINE_HOST, type FakeEngine } from './server.ts';
-export { countTokens, generateTokens, VOCABULARY, type FakeToken } from './tokens.ts';
+export {
+  countTokens,
+  generateTokens,
+  IRREGULAR_BREAK_WORDS,
+  promptTokens,
+  VOCABULARY,
+  type FakeToken,
+  type PromptTokenizer,
+} from './tokens.ts';
 export { FAKE_ENGINE_VERSION, LISTENING_PREFIX } from './main.ts';
 
 /** Recipe that launches FakeEngine at 1000 tok/s decode and 50 000 tok/s prefill (run from the repository root). */
