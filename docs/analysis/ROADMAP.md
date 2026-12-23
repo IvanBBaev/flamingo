@@ -59,7 +59,7 @@
 | W1-09 | Model store and import (F15) | mvp-features F15 | `open` | 6 | W1-08 |
 | W1-10 | Results repository and checker (F09) | mvp-features F09 | `open` | 6 | W0-01b |
 | W1-11 | Results site (F10) | mvp-features F10 | `open` | 10 | W1-10 |
-| W1-12 | Method and dispute document (F11) | mvp-features F11 | `open` | 4 | W0-01a |
+| W1-12 | Method and dispute document (F11) | mvp-features F11 | `done` | 4 | W0-01a |
 | W1-13 | Nightly engine compatibility job | ADR 0005 §3 | `open` | 3 | W1-02 |
 | W1-14 | `bench --smoke`: recipe self-test for engine authors | owner addition 2026-12-08; ADR 0008 §5 | `open` | 3 | W1-01 |
 | W1-15 | `bench --reproduce <row>`: repeat a published row and write a `community` row | owner addition 2026-12-08; joint session K3 | `open` | 6 | W1-10, W1-14 |
