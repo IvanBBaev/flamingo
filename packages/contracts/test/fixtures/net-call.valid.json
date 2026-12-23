@@ -1,0 +1,14 @@
+{
+  "schema": "memfit.net-call/1",
+  "at": "2026-12-24T09:30:00.000Z",
+  "purpose": "model-download",
+  "method": "GET",
+  "scheme": "https",
+  "host": "models.example.org",
+  "path": "/example-org/example-model-GGUF/resolve/abababababababababababababababababababab/example-model-Q4_K_M.gguf",
+  "outcome": "response",
+  "status": 206,
+  "bytesSent": 0,
+  "bytesReceived": 1048576,
+  "durationMs": 412.5
+}

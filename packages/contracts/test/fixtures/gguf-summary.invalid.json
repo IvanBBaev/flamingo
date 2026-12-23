@@ -1,0 +1,15 @@
+{
+  "formatVersion": 3,
+  "fileBytes": 21474836480,
+  "architecture": "example-moe",
+  "name": "Example 35B A3B",
+  "quantisation": "Q4_K_M",
+  "tensorCount": 579,
+  "parameterCount": 35000000000,
+  "tensorBytes": 21470000000,
+  "trainedContext": 262144,
+  "layers": 48,
+  "embeddingLength": 2048,
+  "attention": { "headCount": 32, "headCountKv": 4, "keyLength": 128, "valueLength": 128 },
+  "experts": { "count": 8, "usedPerToken": 128, "bytes": 18000000000 }
+}

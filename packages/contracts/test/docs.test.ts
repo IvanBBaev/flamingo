@@ -1,21 +1,27 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import {
+import * as contracts from '../src/index.ts';
+
+const {
   BENCH_RECORD_ID_OMIT,
   HASH_EXCLUDED_FIELDS,
   ID_EXCLUDED_FIELDS,
   benchRecordSchema,
   cacheStateSchema,
   canonicalSha256,
+  catalogueSchema,
   enforcementReportSchema,
+  ggufSummarySchema,
   hostReportSchema,
+  memoryBreakdownSchema,
   memorySeriesSchema,
+  netCallSchema,
   parityReportSchema,
   recipeSchema,
   sealRecord,
   validityReportSchema,
-} from '../src/index.ts';
+} = contracts;
 
 // The contracts document names every key the persisted v0 schemas accept (P0-33). A key is
 // mentioned when a `ts` block of its section declares it, with `?` exactly when the schema
@@ -105,6 +111,10 @@ const CONTRACTS: readonly {
   { name: 'EnforcementReport', section: '3.4', schema: enforcementReportSchema },
   { name: 'ParityReport', section: '3.4', schema: parityReportSchema },
   { name: 'HostReport', section: '3.5', schema: hostReportSchema },
+  { name: 'GgufSummary', section: '3.8', schema: ggufSummarySchema },
+  { name: 'MemoryBreakdown', section: '3.8', schema: memoryBreakdownSchema },
+  { name: 'NetCall', section: '3.9', schema: netCallSchema },
+  { name: 'Catalogue', section: '3.10', schema: catalogueSchema },
 ];
 
 describe('data-contracts.md §3', () => {
@@ -184,6 +194,30 @@ describe('data-contracts.md §3', () => {
 
   it('fails for a section the document does not have', () => {
     expect(() => shapes(DOC, '3.99')).toThrow('no section 3.99');
+  });
+});
+
+describe('data-contracts.md §2', () => {
+  // `| contracts | `file.ts` | persisted | version | owner | used by |`
+  const rows = [...DOC.matchAll(/^\|[^|]+\| `([a-z-]+)\.ts` \|[^|]+\| (\S+) \| (\S+) \|/gm)].map(
+    (row) => ({ file: row[1] ?? '', version: row[2] ?? '', owner: row[3] ?? '' }),
+  );
+  const marker = (file: string): unknown =>
+    (contracts as Record<string, unknown>)[
+      `${file.toUpperCase().replaceAll('-', '_')}_CONTRACT_VERSION`
+    ];
+
+  it('lists every contract file with the version its marker carries', () => {
+    const markers = Object.keys(contracts).filter((key) => key.endsWith('_CONTRACT_VERSION'));
+    expect(rows).toHaveLength(markers.length);
+    for (const { file, version } of rows) expect(version, file).toBe(`v${String(marker(file))}`);
+  });
+
+  it('marks gguf, net and catalogue as frozen at v1 and every other contract as v0', () => {
+    const frozen = rows.filter(({ version }) => version === 'v1');
+    expect(frozen.map(({ file }) => file).sort()).toEqual(['catalogue', 'gguf', 'net']);
+    expect(frozen.every(({ owner }) => owner === 'W0-01a')).toBe(true);
+    expect(rows.filter(({ version }) => version === 'v0')).toHaveLength(rows.length - 3);
   });
 });
 

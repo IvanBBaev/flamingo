@@ -1,0 +1,15 @@
+{
+  "id": "example-35b-a3b-q4_k_m",
+  "name": "Example 35B A3B (Q4_K_M)",
+  "source": {
+    "kind": "huggingface",
+    "repo": "example-org/example-model-GGUF",
+    "revision": "main",
+    "file": "example-model-Q4_K_M.gguf"
+  },
+  "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+  "sizeBytes": 21474836480,
+  "quantisation": "Q4_K_M",
+  "licence": "Apache-2.0",
+  "licenceUrl": "https://models.example.org/example-org/example-model/blob/main/LICENSE"
+}

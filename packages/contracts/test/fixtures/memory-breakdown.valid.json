@@ -1,0 +1,10 @@
+{
+  "rule": "gguf-estimate/1",
+  "ctx": 32768,
+  "weightsBytes": 21470000000,
+  "expertBytes": 18000000000,
+  "kvBytes": 3221225472,
+  "kvElementBytes": 2,
+  "computeBytes": 536870912,
+  "totalBytes": 25228096384
+}

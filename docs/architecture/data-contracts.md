@@ -9,32 +9,41 @@
 
 - Every persisted document has a `schema` field such as `"memfit.bench-record/1"`.
 - **v0** contracts exist during Phase 0. Phase 0 stories may change the contract file they own
-  (see the owner column). Rows written in Phase 0 carry `/0` and are never headlines.
-- **v1** is frozen by W0-01. After the freeze, a breaking change needs a new major version, a
-  migration in `contracts/src/migrate/`, and a dedicated serial story. Additive optional
-  fields are a minor change and still go through a serial story, because the file is hot.
+  (see the owner column in §2). Rows written in Phase 0 carry `/0` and are never headlines.
+- **v1** is frozen in two steps. W0-01a froze the contracts that no measurement can change:
+  `gguf.ts`, `net.ts` and `catalogue.ts`. W0-01b freezes every other contract after K1. The
+  version column in §2 and the `<NAME>_CONTRACT_VERSION` marker of each file say which
+  state a contract is in.
+- After a contract is frozen, a breaking change needs a new major version, a migration in
+  `contracts/src/migrate/`, and a dedicated serial story. Additive optional fields are a
+  minor change and still go through a serial story, because the file is hot.
+- `pnpm -C packages/contracts build` exports a JSON Schema for each frozen contract and none
+  for a contract still at v0.
 - Unknown fields are rejected (`.strict()`) in committed results and recipes, and ignored in
   engine responses.
 
 ## 2. Contracts
 
-| Contract | File | Persisted | v0 owner | Used by |
-|---|---|---|---|---|
-| `MemorySample`, `MemorySeries` | `memory.ts` | inside BenchRecord | P0-02 | footprint, bench |
-| `HostReport` | `host-report.ts` | inside BenchRecord, `doctor --json` | P0-02 | host-probe, bench, planner |
-| `Recipe` | `recipe.ts` | `recipes/*.json` | P0-03 | recipes, bench |
-| `BenchRecord` | `bench-record.ts` | `results/**.json` | P0-04 | bench, results, planner, site |
-| `ValidityReport` | `validity.ts` | inside BenchRecord | P0-05 | bench |
-| `CacheState`, `EnforcementReport` | `cache-state.ts` | inside BenchRecord | P0-06 | bench |
-| `ParityReport` | `parity.ts` | inside BenchRecord | P0-07 | bench |
-| `GgufSummary`, `MemoryBreakdown` | `gguf.ts` | no | W0-01 | gguf-meta, planner, models |
-| `BudgetPlan`, `PlanOutcome` | `plan.ts` | `plan --json` | W0-01 | planner, supervisor, cli |
-| `CatalogueEntry` | `catalogue.ts` | `catalogue/models.json` | W0-01 | models, planner |
-| `LaunchSpec`, `Capabilities`, `EngineEvent`, `ExitClass` | `engine.ts` | no | W0-01 | engine-llama, engine-fake, supervisor |
-| `EngineStats` | `stats.ts` | inside BenchRecord, plan-vs-actual | W0-01 | bench, supervisor |
-| `GatewayConfig` | `gateway.ts` | `~/.memfit/config.json` | W0-01 | gateway, supervisor, connect |
-| `AgentRecipe`, `ConnectRecord` | `connect.ts` | `~/.memfit/connect/*.json` | W0-01 | connect |
-| `NetCall` | `net.ts` | `~/.memfit/logs/net.jsonl` | W0-01 | net |
+| Contract | File | Persisted | Version | Owner | Used by |
+|---|---|---|---|---|---|
+| `MemorySample`, `MemorySeries` | `memory.ts` | inside BenchRecord | v0 | P0-02 | footprint, bench |
+| `HostReport` | `host-report.ts` | inside BenchRecord, `doctor --json` | v0 | P0-02 | host-probe, bench, planner |
+| `Recipe` | `recipe.ts` | `recipes/*.json` | v0 | P0-03 | recipes, bench |
+| `BenchRecord` | `bench-record.ts` | `results/**.json` | v0 | P0-04 | bench, results, planner, site |
+| `ValidityReport` | `validity.ts` | inside BenchRecord | v0 | P0-05 | bench |
+| `CacheState`, `EnforcementReport` | `cache-state.ts` | inside BenchRecord | v0 | P0-06 | bench |
+| `ParityReport` | `parity.ts` | inside BenchRecord | v0 | P0-07 | bench |
+| `GgufSummary`, `MemoryBreakdown` | `gguf.ts` | `MemoryBreakdown` inside BudgetPlan | v1 | W0-01a | gguf-meta, planner, models |
+| `BudgetPlan`, `PlanOutcome` | `plan.ts` | `plan --json` | v0 | W0-01b | planner, supervisor, cli |
+| `CatalogueEntry`, `Catalogue` | `catalogue.ts` | `catalogue/models.json` | v1 | W0-01a | models, planner |
+| `LaunchSpec`, `Capabilities`, `EngineEvent`, `ExitClass` | `engine.ts` | no | v0 | W0-01b | engine-llama, engine-fake, supervisor |
+| `EngineStats` | `stats.ts` | inside BenchRecord, plan-vs-actual | v0 | W0-01b | bench, supervisor |
+| `GatewayConfig` | `gateway.ts` | `~/.memfit/config.json` | v0 | W0-01b | gateway, supervisor, connect |
+| `AgentRecipe`, `ConnectRecord` | `connect.ts` | `~/.memfit/connect/*.json` | v0 | W0-01b | connect |
+| `NetCall` | `net.ts` | `~/.memfit/logs/net.jsonl` | v1 | W0-01a | net |
+
+A v0 contract belongs to the story in the owner column until W0-01b freezes it. A v1
+contract is frozen: it changes only as §1 says.
 
 ## 3. Key shapes
 
@@ -215,7 +224,7 @@ type HostReport = {
 };
 ```
 
-### 3.6 `BudgetPlan` / `PlanOutcome` (frozen in W0-01)
+### 3.6 `BudgetPlan` / `PlanOutcome` (v0, frozen in W0-01b)
 
 ```ts
 type PlanOutcome =
@@ -237,6 +246,98 @@ type BudgetPlan = {
 
 `LaunchSpec`, `Capabilities`, `EngineEvent`, `ExitClass` and `EngineStats` are specified in
 [engine-contract.md](engine-contract.md).
+
+### 3.8 `GgufSummary` / `MemoryBreakdown` (v1)
+
+```ts
+type GgufSummary = {
+  formatVersion: number;           // GGUF container version from the header
+  fileBytes: number;
+  architecture: string;            // general.architecture
+  name: string | null;             // general.name
+  quantisation: string | null;     // from general.file_type, e.g. "Q4_K_M"
+  tensorCount: number;
+  parameterCount: number;          // sum of the element counts of all tensors
+  tensorBytes: number;             // all tensor data
+  trainedContext: number;          // <architecture>.context_length
+  layers: number;                  // <architecture>.block_count
+  embeddingLength: number;         // <architecture>.embedding_length
+  attention: { headCount: number; headCountKv: number; keyLength: number; valueLength: number };
+  experts: { count: number; usedPerToken: number; bytes: number } | null;   // null: dense model
+};
+type MemoryBreakdown = {
+  rule: string;                    // version of the estimate formulas, "gguf-estimate/1"
+  ctx: number;                     // context length the estimate is for
+  weightsBytes: number;            // all tensor data
+  expertBytes: number;             // of weightsBytes, the expert tensors; 0 for a dense model
+  kvBytes: number;                 // KV cache of one sequence of ctx tokens
+  kvElementBytes: number;          // bytes per KV element the estimate assumes; 2 for f16
+  computeBytes: number;            // compute buffers of the engine
+  totalBytes: number;              // weightsBytes + kvBytes + computeBytes
+};
+```
+
+- A `GgufSummary` is what `gguf-meta` reads from the header, the metadata and the tensor
+  index, without loading weights. `headCountKv`, `keyLength` and `valueLength` take their
+  usual defaults (`headCount`, `embeddingLength / headCount`) when the file names none.
+- The schema rejects sizes that contradict each other: tensor data larger than the file,
+  expert tensors larger than all tensor data, more experts used per token than the model
+  has, more KV heads than attention heads.
+- A `MemoryBreakdown` is an estimate and never a measurement. `rule` names the formulas, so
+  a corrected formula changes the rule version and not the shape. `totalBytes` must equal
+  the sum of its three parts.
+
+### 3.9 `NetCall` (v1)
+
+```ts
+type NetCall = {
+  schema: "memfit.net-call/1";
+  at: string;                      // ISO 8601, when the call started
+  purpose: string;                 // why, e.g. "model-download"; docs/privacy.md lists them
+  method: string;                  // upper-case HTTP method
+  scheme: "https" | "http";
+  host: string;                    // lower case, with the port when the URL names one
+  path: string;                    // URL path without query string and fragment
+  outcome: "response" | "error" | "refused-offline" | "refused-host";
+  status: number | null;           // HTTP status of a response; null for every other outcome
+  bytesSent: number;               // body bytes
+  bytesReceived: number;           // body bytes
+  durationMs: number;
+};
+```
+
+- One line of `~/.memfit/logs/net.jsonl` per outbound call that `net` made or refused. A
+  redirect that `net` follows is a call of its own.
+- `refused-offline` and `refused-host` mean no connection was opened, because of `--offline`
+  or the host allow-list. `error` means the call was sent and no response arrived.
+- The record has no query string, no headers and no bodies, so it cannot carry a
+  credential, a prompt or a completion.
+
+### 3.10 `CatalogueEntry` / `Catalogue` (v1)
+
+```ts
+type CatalogueEntry = {
+  id: string;                      // the id `--model <id>` takes
+  name: string;                    // shown to the user
+  source: { kind: "huggingface"; repo: string;   // "<owner>/<name>"
+            revision: string;      // commit, 40 hex digits; never a branch or a tag
+            file: string };        // path of the .gguf file inside the repository
+  sha256: string;                  // of the file
+  sizeBytes: number;
+  quantisation: string;            // e.g. "Q4_K_M"
+  licence: "Apache-2.0" | "MIT";   // base-model licence, ADR 0007 §5
+  licenceUrl: string;              // https, where the publisher states the licence
+};
+type Catalogue = {
+  schema: "memfit.catalogue/1";
+  models: CatalogueEntry[];        // each id once
+};
+```
+
+- `catalogue/models.json` is one `Catalogue`. One entry is one file: the `sha256` is the one
+  a bench record carries in `model.sha256`.
+- `source.file` has no `.` or `..` segment and no leading slash.
+- A model with another licence is not in the catalogue; it needs `--allow-unverified`.
 
 ## 4. Canonical JSON and hashing
 
