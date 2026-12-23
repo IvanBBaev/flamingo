@@ -51,7 +51,7 @@
 | W1-01 | Bench migration to contracts v1 | data-contracts §1 | `open` | 4 | W0-01b |
 | W1-02 | `engine-llama` + FakeEngine lifecycle (F18) | mvp-features F18 | `open` | 10 | W0-01b |
 | W1-03 | `doctor` (F08) | mvp-features F08 | `open` | 3 | W0-01b |
-| W1-04 | `gguf-meta` reader (F12) | mvp-features F12 | `open` | 6 | W0-01a |
+| W1-04 | `gguf-meta` reader (F12) | mvp-features F12 | `done` | 6 | W0-01a |
 | W1-05 | `plan --mem N` (F13) | mvp-features F13 | `open` | 10 | W1-04, W1-10 |
 | W1-06 | Gateway (F19 part 1) | mvp-features F19 | `open` | 8 | W0-01b |
 | W1-07 | `net` module and privacy baseline (F16) | mvp-features F16 | `done` | 3 | W0-01a |
