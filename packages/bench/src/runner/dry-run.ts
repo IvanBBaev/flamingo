@@ -211,9 +211,8 @@ export async function dryRun(
   const sized = workloads
     .filter((row) => !row.skip && promptTarget(WORKLOADS[row.name]) !== null)
     .map((row) => row.name);
-  const sizingMs = history.find(
-    (r) => r.model.sha256 === sha && r.timing.sizingMs !== undefined,
-  )?.timing.sizingMs;
+  const sizingMs = history.find((r) => r.model.sha256 === sha && r.timing.sizingMs !== undefined)
+    ?.timing.sizingMs;
   return dryRunSchema.parse({
     recipeId: recipe.id,
     status: reasons.length ? 'INVALID' : 'valid',

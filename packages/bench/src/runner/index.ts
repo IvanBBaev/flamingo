@@ -299,14 +299,10 @@ export async function runLocked(
         return pending;
       };
       const engine = await session
-        .launch(
-          launchValues,
-          signal,
-          (pid) => {
-            launchStart = c.now();
-            sampled = observe(pid);
-          },
-        )
+        .launch(launchValues, signal, (pid) => {
+          launchStart = c.now();
+          sampled = observe(pid);
+        })
         .catch(async (error: unknown) => {
           stopSampling.abort();
           await sampled?.catch(() => undefined);

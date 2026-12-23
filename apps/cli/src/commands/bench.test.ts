@@ -198,7 +198,8 @@ describe('memfit bench', () => {
         'decode-8k': 1000,
         'decode-32k': 1000,
         'prefill-cold-12k': 50_000,
-        'ttft-warm-16k': (16_000 / 50_000) * 1000,
+        // The sizing pass lands just below the 16 319-token target (P0-32).
+        'ttft-warm-16k': (16_319 / 50_000) * 1000,
         sustained: 1000,
       };
       const files = await readdir(out);
@@ -428,6 +429,27 @@ it('returns strict shell statuses and retains diagnostic rows', async () => {
     (await benchProcess(home, ['--recipe', recipe, '--model', join(home, 'missing')]).done).code,
   ).toBe(1);
 }, 120_000);
+
+it('P0-32 AC3: without prompt usage the run has no valid measurement and exits 4', async () => {
+  const home = join(dir, 'no-usage');
+  const hidden = join(dir, 'fake-engine-no-usage.json');
+  const fixture = JSON.parse(await readFile(recipe, 'utf8')) as {
+    id: string;
+    launch: { argv: string[] };
+  };
+  // A recipe's id is its file name.
+  fixture.id = 'fake-engine-no-usage';
+  fixture.launch.argv.push('--usage', 'no-prompt');
+  await writeFile(hidden, JSON.stringify(fixture));
+  const out = join(home, 'out');
+  const args = ['--recipe', hidden, '--model', model, '--reps', '1', '--workload', 'decode-8k'];
+  const result = await benchProcess(home, [...args, '--ctx', '8192', '--out', out], 'valid').done;
+  expect(result.code, JSON.stringify(result)).toBe(EXIT.invalid);
+  const [file] = await readdir(out);
+  const record = benchRecordSchema.parse(JSON.parse(await readFile(join(out, file!), 'utf8')));
+  expect(record.validity.status).toBe('INVALID');
+  expect(record.validity.reasons).toContain('prompt size unverified');
+}, 60_000);
 
 it('includes resumed rows and gives matrix execution errors priority', () => {
   expect(measurementExit(['resumed', 'valid'])).toBe(0);
