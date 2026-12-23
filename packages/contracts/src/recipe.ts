@@ -48,9 +48,21 @@ export const recipeSchema = z.strictObject({
     logprobs: z.boolean(),
   }),
   metrics: z.strictObject({ path: urlPathSchema }).optional(),
-  /** Semver-ish range or build range this recipe is valid for. */
+  /**
+   * Engine versions this recipe is valid for. A range is one or more comparators separated by
+   * single spaces, each `>=`, `>`, `<=`, `<` or `=` directly followed by `MAJOR.MINOR.PATCH`
+   * (all must hold). Text that does not start with a comparator is a description, e.g. a
+   * source build named by its pull request, and is never checked (P0-30).
+   */
   versions: z.string().min(1),
   /** Public documentation the recipe is based on (ADR 0007). */
   source: z.array(z.url({ protocol: /^https$/ })).min(1),
 });
 export type Recipe = z.infer<typeof recipeSchema>;
+
+/**
+ * A probed engine version against the recipe's `versions` range: `unchecked` covers a
+ * description, a probe that found no version and a version that is not `MAJOR.MINOR.PATCH`.
+ */
+export const versionCheckSchema = z.enum(['in-range', 'out-of-range', 'unchecked']);
+export type VersionCheck = z.infer<typeof versionCheckSchema>;

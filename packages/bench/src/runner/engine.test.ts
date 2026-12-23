@@ -49,6 +49,8 @@ describe('recipe engine', () => {
     expect(session).toMatchObject({
       recipeId: 'fake-engine',
       version: '0.0.0',
+      versions: 'fixture',
+      versionCheck: 'unchecked',
       basePath: '/v1',
       logprobs: true,
     });
@@ -66,5 +68,20 @@ describe('recipe engine', () => {
       await engine.stop();
     }
     expect(await getStatus(joinUrl(engine.baseUrl, '/health'))).toBe(0);
+  }, 30_000);
+});
+
+describe('recipe engine version check (P0-30)', () => {
+  it('checks the probed FakeEngine version against the recipe range', async () => {
+    const fixture = await loadRecipe(FAKE_ENGINE_RECIPE);
+    for (const [versions, answer] of [
+      ['>=0.0.0 <0.1.0', 'in-range'],
+      ['>=1.0.0', 'out-of-range'],
+    ] as const) {
+      const path = join(dir, 'fake-engine.json');
+      await writeFile(path, JSON.stringify({ ...fixture, versions }));
+      const session = await openRecipeEngine(path, { cwd: REPO_ROOT });
+      expect(session).toMatchObject({ version: '0.0.0', versions, versionCheck: answer });
+    }
   }, 30_000);
 });

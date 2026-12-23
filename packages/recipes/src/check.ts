@@ -37,7 +37,8 @@ async function checkFile(dir: string, name: string): Promise<string[]> {
 /**
  * Gate check (`scripts/check-recipes.mjs`): every `recipes/*.json` under `repoRoot` must pass
  * the strict `Recipe` schema, carry no command substitution in any argv or env value, use only
- * the fixed placeholders, and have an `id` equal to its file name.
+ * the fixed placeholders, give a `versions` range that parses when it starts with a comparator,
+ * and have an `id` equal to its file name.
  */
 export async function checkAll(options: CheckOptions): Promise<CheckReport> {
   const dir = join(options.repoRoot, 'recipes');

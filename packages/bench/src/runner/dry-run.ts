@@ -6,10 +6,17 @@ import {
   benchRecordSchema,
   benchWorkloadNameSchema,
   verifySeal,
+  versionCheckSchema,
   BENCH_RECORD_ID_OMIT,
   type BenchRecord,
 } from '@memfit/contracts';
-import { loadRecipe, probeVersion, expandRecipe } from '@memfit/recipes';
+import {
+  checkVersion,
+  expandRecipe,
+  loadRecipe,
+  probeVersion,
+  versionRangeReason,
+} from '@memfit/recipes';
 import { z } from 'zod';
 import { missingResidencyTool } from '../phases/cache/residency.ts';
 import { inspectBallast } from '../phases/cache/ballast.ts';
@@ -27,6 +34,8 @@ export const dryRunSchema = z.strictObject({
   status: z.enum(['valid', 'INVALID']),
   reasons: z.array(z.string()),
   tools: z.strictObject({ engine: toolSchema, vmtouch: toolSchema, llamaServer: toolSchema }),
+  /** The probed engine version against the recipe's `versions` (P0-30). */
+  versions: z.strictObject({ range: z.string(), check: versionCheckSchema }),
   ballast: z
     .strictObject({
       targetBytes: bytes,
@@ -137,6 +146,9 @@ export async function dryRun(
   });
   const reasons = [...preflight.reasons];
   if (!engineFound) reasons.push('engine binary missing: ' + argv[0]);
+  const versionCheck = checkVersion(engine.version, recipe.versions);
+  if (versionCheck === 'out-of-range')
+    reasons.push(versionRangeReason(engine.version ?? 'unknown', recipe.versions));
   const history = (await tools.records(flags.out)).filter((r) => r.engine.recipeId === recipe.id);
   let sha: string | undefined;
   try {
@@ -180,6 +192,7 @@ export async function dryRun(
     status: reasons.length ? 'INVALID' : 'valid',
     reasons,
     tools: { engine, vmtouch, llamaServer },
+    versions: { range: recipe.versions, check: versionCheck },
     ballast,
     workloads,
   });
@@ -195,6 +208,7 @@ export function formatDryRun(plan: DryRunPlan, json = false): string {
     lines.push(
       name + ': ' + (tool.found ? (tool.version ?? 'found (unknown version)') : 'missing'),
     );
+  lines.push(`Recipe versions: ${plan.versions.range} (${plan.versions.check})`);
   const b = plan.ballast;
   if (b)
     lines.push(

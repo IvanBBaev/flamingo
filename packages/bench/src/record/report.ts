@@ -55,6 +55,7 @@ function fields(r: BenchRecord) {
     id: short(r),
     recipe: r.engine.recipeId,
     version: r.engine.version,
+    versionCheck: r.engine.versionCheck ?? null,
     quant: r.model.quant,
     workload: r.workload.name,
     ctx: context(r),
@@ -93,9 +94,13 @@ function groups(rows: readonly BenchRecord[], key: (r: BenchRecord) => unknown[]
   return map;
 }
 
-/** K1 performance thresholds only. Never combine builds, models, host classes or budgets. */
+/**
+ * K1 performance thresholds only. Never combine builds, models, host classes or budgets, and
+ * never accept a row whose engine version lies outside its recipe's range (P0-30).
+ */
 function k1Table(rows: BenchRecord[]) {
-  const grouped = groups(rows, (r) => [
+  const accepted = rows.filter((r) => r.engine.versionCheck !== 'out-of-range');
+  const grouped = groups(accepted, (r) => [
     r.engine.recipeId,
     r.engine.version,
     r.model.sha256,
@@ -223,6 +228,7 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
     'ID',
     'Recipe',
     'Version',
+    'Version check',
     'Quant',
     'Workload',
     'Context',
@@ -254,6 +260,7 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
     r.id,
     r.recipe,
     r.version,
+    r.versionCheck ?? '?',
     r.quant,
     r.workload,
     r.ctx,

@@ -13,3 +13,14 @@ export { createEngineGuard, engineGuard, type EngineGuard, type GuardHost } from
 export { launchRecipe, type LaunchOptions, type LaunchedEngine } from './launch.ts';
 export { probeVersion, type ProbeOptions } from './probe.ts';
 export { checkAll } from './check.ts';
+export {
+  COMPARATORS,
+  checkVersion,
+  isVersionRange,
+  parseProbedVersion,
+  parseVersionRange,
+  versionRangeReason,
+  type Bound,
+  type Comparator,
+  type Version,
+} from './versions.ts';

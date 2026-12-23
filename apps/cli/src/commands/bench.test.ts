@@ -407,3 +407,57 @@ it('fixes the profile sample size before launch', () => {
   expect(() => parseBenchArgs([...flags, 'scientific', '--reps', '5'])).toThrow(/profile/);
   expect(() => parseBenchArgs([...flags, 'constructor'])).toThrow(/profile/);
 });
+
+describe('memfit bench: recipe version range (P0-30)', () => {
+  const RANGE = '>=1.0.0 <1.1.0';
+  let home = '';
+  let outside = '';
+  beforeAll(async () => {
+    home = await mkdtemp(join(tmpdir(), 'memfit-cli-versions-'));
+    // FakeEngine reports 0.0.0, which lies below the range.
+    const fixture = JSON.parse(await readFile(recipe, 'utf8')) as Record<string, unknown>;
+    outside = join(home, 'fake-engine.json');
+    await writeFile(outside, JSON.stringify({ ...fixture, versions: RANGE }));
+  });
+  afterAll(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+  const args = (path: string, out: string) => [
+    '--recipe',
+    path,
+    '--model',
+    model,
+    '--reps',
+    '1',
+    '--workload',
+    'decode-8k',
+    '--out',
+    out,
+  ];
+
+  it('AC3: an out-of-range engine writes an INVALID record with the reason and exits 4', async () => {
+    // The same run with the in-range fixture recipe is valid (exit 0, see the status test).
+    const out = join(home, 'outside');
+    const result = await benchProcess(home, args(outside, out), 'valid').done;
+    expect(result.code, JSON.stringify(result)).toBe(EXIT.invalid);
+    const files = await readdir(out);
+    expect(files).toHaveLength(1);
+    const record = benchRecordSchema.parse(
+      JSON.parse(await readFile(join(out, files[0]!), 'utf8')) as unknown,
+    );
+    expect(record.engine).toMatchObject({ version: '0.0.0', versionCheck: 'out-of-range' });
+    expect(record.validity.status).toBe('INVALID');
+    expect(record.validity.reasons).toEqual([
+      'engine version 0.0.0 is outside the recipe range >=1.0.0 <1.1.0',
+    ]);
+  }, 60_000);
+
+  it('AC4: --dry-run for the same setup exits 2 and names the range', async () => {
+    const io = capture();
+    const code = await command.run(['--dry-run', ...args(outside, join(home, 'dry'))], io);
+    expect(code).toBe(EXIT.usage);
+    expect(io.out).toContain(`- engine version 0.0.0 is outside the recipe range ${RANGE}`);
+    expect(io.out).toContain(`Recipe versions: ${RANGE} (out-of-range)`);
+    await expect(readdir(join(home, 'dry'))).rejects.toThrow();
+  }, 30_000);
+});

@@ -1,6 +1,12 @@
 import { buildIdentity } from './identity.ts';
 import { createServer } from 'node:net';
-import { expandRecipe, launchRecipe, loadRecipe, probeVersion } from '@memfit/recipes';
+import {
+  checkVersion,
+  expandRecipe,
+  launchRecipe,
+  loadRecipe,
+  probeVersion,
+} from '@memfit/recipes';
 import type { Recipe } from '@memfit/contracts';
 import type { EngineSession, LaunchedEngine, LaunchValues } from './index.ts';
 
@@ -45,7 +51,8 @@ export type RecipeEngineOptions = {
 
 /**
  * Opens a recipe file with `@memfit/recipes`: loads and validates it, probes the engine
- * version once, and launches it per workload on a fresh loopback port.
+ * version once, checks it against the recipe's `versions` range, and launches it per workload
+ * on a fresh loopback port.
  */
 export async function openRecipeEngine(
   recipePath: string,
@@ -59,6 +66,8 @@ export async function openRecipeEngine(
     build: await buildIdentity(recipe, options.cwd),
     recipeId: recipe.id,
     version,
+    versions: recipe.versions,
+    versionCheck: checkVersion(version, recipe.versions),
     basePath: recipe.api.basePath,
     logprobs: recipe.api.logprobs,
     async launch(

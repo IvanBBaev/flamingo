@@ -2,12 +2,16 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { recipeSchema, type Recipe } from '@memfit/contracts';
 import { PLACEHOLDERS, RecipeError, placeholderNames } from './expand.ts';
+import { isVersionRange, parseVersionRange } from './versions.ts';
 
 function issuePath(path: readonly PropertyKey[]): string {
   return path.length === 0 ? '(root)' : path.map(String).join('.');
 }
 
-/** Problems zod cannot see: unknown placeholders and a version pattern without one group. */
+/**
+ * Problems zod cannot see: unknown placeholders, a version pattern without one group and a
+ * `versions` value that starts with a comparator but does not parse as a range.
+ */
 function semanticErrors(recipe: Recipe): string[] {
   const errors: string[] = [];
   const launchTexts: [string, string][] = [
@@ -36,6 +40,10 @@ function semanticErrors(recipe: Recipe): string[] {
     }
   } catch (error) {
     errors.push(`versionProbe.pattern: invalid regular expression (${(error as Error).message})`);
+  }
+  if (isVersionRange(recipe.versions)) {
+    const range = parseVersionRange(recipe.versions);
+    if (!range.ok) errors.push(`versions: ${range.error}`);
   }
   return errors;
 }

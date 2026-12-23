@@ -133,3 +133,26 @@ it('ignores malformed and unrelated JSON when looking up timings', async () => {
     await rm(out, { recursive: true, force: true });
   }
 });
+
+it('P0-30: shows the version check and fails its pre-flight on an out-of-range engine', async () => {
+  const unchecked = await dryRun(flags, c, tools);
+  expect(unchecked.versions).toEqual({ range: 'fixture', check: 'unchecked' });
+  const ranged = async (versions: string, version: string | null) =>
+    dryRun(flags, c, {
+      ...tools,
+      loadRecipe: async (path: string) => ({ ...(await loadRecipe(path)), versions }),
+      probeVersion: async () => version,
+    });
+  const inRange = await ranged('>=1.0.0 <1.1.0', '1.0.5');
+  expect(inRange.status).toBe('valid');
+  expect(inRange.versions.check).toBe('in-range');
+  const outside = await ranged('>=1.0.0 <1.1.0', '1.1.0');
+  expect(outside.status).toBe('INVALID');
+  expect(outside.versions).toEqual({ range: '>=1.0.0 <1.1.0', check: 'out-of-range' });
+  expect(outside.reasons).toEqual([
+    'engine version 1.1.0 is outside the recipe range >=1.0.0 <1.1.0',
+  ]);
+  expect(formatDryRun(outside)).toContain('Recipe versions: >=1.0.0 <1.1.0 (out-of-range)');
+  expect((await ranged('>=1.0.0', null)).versions.check).toBe('unchecked');
+  expect(never).not.toHaveBeenCalled();
+});

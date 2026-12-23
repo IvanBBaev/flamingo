@@ -6,7 +6,14 @@ import { configuration, type buildIdentity } from './identity.ts';
 import { engineCap } from './types.ts';
 import { homedir, freemem, loadavg } from 'node:os';
 import { resolve } from 'node:path';
-import type { BenchRecord, HostReport, MemorySeries, ParityReport } from '@memfit/contracts';
+import type {
+  BenchRecord,
+  HostReport,
+  MemorySeries,
+  ParityReport,
+  VersionCheck,
+} from '@memfit/contracts';
+import { versionRangeReason } from '@memfit/recipes';
 import { defaultClock, joinUrl, type Clock } from '../client/index.ts';
 import { cachePhase, type CachePhase, type CacheReport } from '../phases/cache/index.ts';
 import { parityPhase, type ParityPhase } from '../phases/parity/index.ts';
@@ -77,6 +84,10 @@ export type EngineSession = {
   readonly recipeId: string;
   /** Probed engine version, or null if the probe found none. */
   readonly version: string | null;
+  /** The recipe's `versions` range or description (P0-30). */
+  readonly versions?: string;
+  /** `version` against `versions`; an `out-of-range` answer makes every record INVALID. */
+  readonly versionCheck?: VersionCheck;
   /** Path prefix of the OpenAI routes, e.g. `/v1`. */
   readonly basePath: string;
   readonly logprobs: boolean;
@@ -390,6 +401,8 @@ export async function runLocked(
         });
     }
     if (inRun.thermalWorst !== 'nominal') reasons.unshift(`thermal in run: ${inRun.thermalWorst}`);
+    if (session.versionCheck === 'out-of-range')
+      reasons.unshift(versionRangeReason(session.version ?? 'unknown', session.versions ?? '?'));
     if (validity.status === 'not-run') reasons.unshift(validity.reason);
     if (parity?.status === 'not-run') reasons.push(parity.reason);
     if (flags.enforcedGb !== undefined && cycles.some((t) => t.cache.status === 'not-run')) {
@@ -458,6 +471,7 @@ export async function runLocked(
       engine: {
         recipeId: session.recipeId,
         version: session.version ?? 'unknown',
+        ...(session.versionCheck === undefined ? {} : { versionCheck: session.versionCheck }),
         argv: engine.argv.map((arg) => redactHome(arg, c.home)),
       },
       model,

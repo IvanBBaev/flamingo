@@ -4,6 +4,7 @@ import { cacheStateSchema, enforcementReportSchema } from './cache-state.ts';
 import { hostReportSchema } from './host-report.ts';
 import { memorySeriesSchema } from './memory.ts';
 import { parityReportSchema } from './parity.ts';
+import { versionCheckSchema } from './recipe.ts';
 import { validityReportSchema } from './validity.ts';
 
 /** v0 marker: Phase 0 shape of a bench record (data-contracts §3.3). */
@@ -92,6 +93,8 @@ export const benchRecordSchema = z.strictObject({
   engine: z.strictObject({
     recipeId: z.string().min(1),
     version: z.string().min(1),
+    /** The probed version against the recipe's range; absent on rows before P0-30. */
+    versionCheck: versionCheckSchema.optional(),
     argv: z.array(z.string()).min(1),
   }),
   model: z.strictObject({

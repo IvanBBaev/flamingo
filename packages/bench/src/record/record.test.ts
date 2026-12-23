@@ -298,4 +298,69 @@ describe('benchmark reporting', () => {
     expect(report.k1?.[0]?.pass).toBe(false);
     expect(reportMarkdown(report)).toContain('13 FAIL (' + slow.id.slice(0, 12) + ')');
   });
+  it('P0-30 AC5: round-trips the version check, reports it and keeps out-of-range rows out of K1', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'memfit-version-check-'));
+    dirs.push(dir);
+    const checked = (versionCheck: 'in-range' | 'out-of-range', name = good.workload.name) =>
+      buildRecord({
+        ...good,
+        engine: { ...good.engine, versionCheck },
+        workload: { ...good.workload, name },
+        ...(name === 'prefill-cold-12k'
+          ? {
+              cache: { ...good.cache, state: 'cold' as const },
+              results: {
+                ...good.results,
+                median: 110,
+                min: 109,
+                max: 111,
+                perRep: [109, 110, 111],
+              },
+            }
+          : {}),
+      });
+    const inRange = checked('in-range');
+    const path = await writeRecord(dir, inRange);
+    const [read] = await reportInputs([path]);
+    expect(read).toEqual(inRange);
+    expect(read?.engine.versionCheck).toBe('in-range');
+    expect(verifySeal(read!, { omit: ['createdAt'] })).toEqual({ idOk: true, hashOk: true });
+    expect(
+      benchRecordSchema.safeParse({
+        ...inRange,
+        engine: { ...inRange.engine, versionCheck: 'maybe' },
+      }).success,
+    ).toBe(false);
+
+    const report = makeReport([inRange, first]);
+    expect(report.valid.map((r) => r.versionCheck).sort()).toEqual(['in-range', null]);
+    const markdown = reportMarkdown(report);
+    expect(markdown).toContain('| Version check |');
+    expect(markdown).toContain('| 0.0.0 | in-range |');
+    expect(markdown).toContain('| 0.0.0 | ? |');
+
+    const names = ['decode-8k', 'decode-32k', 'prefill-cold-12k'] as const;
+    expect(
+      makeReport(
+        names.map((n) => checked('in-range', n)),
+        true,
+      ).k1?.[0]?.pass,
+    ).toBe(true);
+    expect(
+      makeReport(
+        names.map((n) => checked('out-of-range', n)),
+        true,
+      ).k1,
+    ).toEqual([]);
+    const mixed = makeReport(
+      [
+        checked('out-of-range', 'decode-8k'),
+        checked('in-range', 'decode-32k'),
+        checked('in-range', 'prefill-cold-12k'),
+      ],
+      true,
+    );
+    expect(mixed.k1?.[0]?.checks.decode8).toBeNull();
+    expect(mixed.k1?.[0]?.pass).toBe(false);
+  });
 });

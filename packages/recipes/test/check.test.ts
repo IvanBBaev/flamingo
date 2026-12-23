@@ -102,6 +102,35 @@ describe('checkAll rejections (AC1)', () => {
     expect(report.errors.join('\n')).toMatch(/exactly one capture group/);
   });
 
+  it.each([
+    '>=1.2',
+    '>=1.2.0 <x',
+    '>= 1.2.0',
+    '>=1.2.0  <1.3.0',
+    '>=1.2.0 ',
+    ' >=1.2.0',
+    '=>1.0.0',
+    '>=01.2.0',
+  ])('P0-30 AC2: rejects the malformed range %j', async (versions) => {
+    const report = await checkOne((recipe) => {
+      recipe.versions = versions;
+    });
+    expect(report.ok).toBe(false);
+    expect(report.errors).toHaveLength(1);
+    expect(report.errors[0]).toMatch(
+      /^recipes\/llama-cpp-brew\.json: versions: .*is not a version range/,
+    );
+  });
+
+  it('P0-30: accepts a description and a well-formed range', async () => {
+    for (const versions of ['head of PR 33248', '>=1.2.0 <1.3.0', '=0.0.0', '>0.1.0 <=2.0.0'])
+      expect(
+        await checkOne((recipe) => {
+          recipe.versions = versions;
+        }),
+      ).toMatchObject({ ok: true });
+  });
+
   it('rejects an id that does not match the file name', async () => {
     const report = await checkOne((recipe) => {
       recipe.id = 'other-id';
