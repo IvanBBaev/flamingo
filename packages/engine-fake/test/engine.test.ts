@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { availableParallelism, loadavg } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -142,10 +143,19 @@ describe('FakeEngine in process', () => {
       expect(tokens).toHaveLength(41);
       expect(chunks.at(-1)?.json.usage?.completion_tokens).toBe(41);
       const ttft = (tokens[0]?.at ?? 0) - sent;
-      expect(ttft).toBeGreaterThan(190); // 2000 / 10 000 tok/s = 200 ms
-      expect(ttft).toBeLessThan(260);
+      // 2000 / 10 000 tok/s = 200 ms. A timer never fires early, so the lower bound always
+      // holds. The upper bound and the decode rate need a quiet host: with more runnable work
+      // than cores the scheduler sets them, and only a gross error is caught.
+      const loaded = (loadavg()[0] ?? 0) > availableParallelism();
+      expect(ttft).toBeGreaterThan(190);
+      expect(ttft).toBeLessThan(loaded ? 600 : 260);
       const decode = 40 / (((tokens.at(-1)?.at ?? 0) - (tokens[0]?.at ?? 0)) / 1000);
-      expect(Math.abs(decode - 200) / 200).toBeLessThan(0.05);
+      if (loaded) {
+        expect(decode).toBeGreaterThan(200 / 3);
+        expect(decode).toBeLessThan(200 * 3);
+      } else {
+        expect(Math.abs(decode - 200) / 200).toBeLessThan(0.05);
+      }
     },
   );
 

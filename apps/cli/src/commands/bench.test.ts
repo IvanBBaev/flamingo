@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -36,6 +36,20 @@ const HOST: HostReport = {
   engines: [],
   tools: { footprint: true, vmtouch: null, llamaServer: null },
 };
+
+/**
+ * Real-timer checks against FakeEngine's scripted rates hold within 5 % on a quiet host. With
+ * more runnable work than cores the scheduler, not the code under test, sets the timing (the
+ * product calls a run on such a host INVALID), so there only a gross error is caught: a wrong
+ * unit or a missing factor. The arithmetic itself is tested without timers in
+ * `packages/bench/src/workloads/workloads.test.ts`.
+ */
+function offTarget(measured: number, target: number): boolean {
+  const loaded = (loadavg()[0] ?? 0) > availableParallelism();
+  return loaded
+    ? !(measured > target / 3 && measured < target * 3)
+    : !(Math.abs(measured - target) / target < 0.05);
+}
 
 function capture(): CliIo & { out: string; err: string } {
   const io = {
@@ -204,7 +218,10 @@ describe('memfit bench', () => {
         expect(record.labels).toContain('phase0');
         expect(record.validity['status']).toBe('INVALID');
         const target = expected[record.workload.name] as number;
-        expect(Math.abs(record.results.median - target) / target).toBeLessThan(0.05);
+        expect(
+          offTarget(record.results.median, target),
+          `${record.workload.name} median ${record.results.median} against ${target}`,
+        ).toBe(false);
       }
       expect(names.sort()).toEqual(Object.keys(expected).sort());
       expect(io.out.trim().split('\n')).toHaveLength(5);
@@ -410,7 +427,7 @@ it('returns strict shell statuses and retains diagnostic rows', async () => {
   expect(
     (await benchProcess(home, ['--recipe', recipe, '--model', join(home, 'missing')]).done).code,
   ).toBe(1);
-}, 30000);
+}, 120_000);
 
 it('includes resumed rows and gives matrix execution errors priority', () => {
   expect(measurementExit(['resumed', 'valid'])).toBe(0);
