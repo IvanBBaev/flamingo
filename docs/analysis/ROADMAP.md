@@ -1086,7 +1086,7 @@ fixtures for the implementation checks.
 | P0-27 | Reference eligibility and history | done | P0-26, P0-07 |
 | P0-28 | Strict exit status | done | P0-05 |
 | P0-29 | Comparable calibration and uncertainty | done | P0-26, P0-25 |
-| P0-30 | Recipe version range check | open | P0-26 |
+| P0-30 | Recipe version range check | done | P0-26 |
 | P0-31 | Stale lock and orphaned ballast recovery | open | P0-30 |
 | P0-32 | Prompt sizing in tokens | open | P0-31 |
 | P0-33 | Data contracts document in step with the v0 schemas | open | P0-32 |
