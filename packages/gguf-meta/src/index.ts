@@ -1,12 +1,12 @@
-// Skeleton (P0-01). W1-04 replaces these stubs.
-import { notImplemented, type GgufSummary, type MemoryBreakdown } from '@memfit/contracts';
-
-/** Reads the GGUF header and tensor index without loading weights. */
-export function readGgufSummary(_path: string): Promise<GgufSummary> {
-  return notImplemented('gguf-meta.readGgufSummary');
-}
-
-/** Estimates weights, KV cache and compute buffers for a context length. */
-export function memoryBreakdown(_summary: GgufSummary, _contextTokens: number): MemoryBreakdown {
-  return notImplemented('gguf-meta.memoryBreakdown');
-}
+/**
+ * `@memfit/gguf-meta`: a bounds-checked reader for the head of a GGUF file (feature F12).
+ * It reads the header, the metadata and the tensor index, never the weights; it rejects a
+ * file that is truncated, announces more than it holds or contradicts itself, always with a
+ * `GgufError`; and it estimates the memory a model needs at a context length.
+ */
+export * from './breakdown.ts';
+export * from './errors.ts';
+export * from './limits.ts';
+export * from './parse.ts';
+export * from './read.ts';
+export * from './summary.ts';
