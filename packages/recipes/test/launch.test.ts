@@ -1,3 +1,4 @@
+import { availableParallelism, loadavg } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Recipe } from '@memfit/contracts';
@@ -7,6 +8,12 @@ import { fakeGuardHost, FIXTURES, freePort, isAlive } from './helpers.ts';
 // AC3 uses this package's own fixture server (test/fixtures/health-server.mjs), launched as a
 // real child process through a fixture recipe, not packages/engine-fake.
 const fixture = (): Promise<Recipe> => loadRecipe(join(FIXTURES, 'fake-health.json'));
+
+// A host whose load is above its core count can need seconds to start the fixture server, so
+// the health budget of the timeout test is wider there and the server still answers 503 before
+// the budget ends. On a quiet host the budget stays 600 ms.
+const loaded = (loadavg()[0] ?? 0) > availableParallelism();
+const SHORT_HEALTH_MS = loaded ? 10_000 : 600;
 
 function withLaunch(recipe: Recipe, argv: string[], timeoutMs?: number): Recipe {
   return {
@@ -52,18 +59,18 @@ describe('launchRecipe (AC3)', () => {
     await engine.stop(); // idempotent
   });
 
-  // Under load the fixture server may not listen within 600 ms, so the last answer is a refused
+  // The fixture server may still not listen within the budget, so the last answer is a refused
   // connection instead of the HTTP 503 this test pins; two retries absorb that.
   it('stops the engine and rejects when health is not reached in time', { retry: 2 }, async () => {
     const port = await freePort();
     const recipe = withLaunch(
       await fixture(),
       ['node', 'health-server.mjs', '--port', '${port}', '--never-ready'],
-      600,
+      SHORT_HEALTH_MS,
     );
     await expect(
       launchRecipe(recipe, { model: 'none', port, ctx: 1 }, { cwd: FIXTURES }),
-    ).rejects.toThrow(/not healthy within 600 ms \(last: HTTP 503\)/);
+    ).rejects.toThrow(`not healthy within ${SHORT_HEALTH_MS} ms (last: HTTP 503)`);
     await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
   });
 
