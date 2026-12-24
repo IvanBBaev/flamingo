@@ -56,7 +56,7 @@
 | W1-06 | Gateway (F19 part 1) | mvp-features F19 | `open` | 8 | W0-01b |
 | W1-07 | `net` module and privacy baseline (F16) | mvp-features F16 | `done` | 3 | W0-01a |
 | W1-08 | Catalogue and verified pull (F14) | mvp-features F14 | `done` | 8 | W1-07 |
-| W1-09 | Model store and import (F15) | mvp-features F15 | `open` | 6 | W1-08 |
+| W1-09 | Model store and import (F15) | mvp-features F15 | `done` | 6 | W1-08 |
 | W1-10 | Results repository and checker (F09) | mvp-features F09 | `open` | 6 | W0-01b |
 | W1-11 | Results site (F10) | mvp-features F10 | `open` | 10 | W1-10 |
 | W1-12 | Method and dispute document (F11) | mvp-features F11 | `done` | 4 | W0-01a |
