@@ -3,10 +3,9 @@
 What memfit sends over the network, what it writes on your Mac, and how to check both. It
 is written for people who run memfit and for people who review it.
 
-**Status: developer preview.** No memfit command makes an outbound call yet. The first one
-will be `memfit pull` (roadmap story W1-08). This document already lists that call, because
-the code that decides which calls are possible is in place and a test keeps the list below
-in step with it.
+**Status: developer preview.** One command makes outbound calls: `memfit pull`, which
+downloads a model file. Every other command works without the network. A test keeps the
+list of calls below in step with the code that decides which calls are possible.
 
 ## 1. No telemetry
 
@@ -22,7 +21,7 @@ purpose, and a purpose can reach only the hosts listed for it.
 
 | Purpose | Command | Hosts | Sent | Received |
 |---|---|---|---|---|
-| `model-download` | `memfit pull` | `huggingface.co`, `*.huggingface.co`, `*.hf.co` | The repository, the pinned revision and the file name of a catalogue entry, in the URL; a byte range when a download is resumed | The model file |
+| `model-download` | `memfit pull` | `huggingface.co`, `*.huggingface.co`, `*.hf.co` | The repository, the pinned revision and the file name of the model, in the URL; when a download is resumed, the byte range and the entity tag the server gave for the file | The model file |
 
 `*.huggingface.co` and `*.hf.co` are the hosts the repository redirects a download to. A
 redirect is followed only to a listed host, and each step is checked and logged as a call
@@ -55,8 +54,8 @@ offline (--offline): refused GET https://huggingface.co/<repository>/resolve/<re
 A refusal is still written to the call log. `bench`, `plan` and every other command that
 needs no download work the same with and without `--offline`.
 
-The switch is in the `net` module and is tested there. The command-line flag arrives with
-the first command that makes a call (`memfit pull`, W1-08).
+The switch is in the `net` module. `memfit pull --offline` uses it: nothing is downloaded,
+and the command ends with the refusal above and exit code 2.
 
 ## 4. The call log
 
@@ -97,6 +96,7 @@ documentation if that matters to you.
 | `~/.memfit/run/` | Filler files of the memory ballast, removed when the run ends |
 | `~/.memfit/parity/` | The reference output of an engine for memfit's fixed parity prompts |
 | `~/.memfit/logs/net.jsonl` | The call log |
+| `~/.memfit/models/` (or the `--dir` of `pull`) | The model files `pull` downloaded, one directory per model. An unfinished download is in `.partial/`, next to a small file with its URL, expected SHA-256, size and the server's entity tag, and, while a pull runs, a lock file with its process id |
 
 - A record has no host name and no serial number. Paths under your home directory are
   written with `~` in the command and in the engine's arguments.
