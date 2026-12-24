@@ -1,0 +1,35 @@
+{
+  "schema": "memfit.catalogue/1",
+  "models": [
+    {
+      "id": "qwen3-1.7b-q4_k_m",
+      "name": "Qwen3 1.7B (Q4_K_M)",
+      "source": {
+        "kind": "huggingface",
+        "repo": "unsloth/Qwen3-1.7B-GGUF",
+        "revision": "d7f544eead698dbd1f15126ef60b45a1e1933222",
+        "file": "Qwen3-1.7B-Q4_K_M.gguf"
+      },
+      "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+      "sizeBytes": 1107409472,
+      "quantisation": "Q4_K_M",
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://huggingface.co/Qwen/Qwen3-1.7B/blob/main/LICENSE"
+    },
+    {
+      "id": "qwen3.6-35b-a3b-ud-q4_k_m",
+      "name": "Qwen3.6 35B-A3B (UD-Q4_K_M)",
+      "source": {
+        "kind": "huggingface",
+        "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+        "revision": "a483e9e6cbd595906af30beda3187c2663a1118c",
+        "file": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+      },
+      "sha256": "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61",
+      "sizeBytes": 22134528992,
+      "quantisation": "UD-Q4_K_M",
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/LICENSE"
+    }
+  ]
+}
