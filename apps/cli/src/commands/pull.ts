@@ -4,8 +4,10 @@ import { parseArgs } from 'node:util';
 import type { CatalogueEntry } from '@memfit/contracts';
 import {
   CatalogueError,
+  FreeSpaceError,
   MODEL_HOST,
   PullError,
+  checkFreeSpace,
   findCatalogue,
   loadCatalogueFile,
   pullModel,
@@ -43,6 +45,8 @@ export type PullDeps = {
   readonly baseUrl?: string;
   /** The shipped catalogue; a model outside it needs `--allow-unverified`. */
   readonly catalogueFile?: string;
+  /** Default: refuse a download that leaves too little free space. */
+  readonly guard?: (bytes: number, dir: string) => Promise<void>;
 };
 
 /** A wrong or missing argument, or a refusal that names the flag to use; exit 2. */
@@ -219,6 +223,7 @@ export async function runPull(
       dir: values.dir ?? join(deps.home, '.memfit', 'models'),
       client: deps.createClient(values.offline === true),
       ...(deps.baseUrl === undefined ? {} : { baseUrl: deps.baseUrl }),
+      guard: deps.guard ?? ((bytes, dir) => checkFreeSpace(bytes, dir)),
       onProgress: progressPrinter(io),
     });
     if (unverified) {
@@ -229,7 +234,11 @@ export async function runPull(
     io.stdout(`${result.path}\n`);
     return EXIT.ok;
   } catch (error) {
-    if (error instanceof PullUsageError || error instanceof NetRefusedError) {
+    if (
+      error instanceof PullUsageError ||
+      error instanceof NetRefusedError ||
+      error instanceof FreeSpaceError
+    ) {
       io.stderr(`memfit pull: ${error.message}\n`);
       return EXIT.usage;
     }

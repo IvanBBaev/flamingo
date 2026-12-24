@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findCatalogue } from '@memfit/models';
+import { FREE_SPACE_FLOOR_BYTES, checkFreeSpace, findCatalogue } from '@memfit/models';
 import { createNetClient, memoryLog } from '@memfit/net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EXIT } from '../command.ts';
@@ -25,8 +25,11 @@ describe('memfit pull', { timeout: 60_000 }, () => {
   let home: string;
   /** The catalogue the command is given; a test may replace or remove it. */
   let catalogue: string | undefined;
+  /** Permissive unless a test replaces it: the real disk does not matter here. */
+  let guard: (bytes: number, dir: string) => Promise<void>;
 
   beforeEach(async () => {
+    guard = () => Promise.resolve();
     requests = [];
     sentBytes = BODY.length;
     server = createServer((request, response) => {
@@ -83,6 +86,7 @@ describe('memfit pull', { timeout: 60_000 }, () => {
       },
       {
         home,
+        guard,
         baseUrl: `http://${host}`,
         createClient: (offline) =>
           createNetClient({
@@ -133,6 +137,24 @@ describe('memfit pull', { timeout: 60_000 }, () => {
     const { stdout } = await run('tiny-q4', '--dir', dir);
     expect(stdout).toBe(`${join(dir, 'tiny-q4', 'tiny.gguf')}\n`);
     expect(existsSync(join(home, '.memfit'))).toBe(false);
+  });
+
+  it('exits 2 and writes nothing when the disk would get too full', async () => {
+    guard = (bytes, dir) =>
+      checkFreeSpace(bytes, dir, {
+        // One byte too few.
+        statfs: () =>
+          Promise.resolve({ bavail: FREE_SPACE_FLOOR_BYTES + BODY.length - 1, bsize: 1 }),
+      });
+    const { code, stdout, stderr } = await run('tiny-q4');
+    expect(code).toBe(EXIT.usage);
+    expect(stdout).toBe('');
+    expect(stderr).toContain('memfit pull: not enough free space');
+    expect(stderr).toContain('10.00 GiB must stay free');
+    const models = join(home, '.memfit', 'models');
+    const entries = await readdir(models, { recursive: true, withFileTypes: true });
+    expect(entries.filter((entry) => !entry.isDirectory())).toEqual([]);
+    expect(existsSync(join(models, 'tiny-q4', 'tiny.gguf'))).toBe(false);
   });
 
   it('says how to continue an interrupted download', async () => {
