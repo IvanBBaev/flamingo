@@ -15,6 +15,7 @@ import { fakeBallastTools, refusingRun } from '../phases/cache/fakes.ts';
 import { realSweepTools, sweepOrphanedBallast } from '../phases/cache/sweep.ts';
 import { createCachePhase, type CachePhase } from '../phases/cache/index.ts';
 import type { ParityPhase } from '../phases/parity/index.ts';
+import { describeModel } from '../record/index.ts';
 import { fakeSampler, type Sampler } from '../sampling/index.ts';
 import { promptTarget, WORKLOADS, type WorkloadName } from '../workloads/index.ts';
 import {
@@ -359,6 +360,27 @@ describe('runner', () => {
     expect(record.host.tools.llamaServer).toBe('~/bin/llama-server');
     expect(record.host.engines[0]?.path).toBe('~/bin/fake');
     expect(record.validity.reasons).toContain('cache: ~/bin/vmtouch failed');
+  });
+
+  it('P0-35 AC3: a run on a model directory records its name, total size and digest', async () => {
+    const models = join(dir, 'p0-35-models', 'tiny-Q4_K_M');
+    await mkdir(join(models, 'weights'), { recursive: true });
+    await writeFile(join(models, 'config.json'), '{}');
+    await writeFile(join(models, 'weights', 'a.bin'), 'abc');
+    const run = await runBench(
+      {
+        flags: flags(join(dir, 'p0-35'), { model: models, workloads: ['sustained'], reps: 1 }),
+        command: ['memfit', 'bench', '--model', models],
+      },
+      collaborators({
+        openEngine: fakeOpener({ decodeRate: 100_000, prefillRate: 1_000_000 }),
+        cache: notRunCache,
+        parity: notRunParity,
+      }),
+    );
+    const record = benchRecordSchema.parse(JSON.parse(await readFile(run.paths[0] ?? '', 'utf8')));
+    expect(record.model).toEqual(await describeModel(models));
+    expect(record.model).toMatchObject({ file: 'tiny-Q4_K_M', sizeBytes: 5, quant: 'Q4_K_M' });
   });
 
   it('skips workloads that do not fit the context and stops the engine on failure', async () => {

@@ -1,7 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { mkdir, stat, writeFile, rename, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile, rename, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   BENCH_RECORD_ID_OMIT,
   BENCH_RECORD_SCHEMA_ID,
@@ -14,6 +13,15 @@ import {
   type MemorySeries,
   type ValidityReport,
 } from '@memfit/contracts';
+
+export {
+  describeModel,
+  fileSha256,
+  modelFiles,
+  parseQuant,
+  type ModelFile,
+  type ModelInfo,
+} from './model.ts';
 
 /** Everything in a record except `schema`, `id` and `hash`. */
 export type RecordInput = Omit<BenchRecord, 'schema' | 'id' | 'hash'>;
@@ -82,32 +90,6 @@ export function redactHomeDeep(value: unknown, home: string): unknown {
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [key, redactHomeDeep<unknown>(item, home)]),
   );
-}
-
-export type ModelInfo = BenchRecord['model'];
-
-const QUANT_PATTERN = /(?:^|[-_.])((?:I?Q\d+(?:_[A-Z0-9]+)*)|BF16|F16|F32)(?=[-_.]|$)/i;
-
-/** Quantisation from a GGUF file name such as `qwen3-8b-Q4_K_M.gguf`, or `unknown`. */
-export function parseQuant(file: string): string {
-  const match = QUANT_PATTERN.exec(basename(file));
-  return match?.[1]?.toUpperCase() ?? 'unknown';
-}
-
-/** File name, size, streamed sha256 and quantisation of the model file. */
-export async function describeModel(path: string): Promise<ModelInfo> {
-  const info = await stat(path);
-  if (!info.isFile()) throw new Error(`model is not a file: ${path}`);
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  return {
-    file: basename(path),
-    sha256: hash.digest('hex'),
-    sizeBytes: info.size,
-    quant: parseQuant(path),
-    // GGUF metadata is read by gguf-meta (W0-01); Phase 0 records leave the arch open.
-    arch: 'unknown',
-  };
 }
 
 /** Writes `<dir>/<id>.json` and returns its path. */

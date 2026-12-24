@@ -1,5 +1,5 @@
 import { DEFAULT_FILLER_SHAPE } from '../phases/cache/gguf-filler.ts';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -186,4 +186,23 @@ it('P0-31: lists orphaned ballast and removes nothing', async () => {
   expect(text).toContain('Orphaned ballast (the run removes it): 1');
   expect(text).toContain(`- ${filler} 4096 bytes, PID 78`);
   expect(never).not.toHaveBeenCalled();
+});
+
+it('P0-35 AC3: accepts a model directory and refuses an empty one or a link cycle', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'memfit-plan-'));
+  try {
+    const model = join(root, 'model');
+    await mkdir(model);
+    const reasons = async () => (await dryRun({ ...flags, model }, c, tools)).reasons;
+    expect(await reasons()).toEqual([`model unreadable: model directory is empty: ${model}`]);
+    await writeFile(join(model, 'a.bin'), 'abc');
+    expect(await reasons()).toEqual([]);
+    const link = join(model, 'up');
+    await symlink(model, link);
+    expect(await reasons()).toEqual([
+      `model unreadable: model directory has a link cycle: ${link}`,
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

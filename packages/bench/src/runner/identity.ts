@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { delimiter, resolve } from 'node:path';
 import { canonicalSha256, type BenchRecord, type HostReport, type Recipe } from '@memfit/contracts';
-import { describeModel } from '../record/index.ts';
+import { fileSha256 } from '../record/index.ts';
 import {
   promptSha256,
   promptTarget,
@@ -27,13 +27,13 @@ export async function buildIdentity(recipe: Recipe, cwd = process.cwd()) {
     } catch {
       continue;
     }
-    executableSha256 = (await describeModel(file)).sha256;
+    executableSha256 = await fileSha256(file);
     break;
   }
   const scripts: string[] = [];
   for (const arg of args) {
     if (!arg.startsWith('-') && !arg.includes('${') && /\.(?:[cm]?js|py|sh)$/.test(arg)) {
-      scripts.push((await describeModel(resolve(cwd, arg))).sha256);
+      scripts.push(await fileSha256(resolve(cwd, arg)));
     }
   }
   return { recipeSha256: canonicalSha256(recipe), executableSha256, scripts, argv: args };

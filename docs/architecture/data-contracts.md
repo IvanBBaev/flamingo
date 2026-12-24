@@ -166,6 +166,12 @@ type Configuration = {
 };
 ```
 
+- `model` is one file or a directory of files, which some engines load. For a file, `sha256`
+  is the digest of its bytes. For a directory, `file` is the directory name, `sizeBytes` the
+  sum of its files, and `sha256` the digest of the canonical JSON list of
+  `{ path, sizeBytes, sha256 }` of every file, sorted by relative path. Links are followed.
+  Names that start with a dot are left out, because Finder and engines keep their own state
+  there.
 - `engine.version` is `unknown` when the probe found none. An `out-of-range` `versionCheck`
   makes the record INVALID.
 - `workload.prompt`: a sized workload names a nominal context; its `target` is that context

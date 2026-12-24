@@ -1,6 +1,7 @@
 // Cache-state preparation of the model file (mvp-features F04, ADR 0002 tool table).
 // Residency is measured and the eviction done with `vmtouch`; memfit never runs `purge` and
-// never asks for root. Every tool call goes through the injected `run`.
+// never asks for root. Every tool call goes through the injected `run`, and every `vmtouch`
+// call passes `-f`: without it a link, such as `memfit import` makes, reports 0/0 pages.
 import type { CacheState } from '@memfit/contracts';
 import type { RunCommand } from '@memfit/footprint';
 import type { CacheStateName } from '../../runner/types.ts';
@@ -36,7 +37,7 @@ async function residencyPct(
   vmtouch: string,
   model: string,
 ): Promise<number | null> {
-  const result = await run(vmtouch, ['-m', VMTOUCH_MAX_FILE, model]);
+  const result = await run(vmtouch, ['-f', '-m', VMTOUCH_MAX_FILE, model]);
   return result.status === 'ok' ? parseResidencyPct(result.stdout) : null;
 }
 
@@ -51,7 +52,7 @@ export function missingResidencyTool(requested: 'cold' | 'reference'): string {
 }
 
 /**
- * Brings the model file into the requested page-cache state and verifies it.
+ * Brings the model (a file or a directory) into the requested page-cache state and verifies it.
  *
  * - `warm`, `uncached`: no preparation; residency is only measured (`null` without vmtouch).
  * - `cold`: `vmtouch -e`, then verified ≤ 1 % resident. Without vmtouch, or when the verify
@@ -77,7 +78,7 @@ export async function prepareCacheState(
   }
 
   if (requested === 'cold') {
-    const evicted = await run(vmtouch, ['-e', '-m', VMTOUCH_MAX_FILE, modelPath]);
+    const evicted = await run(vmtouch, ['-e', '-f', '-m', VMTOUCH_MAX_FILE, modelPath]);
     const after = await residencyPct(run, vmtouch, modelPath);
     const method = evicted.status === 'ok' ? 'vmtouch-e' : 'none';
     if (evicted.status === 'ok' && after !== null && after <= COLD_MAX_PCT) {
@@ -92,7 +93,7 @@ export async function prepareCacheState(
     };
   }
 
-  const touched = await run(vmtouch, ['-t', '-m', VMTOUCH_MAX_FILE, modelPath]);
+  const touched = await run(vmtouch, ['-t', '-f', '-m', VMTOUCH_MAX_FILE, modelPath]);
   const after = await residencyPct(run, vmtouch, modelPath);
   if (touched.status === 'ok' && after !== null && after >= REFERENCE_MIN_PCT) {
     return {

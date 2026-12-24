@@ -56,7 +56,7 @@ export type SampleOptions = {
   readonly signal?: AbortSignal;
   /** Stops sampling after this many milliseconds. */
   readonly durationMs?: number;
-  /** Model file whose resident pages count towards CP6 (via `vmtouch`). */
+  /** Model file or directory whose resident pages count towards CP6 (via `vmtouch`). */
   readonly modelFile?: string;
   /** Epoch milliseconds that `tMs` counts from; defaults to the call time. */
   readonly runStartMs?: number;
@@ -108,7 +108,8 @@ type PollSource = 'top' | 'rss-proxy';
  *
  * - Footprint: `footprint --sample` over the tree from `ps`; without it `top -stats mem`
  *   (source `top`), then `ps` RSS (source `rss-proxy`). Refresh the tree at each tick.
- * - Model residency: `vmtouch <modelFile>`; without it or without a model file, `unknown`.
+ * - Model residency: `vmtouch -f <modelFile>`, which follows links; without the tool or
+ *   without a model file, `unknown`.
  * - Swap (`sysctl vm.swapusage`), compressor (`vm_stat`) and pressure
  *   (`sysctl kern.memorystatus_vm_pressure_level`) are polled every `intervalMs`.
  *
@@ -208,7 +209,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
         tools.run(TOOL_PATHS.sysctl, ['-n', 'kern.memorystatus_vm_pressure_level']),
         tools.run(TOOL_PATHS.vmStat, []),
         vmtouch !== null && options.modelFile !== undefined
-          ? tools.run(vmtouch, ['-m', VMTOUCH_MAX_FILE, options.modelFile])
+          ? tools.run(vmtouch, ['-f', '-m', VMTOUCH_MAX_FILE, options.modelFile])
           : Promise.resolve<RunResult | null>(null),
         recorder === null
           ? pollFootprint(tools, pids, currentSource)

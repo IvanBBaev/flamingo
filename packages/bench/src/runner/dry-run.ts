@@ -1,5 +1,6 @@
 import { engineCap } from './types.ts';
 import { constants } from 'node:fs';
+import { modelFiles } from '../record/index.ts';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 import {
@@ -171,11 +172,10 @@ export async function dryRun(
   const history = (await tools.records(flags.out)).filter((r) => r.engine.recipeId === recipe.id);
   let sha: string | undefined;
   try {
-    if (!(await stat(modelPath)).isFile()) throw new Error('not a file');
-    await access(modelPath, constants.R_OK);
+    for (const { file } of (await modelFiles(modelPath)).files) await access(file, constants.R_OK);
     if (history.length) sha = (await c.describeModel(modelPath)).sha256;
-  } catch {
-    reasons.push('model file unreadable: ' + modelPath);
+  } catch (error) {
+    reasons.push('model unreadable: ' + (error instanceof Error ? error.message : modelPath));
   }
   let ballast: DryRunPlan['ballast'] = null;
   if (flags.enforcedGb !== undefined) {

@@ -1,5 +1,9 @@
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { RunCommand, RunResult } from '@memfit/footprint';
+import { runCommand, TOOL_PATHS, type RunCommand, type RunResult } from '@memfit/footprint';
 import { refusingRun } from './fakes.ts';
 import { parseResidencyPct, prepareCacheState, VMTOUCH_MAX_FILE } from './residency.ts';
 
@@ -71,8 +75,8 @@ describe('prepareCacheState', () => {
       reasons: [],
     });
     expect(vmtouch.calls).toEqual([
-      [VMTOUCH, '-e', '-m', VMTOUCH_MAX_FILE, MODEL],
-      [VMTOUCH, '-m', VMTOUCH_MAX_FILE, MODEL],
+      [VMTOUCH, '-e', '-f', '-m', VMTOUCH_MAX_FILE, MODEL],
+      [VMTOUCH, '-f', '-m', VMTOUCH_MAX_FILE, MODEL],
     ]);
   });
 
@@ -138,7 +142,7 @@ describe('prepareCacheState', () => {
       cache: { state: 'reference', residencyBeforePct: 99.5, method: 'none' },
       reasons: [],
     });
-    expect(vmtouch.calls[0]).toEqual([VMTOUCH, '-t', '-m', VMTOUCH_MAX_FILE, MODEL]);
+    expect(vmtouch.calls[0]).toEqual([VMTOUCH, '-t', '-f', '-m', VMTOUCH_MAX_FILE, MODEL]);
   });
 
   it('AC1: a partial load is warm with a reason, not reference', async () => {
@@ -168,5 +172,28 @@ describe('prepareCacheState', () => {
       cache: { state: 'warm', residencyBeforePct: null, method: 'none' },
       reasons: [],
     });
+  });
+});
+
+const installed = TOOL_PATHS.vmtouch.find((path) => existsSync(path));
+
+describe.skipIf(installed === undefined)('P0-35 AC4: with the installed vmtouch', () => {
+  it('measures a linked file, a directory and a directory of links', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'memfit-vmtouch-'));
+    try {
+      const models = join(root, 'models');
+      const links = join(root, 'links');
+      await mkdir(models);
+      await mkdir(links);
+      await writeFile(join(models, 'm.gguf'), Buffer.alloc(256 * 1024, 1));
+      await symlink(join(models, 'm.gguf'), join(links, 'm.gguf'));
+      for (const model of [join(links, 'm.gguf'), models, links]) {
+        const { cache } = await prepareCacheState('warm', model, installed ?? '', runCommand);
+        // `null` is what an unfollowed link gives: 0 of 0 pages.
+        expect(cache.residencyBeforePct, model).not.toBeNull();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

@@ -22,7 +22,10 @@ memory budget. `memfit bench` writes it as a JSON **record**.
 - **Recipe:** the JSON file in `recipes/` that says how one engine build is started and
   checked ([§9](#9-how-an-engine-is-run)).
 - **Model file:** one GGUF file, identified by its SHA-256. Two quantisations of one model
-  are two model files.
+  are two model files. Some engines load a directory instead of one file. Its size is then
+  the sum of its files, and its SHA-256 covers the relative path, size and SHA-256 of every
+  file in it; names that start with a dot are left out. Where this page says model file, it
+  means that directory too.
 - **Mac class:** chip and memory size, for example `M5-24GB`. Results are grouped by it.
 - **Context length:** the context window, in tokens, the engine was started with (`--ctx`).
 - **Budget** (also **cap**): the amount of memory the run was allowed, in GB
@@ -49,7 +52,8 @@ one definition, called **CP6**:
   `/usr/bin/footprint` and sums it over the engine process and its children.
 - **Resident pages of the model file** are the parts of the GGUF file that are in RAM
   through the page cache. An engine that maps the file does not own those pages, so
-  `phys_footprint` alone would not count them. memfit reads them with `vmtouch`.
+  `phys_footprint` alone would not count them. memfit reads them with `vmtouch -f`, which
+  follows links, so a model linked by `memfit import` is measured like the file itself.
 - **Peak memory** on the results page is the CP6 peak.
 
 Each record keeps every sample and says how good the sampling was: the achieved rate, the
@@ -96,7 +100,7 @@ file that was resident) right before launch.
 | `uncached` | No cache preparation was done. |
 | `reference` | At least 99 % of the file was resident. Used as the reference for parity ([§7](#7-parity)). |
 
-Eviction uses `vmtouch -e`. memfit never runs `purge` itself.
+Eviction uses `vmtouch -e`, and it follows links too. memfit never runs `purge` itself.
 
 **Provisional (P0-08):** that eviction reaches about 0 % on the reference Mac, which is
 what the 1 % threshold assumes.
