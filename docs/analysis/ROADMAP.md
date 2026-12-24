@@ -1090,7 +1090,7 @@ fixtures for the implementation checks.
 | P0-31 | Stale lock and orphaned ballast recovery | done | P0-30 |
 | P0-32 | Prompt sizing in tokens | done | P0-31 |
 | P0-33 | Data contracts document in step with the v0 schemas | done | P0-32 |
-| P0-34 | No home path anywhere in a record | open | P0-33 |
+| P0-34 | No home path anywhere in a record | done | P0-33 |
 | P0-35 | Model directories and linked models | open | P0-34 |
 
 ### Round 2 (owner decision 2026-12-23)
