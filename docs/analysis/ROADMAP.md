@@ -1090,6 +1090,8 @@ fixtures for the implementation checks.
 | P0-31 | Stale lock and orphaned ballast recovery | done | P0-30 |
 | P0-32 | Prompt sizing in tokens | done | P0-31 |
 | P0-33 | Data contracts document in step with the v0 schemas | done | P0-32 |
+| P0-34 | No home path anywhere in a record | open | P0-33 |
+| P0-35 | Model directories and linked models | open | P0-34 |
 
 ### Round 2 (owner decision 2026-12-23)
 
@@ -1239,3 +1241,56 @@ FakeEngine only, no real engine and no model file.
   2. §4 matches `canonical.ts` and the record builder.
   3. Nothing outside §3, §4 and the new heading changes.
 - **Stop if:** a disagreement cannot be described without choosing a side: report it.
+
+### Round 3 (2026-12-24)
+
+Two items found while preparing X1 and K1. Same rules as round 2.
+
+### P0-34 — No home path anywhere in a record
+
+**Feature:** F07 · **Wave:** P0 · **Deps:** P0-33
+
+- **Owns:** `packages/bench/src/{record,runner}/**`; `docs/privacy.md` §6.
+- **Reads:** `packages/contracts/src/{host-report,bench-record}.ts`; `docs/privacy.md`.
+- **Build:**
+  - Every string of a record is written with `~` in place of the home directory: also
+    `host.tools`, `host.engines[].path` and the validity reasons, not only the command and
+    the engine's arguments. This happens when the record is built. Code that starts a tool
+    keeps the absolute path.
+  - Only the whole directory name counts: with the home `/Users/a`, `/Users/ab/x` stays.
+  - `docs/privacy.md` drops the caveat about `host.tools`.
+- **AC:**
+  1. A FakeEngine run whose `vmtouch`, `llama-server` and engine paths lie under the home
+     directory writes a record file that does not contain that directory.
+  2. The cache phase of the same run receives the absolute path of `vmtouch`.
+  3. A directory whose name only starts with the home path is not changed.
+- **Stop if:** a consumer reads a tool path back from a record.
+
+### P0-35 — Model directories and linked models
+
+**Feature:** F02, F04 · **Wave:** P0 · **Deps:** P0-34
+
+- **Owns:** `packages/bench/src/{record,runner}/**`; `packages/bench/src/phases/cache/**`;
+  `packages/footprint/{src,test}/**`; `docs/method.md`; `docs/architecture/data-contracts.md`.
+- **Reads:** `recipes/colibri-metal.json`; `packages/models/src/import/import.ts`;
+  `vmtouch` options `-f` and `-m`.
+- **Build:**
+  - `--model` accepts a directory, which some engines load instead of one file. Its size is
+    the sum of its files. Its `sha256` is the digest of the sorted list of relative path,
+    size and SHA-256 of every file. Names that start with a dot are left out: Finder and
+    engines keep their own state there. An empty directory, a link cycle and anything that
+    is neither a file nor a directory are refused.
+  - The digest of a single file does not change.
+  - Every `vmtouch` call on the model follows symbolic links (`-f`). Without it a model
+    linked by `memfit import` reports 0 of 0 pages, so no `cold` or `reference` run on it
+    could be verified.
+  - `--dry-run` applies the same rules to the model.
+- **AC:**
+  1. The digest of a directory does not depend on its location or on dot files, and changes
+     when a file is renamed, moved or edited.
+  2. An empty directory and a link cycle are refused with a message that names the path.
+  3. A FakeEngine run on a model directory writes a valid record shape with the directory
+     name, total size and digest; `--dry-run` accepts it.
+  4. The residency calls of the cache phase and of the sampler pass `-f`. Where `vmtouch`
+     is installed, a test measures a linked file and a directory with the real tool.
+- **Stop if:** an engine needs a model value that is neither a file nor a directory.
