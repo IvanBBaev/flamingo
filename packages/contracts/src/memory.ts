@@ -33,6 +33,10 @@ export const memorySeriesSchema = z.strictObject({
       missingSamples: z.number().int().nonnegative(),
       polls: z.number().int().nonnegative(),
       residentPolls: z.number().int().nonnegative(),
+      /** Successful residency readings per second; absent when there was none. */
+      residentHz: z.number().nonnegative().optional(),
+      /** Longest time without a residency reading, run start and end included. */
+      residentMaxGapMs: z.number().nonnegative().optional(),
       ballastVerified: z.boolean().nullable(),
     })
     .optional(),

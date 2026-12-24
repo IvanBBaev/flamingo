@@ -75,6 +75,8 @@ function fields(r: BenchRecord) {
     residencyCoverage: r.memory.quality?.polls
       ? r.memory.quality.residentPolls / r.memory.quality.polls
       : null,
+    residentHz: r.memory.quality?.residentHz ?? null,
+    residentMaxGapMs: r.memory.quality?.residentMaxGapMs ?? null,
     treeChanges: r.memory.treeChanges ?? null,
     startupCovered: r.memory.startupCovered ?? null,
     engineStartMs: r.timing.engineStartMs,
@@ -160,6 +162,8 @@ function k1Table(rows: BenchRecord[]) {
               r.memory.quality.maxGapMs <= 200 &&
               r.memory.quality.polls > 0 &&
               r.memory.quality.residentPolls === r.memory.quality.polls &&
+              r.memory.quality.residentMaxGapMs !== undefined &&
+              r.memory.quality.residentMaxGapMs <= 200 &&
               (r.enforcement.ballastBytes === 0 || r.memory.quality.ballastVerified === true) &&
               r.memory.samples.every(
                 (s) =>
@@ -251,6 +255,8 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
     'Longest gap (ms)',
     'Missing',
     'Residency %',
+    'Residency Hz',
+    'Longest residency gap (ms)',
     'Tree changes',
     'Startup covered',
     'Start (ms)',
@@ -287,6 +293,8 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
     r.maxGapMs ?? '?',
     r.missingSamples ?? '?',
     r.residencyCoverage === null ? '?' : (100 * r.residencyCoverage).toFixed(1),
+    r.residentHz ?? '?',
+    r.residentMaxGapMs ?? '?',
     r.treeChanges ?? '?',
     r.startupCovered ?? '?',
     r.engineStartMs,

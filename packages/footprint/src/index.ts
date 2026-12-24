@@ -12,6 +12,7 @@ export {
   buildSeries,
   joinSamples,
   peakCp6Bytes,
+  residencyRate,
   seriesLabels,
   type FootprintPoint,
   type SeriesLabel,

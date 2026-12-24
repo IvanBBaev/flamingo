@@ -57,8 +57,31 @@ export function peakCp6Bytes(samples: readonly MemorySample[]): number {
   return peak;
 }
 
+/**
+ * How often the model's residency was really read. `joinSamples` repeats the latest reading in
+ * every later sample, so the rate of the samples says nothing about it. `null` without a reading.
+ */
+export function residencyRate(
+  ticks: readonly SystemTick[],
+  runStartMs: number,
+  runEndMs: number,
+): { readonly residentHz: number; readonly residentMaxGapMs: number } | null {
+  const readings = ticks
+    .filter((tick) => tick.modelResidentBytes !== null)
+    .map((tick) => ({ tMs: tick.wallMs - runStartMs }))
+    .sort((a, b) => a.tMs - b.tMs);
+  if (readings.length === 0) return null;
+  let residentMaxGapMs = 0;
+  let previous = 0;
+  for (const { tMs } of [...readings, { tMs: runEndMs - runStartMs }]) {
+    residentMaxGapMs = Math.max(residentMaxGapMs, tMs - previous);
+    previous = tMs;
+  }
+  return { residentHz: achievedHz(readings), residentMaxGapMs };
+}
+
 /** Achieved rate: intervals per second between the first and the last sample (0 if < 2). */
-export function achievedHz(samples: readonly MemorySample[]): number {
+export function achievedHz(samples: readonly Pick<MemorySample, 'tMs'>[]): number {
   const first = samples[0];
   const last = samples.at(-1);
   if (first === undefined || last === undefined || samples.length < 2) return 0;

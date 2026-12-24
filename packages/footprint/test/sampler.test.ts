@@ -5,6 +5,7 @@ import {
   achievedHz,
   buildSeries,
   joinSamples,
+  residencyRate,
   sampleFootprint,
   seriesLabels,
 } from '../src/index.ts';
@@ -412,6 +413,86 @@ it('records a failed middle residency poll and a loss of wired memory even after
     missingSamples: 1,
     polls: 3,
     residentPolls: 2,
+    residentHz: 5,
+    residentMaxGapMs: 200,
     ballastVerified: false,
+  });
+});
+
+describe('P0-36: the residency rate is measured on its own', () => {
+  const sample = async (vmtouch: 'slow' | 'failing') => {
+    let clock = 0;
+    const { tools } = fakeTools({
+      startMs: 0,
+      executable: (path) => path.endsWith('/vmtouch') || path === '/usr/bin/footprint',
+      answer: (file, args) =>
+        file === '/bin/ps' ? ok('1 0') : (systemAnswer(file, args) ?? missing(file)),
+    });
+    const { run } = tools;
+    return sampleFootprint(1, {
+      intervalMs: 100,
+      durationMs: 2000,
+      modelFile: 'model',
+      tools: {
+        ...tools,
+        now: () => clock,
+        sleep: (ms) => {
+          clock += ms;
+          return Promise.resolve();
+        },
+        run: (file, args) => {
+          if (!file.endsWith('/vmtouch')) return run!(file, args);
+          if (vmtouch === 'failing') return Promise.resolve(missing(file));
+          clock += 400;
+          return Promise.resolve(ok('Resident Pages: 1/100'));
+        },
+        // The recorder is a separate process: it keeps its 100 ms whatever vmtouch does.
+        startFootprint: () =>
+          Promise.resolve({
+            stop: () =>
+              Promise.resolve(
+                ok(
+                  JSON.stringify({
+                    samples: Array.from({ length: Math.floor(clock / 100) + 1 }, (_, i) => ({
+                      start_time: { wall_time_s: i / 10 - CF_EPOCH_OFFSET_S },
+                      processes: [{ pid: 1, auxiliary: { phys_footprint: 10 } }],
+                    })),
+                  }),
+                ),
+              ),
+          }),
+      },
+    });
+  };
+
+  it('AC1: a slow vmtouch shows in the residency fields, not in the footprint fields', async () => {
+    const series = await sample('slow');
+    expect(memorySeriesSchema.parse(series)).toEqual(series);
+    expect(series.hz).toBeCloseTo(10, 1);
+    expect(series.quality?.maxGapMs).toBeCloseTo(100, 0);
+    expect(series.quality?.residentHz).toBeCloseTo(2.5, 1);
+    expect(series.quality?.residentMaxGapMs).toBeCloseTo(400, 0);
+  });
+
+  it('AC2: a run without any reading has neither field', async () => {
+    const { quality } = await sample('failing');
+    expect(quality?.residentPolls).toBe(0);
+    expect(quality).not.toHaveProperty('residentHz');
+    expect(quality).not.toHaveProperty('residentMaxGapMs');
+  });
+
+  it('AC2: counts the time before the first reading, across a failed one and to the end', () => {
+    const tick = (wallMs: number, modelResidentBytes: number | null) => ({
+      wallMs,
+      swapUsedBytes: 0,
+      compressedBytes: 0,
+      pressure: 'normal' as const,
+      modelResidentBytes,
+    });
+    const ticks = [tick(1100, 1), tick(1200, null), tick(1300, 1)];
+    expect(residencyRate(ticks, 1000, 1300)).toEqual({ residentHz: 5, residentMaxGapMs: 200 });
+    expect(residencyRate(ticks, 700, 1300)?.residentMaxGapMs).toBe(400);
+    expect(residencyRate(ticks, 1000, 1800)?.residentMaxGapMs).toBe(500);
+    expect(residencyRate([tick(1000, null)], 1000, 1100)).toBeNull();
   });
 });

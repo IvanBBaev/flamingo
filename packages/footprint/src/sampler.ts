@@ -12,7 +12,13 @@ import {
   type RunResult,
   type StartFootprint,
 } from './run.ts';
-import { buildSeries, joinSamples, type FootprintPoint, type SystemTick } from './series.ts';
+import {
+  buildSeries,
+  joinSamples,
+  residencyRate,
+  type FootprintPoint,
+  type SystemTick,
+} from './series.ts';
 
 /** vmtouch skips files above its `-m` limit; raise it far above any model file. */
 const VMTOUCH_MAX_FILE = '1024G';
@@ -266,6 +272,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     residency,
     joinSamples(polled, ticks, runStartMs),
   );
+  const lastTickMs = ticks.at(-1)?.wallMs ?? runStartMs;
   let previous = 0;
   for (const sample of series.samples) {
     const gap = sample.tMs - previous;
@@ -273,7 +280,8 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     missingIntervals += Math.max(0, Math.round(gap / intervalMs) - 1);
     previous = sample.tMs;
   }
-  maxGapMs = Math.max(maxGapMs, (ticks.at(-1)?.wallMs ?? runStartMs) - runStartMs - previous);
+  maxGapMs = Math.max(maxGapMs, lastTickMs - runStartMs - previous);
+  const runEndMs = Math.max(lastTickMs, runStartMs + (series.samples.at(-1)?.tMs ?? 0));
   const missingSamples = Math.max(
     incomplete,
     treeFailures,
@@ -289,6 +297,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
       missingSamples,
       polls: ticks.length,
       residentPolls: ticks.filter((t) => t.modelResidentBytes !== null).length,
+      ...residencyRate(ticks, runStartMs, runEndMs),
       ballastVerified,
     },
   };

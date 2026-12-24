@@ -402,6 +402,12 @@ export async function runLocked(
         combined.missingSamples += q.missingSamples;
         combined.polls += q.polls;
         combined.residentPolls += q.residentPolls;
+        if (combined.residentHz === undefined || q.residentHz === undefined)
+          delete combined.residentHz;
+        else combined.residentHz = Math.min(combined.residentHz, q.residentHz);
+        if (combined.residentMaxGapMs === undefined || q.residentMaxGapMs === undefined)
+          delete combined.residentMaxGapMs;
+        else combined.residentMaxGapMs = Math.max(combined.residentMaxGapMs, q.residentMaxGapMs);
         if (q.ballastVerified === false) combined.ballastVerified = false;
         else if (q.ballastVerified === null && combined.ballastVerified !== false)
           combined.ballastVerified = null;

@@ -488,6 +488,43 @@ it.each(['cold', 'warm'] as const)(
   },
 );
 
+it.each([
+  ['lowest rate and longest gap', { residentHz: 2.5, residentMaxGapMs: 417 }],
+  ['no value when one launch has none', {}],
+])('P0-36 AC3: combines the residency rate of cold launches (%s)', async (name, second) => {
+  const good = { residentHz: 10, residentMaxGapMs: 100 };
+  const rates = [good, second, good];
+  let launch = 0;
+  const result = await runBench(
+    {
+      flags: flags(join(dir, 'residency', name.slice(0, 2)), { workloads: ['prefill-cold-12k'] }),
+      command: ['m'],
+    },
+    collaborators({
+      openEngine: fakeOpener({ prefillRate: 1_000_000 }),
+      sampler: async (pid, options) => ({
+        ...(await fakeSampler(pid, options)),
+        quality: {
+          requestedHz: 10,
+          maxGapMs: 100,
+          missingSamples: 0,
+          polls: 2,
+          residentPolls: 2,
+          ballastVerified: null,
+          ...rates[launch++],
+        },
+      }),
+    }),
+  );
+  expect(launch).toBe(3);
+  const quality = result.records[0]?.memory.quality;
+  expect(quality?.polls).toBe(6);
+  expect({
+    residentHz: quality?.residentHz,
+    residentMaxGapMs: quality?.residentMaxGapMs,
+  }).toEqual({ residentHz: undefined, residentMaxGapMs: undefined, ...second });
+});
+
 it('stops and releases the failing second cold trial before abandoning the batch', async () => {
   const events: string[] = [];
   let trial = 0;

@@ -207,6 +207,8 @@ describe('benchmark reporting', () => {
         missingSamples: 0,
         polls: 2,
         residentPolls: 2,
+        residentHz: 10,
+        residentMaxGapMs: 100,
         ballastVerified: true,
       },
       samples: [
@@ -312,6 +314,36 @@ describe('benchmark reporting', () => {
     const report = makeReport([first, slow, decode, prefill], true);
     expect(report.k1?.[0]?.pass).toBe(false);
     expect(reportMarkdown(report)).toContain('13 FAIL (' + slow.id.slice(0, 12) + ')');
+  });
+  it('P0-36 AC4: shows the residency rate and fails K1 when readings are too far apart', () => {
+    const names = ['decode-8k', 'decode-32k', 'prefill-cold-12k'] as const;
+    const reportWith = (change: { residentHz?: number; residentMaxGapMs?: number }) => {
+      const { residentHz: _hz, residentMaxGapMs: _gap, ...quality } = good.memory.quality!;
+      return makeReport(
+        names.map((name) =>
+          buildRecord({
+            ...good,
+            memory: { ...good.memory, quality: { ...quality, ...change } },
+            workload: { ...good.workload, name },
+            cache: { ...good.cache, state: name === 'prefill-cold-12k' ? 'cold' : 'warm' },
+            results: { ...good.results, median: 110, min: 109, max: 111, perRep: [109, 110, 111] },
+          }),
+        ),
+        true,
+      );
+    };
+    const peak = (report: ReturnType<typeof makeReport>) => report.k1?.[0]?.checks.peak.pass;
+    expect(peak(reportWith({ residentHz: 5, residentMaxGapMs: 200 }))).toBe(true);
+    const slow = reportWith({ residentHz: 2.5, residentMaxGapMs: 417 });
+    expect(peak(slow)).toBe(false);
+    expect(slow.k1?.[0]?.pass).toBe(false);
+    expect(slow.valid[0]).toMatchObject({ residentHz: 2.5, residentMaxGapMs: 417 });
+    const markdown = reportMarkdown(slow);
+    expect(markdown).toContain('| Residency Hz | Longest residency gap (ms) |');
+    expect(markdown).toContain('| 2.5 | 417 |');
+    const unknown = reportWith({});
+    expect(peak(unknown)).toBe(false);
+    expect(reportMarkdown(unknown)).toContain('| 100.0 | ? | ? |');
   });
   it('P0-30 AC5: round-trips the version check, reports it and keeps out-of-range rows out of K1', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'memfit-version-check-'));

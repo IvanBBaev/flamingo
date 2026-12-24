@@ -60,6 +60,11 @@ Each record keeps every sample and says how good the sampling was: the achieved 
 longest gap between two samples, the number of missing samples, and whether there was a
 sample before the engine reported ready.
 
+`vmtouch` reads the whole page map of the model file, so it gets slower as the file grows and
+can fall behind the footprint samples. The record therefore gives its own rate and longest gap
+for the residency readings. Between two of them a short peak of the model's pages can be
+missed. `memfit report --k1` accepts a peak only when neither gap is above 200 ms.
+
 When a tool is missing, memfit falls back and labels the row, so that rows from different
 tools are never mixed up:
 

@@ -75,6 +75,8 @@ type MemorySeries = {
     missingSamples: number;          // polls that gave no sample
     polls: number;
     residentPolls: number;           // polls that gave a residency reading
+    residentHz?: number;             // residency readings per second; absent without a reading
+    residentMaxGapMs?: number;       // longest time without one, run start and end included
     ballastVerified: boolean | null; // the wired ballast stayed wired; null without a ballast
   };
 };
@@ -82,8 +84,12 @@ type MemorySeries = {
 
 A reading that failed is `null`, never `0`. A sample with a `null` system reading makes the
 run INVALID. The K1 report takes its memory verdict only from rows where `hz` is at least
-10, `maxGapMs` is at most 200, `missingSamples` is 0, `startupCovered` is true and every poll
-gave a residency reading.
+10, `maxGapMs` and `residentMaxGapMs` are at most 200, `missingSamples` is 0,
+`startupCovered` is true and every poll gave a residency reading.
+
+`hz` and `maxGapMs` describe the footprint samples. Each of them carries the latest earlier
+residency reading, so only `residentHz` and `residentMaxGapMs` show how old that reading can
+be.
 
 ### 3.2 `Recipe`
 
