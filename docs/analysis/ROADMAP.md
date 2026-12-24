@@ -1093,6 +1093,7 @@ fixtures for the implementation checks.
 | P0-33 | Data contracts document in step with the v0 schemas | done | P0-32 |
 | P0-34 | No home path anywhere in a record | done | P0-33 |
 | P0-35 | Model directories and linked models | done | P0-34 |
+| P0-36 | Residency sampling rate in the record | open | P0-35 |
 
 ### Round 2 (owner decision 2026-12-23)
 
@@ -1245,7 +1246,7 @@ FakeEngine only, no real engine and no model file.
 
 ### Round 3 (2026-12-24)
 
-Two items found while preparing X1 and K1. Same rules as round 2.
+Items found while preparing X1 and K1. Same rules as round 2.
 
 ### P0-34 — No home path anywhere in a record
 
@@ -1295,3 +1296,34 @@ Two items found while preparing X1 and K1. Same rules as round 2.
   4. The residency calls of the cache phase and of the sampler pass `-f`. Where `vmtouch`
      is installed, a test measures a linked file and a directory with the real tool.
 - **Stop if:** an engine needs a model value that is neither a file nor a directory.
+
+### P0-36 — Residency sampling rate in the record
+
+**Feature:** F01 · **Wave:** P0 · **Deps:** P0-35
+
+`hz` and `maxGapMs` describe the footprint samples only. Every footprint sample takes the
+latest earlier `vmtouch` value, so a slow `vmtouch` goes unnoticed: one pass over a sparse
+22 GiB file took about 0.4 s, which gives 2 to 3 readings per second next to an `hz` of 10.
+
+- **Owns:** `packages/contracts/src/memory.ts`; `packages/footprint/{src,test}/**`;
+  `packages/bench/src/{record,runner}/**`; `docs/method.md`;
+  `docs/architecture/data-contracts.md`.
+- **Reads:** `docs/architecture/adr/0002-memory-metric.md`; `packages/contracts/test/docs.test.ts`.
+- **Build:**
+  - `quality` gains `residentHz`, the rate of successful residency readings, and
+    `residentMaxGapMs`, the longest time without one, run start and end included. Both are
+    left out when there was no reading, and in older records.
+  - A record made of several launches keeps the lowest rate and the longest gap. If one
+    launch has no value, the record has none.
+  - The report shows both. The K1 memory verdict also needs `residentMaxGapMs` of at most
+    200, the limit that already holds for the footprint samples.
+- **AC:**
+  1. A sampler run with a `vmtouch` that takes 400 ms records about 2.5 readings per second
+     and a gap of at least 400 ms, while `hz` and `maxGapMs` stay at the footprint values.
+  2. A failed reading lengthens the gap; a run without any reading has neither field.
+  3. A record of several cold launches has the lowest rate and the longest gap.
+  4. `report --k1` fails the memory check when the gap is above 200 ms or missing, and the
+     table shows both values.
+- **Out of scope:** a cheaper way to read the residency of a large file. It depends on what
+  X1 measures with the real model.
+- **Stop if:** the fields need a change in a frozen contract.
