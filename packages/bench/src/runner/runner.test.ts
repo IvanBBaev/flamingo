@@ -25,6 +25,10 @@ import {
   type OpenEngine,
 } from './index.ts';
 
+// Several whole runs in one test. A timeout given here replaces the load-aware one of
+// vitest.config.ts, so it widens on a loaded host in the same way.
+const RUN_TIMEOUT_MS = (loadavg()[0] ?? 0) > availableParallelism() ? 180_000 : 30_000;
+
 /** HostReport as in data-contracts §3.5. */
 const HOST: HostReport = {
   schema: 'memfit.host-report/0',
@@ -182,37 +186,41 @@ describe('runner', () => {
     },
   );
 
-  it('AC2: identical inputs share a configuration across independent executions', async () => {
-    const stepClock = (): (() => number) => {
-      let t = 0;
-      return () => (t += 1);
-    };
-    const once = async (createdAt: string) =>
-      runBench(
-        {
-          flags: flags(join(dir, 'ac2'), { workloads: ['sustained', 'prefill-cold-12k'] }),
-          command: ['memfit', 'bench'],
-        },
-        collaborators({
-          openEngine: fakeOpener({ decodeRate: 20_000, prefillRate: 1_000_000 }),
-          now: stepClock(),
-          timestamp: () => createdAt,
-          // Free memory and load are inputs of the record; identical runs see identical values.
-          freeMemory: () => 8 * 2 ** 30,
-          loadAvg1: () => 1.25,
-        }),
+  it(
+    'AC2: identical inputs share a configuration across independent executions',
+    async () => {
+      const stepClock = (): (() => number) => {
+        let t = 0;
+        return () => (t += 1);
+      };
+      const once = async (createdAt: string) =>
+        runBench(
+          {
+            flags: flags(join(dir, 'ac2'), { workloads: ['sustained', 'prefill-cold-12k'] }),
+            command: ['memfit', 'bench'],
+          },
+          collaborators({
+            openEngine: fakeOpener({ decodeRate: 20_000, prefillRate: 1_000_000 }),
+            now: stepClock(),
+            timestamp: () => createdAt,
+            // Free memory and load are inputs of the record; identical runs see identical values.
+            freeMemory: () => 8 * 2 ** 30,
+            loadAvg1: () => 1.25,
+          }),
+        );
+      const a = await once('2026-12-01T10:00:00.000Z');
+      const b = await once('2026-12-02T12:00:00.000Z');
+      expect(b.records.map((r) => r.configuration?.id)).toEqual(
+        a.records.map((r) => r.configuration?.id),
       );
-    const a = await once('2026-12-01T10:00:00.000Z');
-    const b = await once('2026-12-02T12:00:00.000Z');
-    expect(b.records.map((r) => r.configuration?.id)).toEqual(
-      a.records.map((r) => r.configuration?.id),
-    );
-    expect(b.records[0]?.executionId).not.toBe(a.records[0]?.executionId);
-    expect(b.records[0]?.id).not.toBe(a.records[0]?.id);
-    for (const [i, record] of b.records.entries()) {
-      expect(record.hash).not.toBe(a.records[i]?.hash);
-    }
-  }, 30_000);
+      expect(b.records[0]?.executionId).not.toBe(a.records[0]?.executionId);
+      expect(b.records[0]?.id).not.toBe(a.records[0]?.id);
+      for (const [i, record] of b.records.entries()) {
+        expect(record.hash).not.toBe(a.records[i]?.hash);
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
 
   it('AC3: calls the phases in order and records that they did not run', async () => {
     const calls: string[] = [];
@@ -302,7 +310,8 @@ describe('runner', () => {
         'parity: not run',
         'enforcement: 12 GB requested, not applied',
       ],
-      inRun: { thermalWorst: 'nominal', thermalSamples: 1 },
+      // Read at an interval, so a slow host takes more than one; evidence.test.ts counts them.
+      inRun: { thermalWorst: 'nominal', thermalSamples: expect.any(Number) as number },
       preflight: {
         settleMs: 0,
         acPower: true,
@@ -312,12 +321,44 @@ describe('runner', () => {
         loadAvg1: expect.any(Number) as number,
       },
     });
+    expect(record?.validity.inRun?.thermalSamples).toBeGreaterThanOrEqual(1);
     expect(record?.cache).toEqual({ state: 'warm', residencyBeforePct: null, method: 'none' });
     expect(record?.enforcement).toMatchObject({ mode: 'unenforced' });
     expect(record?.parity).toBeUndefined();
     expect(record?.labels).toEqual(['unenforced', 'phase0']);
     expect(record?.memory.startupCovered).toBe(true);
     expect(record?.memory.peakCp6Bytes).toBe(1016);
+  });
+
+  it('P0-34 AC1, AC2: the record names no home path, the phases get the absolute ones', async () => {
+    const tools = {
+      footprint: true,
+      vmtouch: join(dir, 'bin', 'vmtouch'),
+      llamaServer: join(dir, 'bin', 'llama-server'),
+    };
+    const engines = [{ recipeId: 'fake', version: '1.0.0', path: join(dir, 'bin', 'fake') }];
+    const seen: (string | null)[] = [];
+    const out = join(dir, 'p0-34');
+    const run = await runBench(
+      { flags: flags(out, { workloads: ['sustained'], reps: 1 }), command: ['memfit', model] },
+      collaborators({
+        openEngine: fakeOpener({ decodeRate: 100_000, prefillRate: 1_000_000 }),
+        probeHost: () => Promise.resolve({ ...HOST, tools, engines }),
+        cache: (context) => {
+          seen.push(context.host.tools.vmtouch);
+          return Promise.resolve({ status: 'not-run', reason: `cache: ${tools.vmtouch} failed` });
+        },
+        parity: notRunParity,
+      }),
+    );
+    expect(seen).toEqual([tools.vmtouch]);
+    const text = await readFile(run.paths[0] ?? '', 'utf8');
+    expect(text).not.toContain(dir);
+    const record = benchRecordSchema.parse(JSON.parse(text));
+    expect(record.host.tools.vmtouch).toBe('~/bin/vmtouch');
+    expect(record.host.tools.llamaServer).toBe('~/bin/llama-server');
+    expect(record.host.engines[0]?.path).toBe('~/bin/fake');
+    expect(record.validity.reasons).toContain('cache: ~/bin/vmtouch failed');
   });
 
   it('skips workloads that do not fit the context and stops the engine on failure', async () => {
@@ -515,110 +556,118 @@ describe('P0-31: orphaned ballast', () => {
     );
   }
 
-  it("AC3: the next run ends a crashed bench's stand-in ballast and removes its file", async () => {
-    const home = await mkdtemp(join(tmpdir(), 'memfit-orphan-'));
-    const runDir = join(home, 'run');
-    const child = spawn(
-      process.execPath,
-      ['--disable-warning=ExperimentalWarning', FIXTURE, runDir],
-      {
-        stdio: ['ignore', 'pipe', 'inherit'],
-      },
-    );
-    let standIn: number | undefined;
-    try {
-      const placed = await new Promise<{ pid: number; filler: string }>((resolve, reject) => {
-        let stdout = '';
-        child.once('error', reject);
-        child.once('exit', () => reject(new Error('the fixture exited early')));
-        child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-          stdout += chunk;
-          const line = stdout.split('\n')[0];
-          if (stdout.includes('\n') && line !== undefined) resolve(JSON.parse(line));
-        });
-      });
-      standIn = placed.pid;
-      const killed = new Promise((resolve) => child.once('exit', resolve));
-      child.kill('SIGKILL');
-      await killed;
-      expect(alive(placed.pid)).toBe(true);
-      expect(await exists(placed.filler)).toBe(true);
-
-      const warnings: string[] = [];
-      const run = await runBench(
-        { flags: flags(join(home, 'out'), { workloads: ['sustained'] }), command: ['m'] },
-        collaborators({
-          openEngine: fakeOpener({ decodeRate: 20_000, prefillRate: 1_000_000 }),
-          lockPath: join(home, 'bench.lock'),
-          warn: (message) => warnings.push(message),
-        }),
-      );
-      expect(run.records).toHaveLength(1);
-      expect(await exists(placed.filler)).toBe(false);
-      expect(alive(placed.pid)).toBe(false);
-      expect(warnings).toContainEqual(
-        expect.stringMatching(
-          new RegExp(`^removed 1 orphaned ballast file .*ended its process PID ${placed.pid}$`),
-        ),
-      );
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      if (standIn !== undefined && alive(standIn)) process.kill(standIn, 'SIGKILL');
-      await rm(home, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("AC4: sweeps once before the first pre-flight and never touches the run's own ballast", async () => {
-    const home = await mkdtemp(join(tmpdir(), 'memfit-own-'));
-    const runDir = join(home, 'run');
-    const orphan = join(runDir, 'ballast-999999-1.gguf');
-    const own = join(runDir, `ballast-${process.pid}-1.gguf`);
-    await mkdir(runDir, { recursive: true });
-    await writeFile(orphan, 'orphan');
-    const events: string[] = [];
-    try {
-      const run = await runBench(
+  it(
+    "AC3: the next run ends a crashed bench's stand-in ballast and removes its file",
+    async () => {
+      const home = await mkdtemp(join(tmpdir(), 'memfit-orphan-'));
+      const runDir = join(home, 'run');
+      const child = spawn(
+        process.execPath,
+        ['--disable-warning=ExperimentalWarning', FIXTURE, runDir],
         {
-          flags: flags(join(home, 'out'), { workloads: ['sustained', 'decode-8k'] }),
-          command: ['m'],
+          stdio: ['ignore', 'pipe', 'inherit'],
         },
-        collaborators({
-          openEngine: fakeOpener({ decodeRate: 20_000, prefillRate: 1_000_000 }),
-          lockPath: join(home, 'bench.lock'),
-          sweepBallast: async (dir, warn) => {
-            events.push(`sweep ${dir === runDir}`);
-            return sweepOrphanedBallast(dir, {
-              ...realSweepTools({ warn }),
-              listProcesses: async () => [],
-              kill: () => {
-                throw new Error('unexpected signal');
-              },
-            });
-          },
-          validity: async () => {
-            events.push('pre-flight');
-            return { status: 'not-run', reason: 'validity: not run' };
-          },
-          cache: async (context) => {
-            events.push(`cache ${context.workload} orphan ${await exists(orphan)}`);
-            // The run's own ballast is placed now, after the sweep, and kept until the run ends.
-            if (!(await exists(own))) await writeFile(own, 'own');
-            return { status: 'not-run', reason: 'cache: not run' };
-          },
-        }),
       );
-      expect(run.records).toHaveLength(2);
-      expect(events).toEqual([
-        'sweep true',
-        'pre-flight',
-        'cache sustained orphan false',
-        'pre-flight',
-        'cache decode-8k orphan false',
-      ]);
-      expect(await exists(own)).toBe(true);
-      expect(await readdir(runDir)).toEqual([`ballast-${process.pid}-1.gguf`]);
-    } finally {
-      await rm(home, { recursive: true, force: true });
-    }
-  }, 30_000);
+      let standIn: number | undefined;
+      try {
+        const placed = await new Promise<{ pid: number; filler: string }>((resolve, reject) => {
+          let stdout = '';
+          child.once('error', reject);
+          child.once('exit', () => reject(new Error('the fixture exited early')));
+          child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+            stdout += chunk;
+            const line = stdout.split('\n')[0];
+            if (stdout.includes('\n') && line !== undefined) resolve(JSON.parse(line));
+          });
+        });
+        standIn = placed.pid;
+        const killed = new Promise((resolve) => child.once('exit', resolve));
+        child.kill('SIGKILL');
+        await killed;
+        expect(alive(placed.pid)).toBe(true);
+        expect(await exists(placed.filler)).toBe(true);
+
+        const warnings: string[] = [];
+        const run = await runBench(
+          { flags: flags(join(home, 'out'), { workloads: ['sustained'] }), command: ['m'] },
+          collaborators({
+            openEngine: fakeOpener({ decodeRate: 20_000, prefillRate: 1_000_000 }),
+            lockPath: join(home, 'bench.lock'),
+            warn: (message) => warnings.push(message),
+          }),
+        );
+        expect(run.records).toHaveLength(1);
+        expect(await exists(placed.filler)).toBe(false);
+        expect(alive(placed.pid)).toBe(false);
+        expect(warnings).toContainEqual(
+          expect.stringMatching(
+            new RegExp(`^removed 1 orphaned ballast file .*ended its process PID ${placed.pid}$`),
+          ),
+        );
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        if (standIn !== undefined && alive(standIn)) process.kill(standIn, 'SIGKILL');
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
+    "AC4: sweeps once before the first pre-flight and never touches the run's own ballast",
+    async () => {
+      const home = await mkdtemp(join(tmpdir(), 'memfit-own-'));
+      const runDir = join(home, 'run');
+      const orphan = join(runDir, 'ballast-999999-1.gguf');
+      const own = join(runDir, `ballast-${process.pid}-1.gguf`);
+      await mkdir(runDir, { recursive: true });
+      await writeFile(orphan, 'orphan');
+      const events: string[] = [];
+      try {
+        const run = await runBench(
+          {
+            flags: flags(join(home, 'out'), { workloads: ['sustained', 'decode-8k'] }),
+            command: ['m'],
+          },
+          collaborators({
+            openEngine: fakeOpener({ decodeRate: 20_000, prefillRate: 1_000_000 }),
+            lockPath: join(home, 'bench.lock'),
+            sweepBallast: async (dir, warn) => {
+              events.push(`sweep ${dir === runDir}`);
+              return sweepOrphanedBallast(dir, {
+                ...realSweepTools({ warn }),
+                listProcesses: async () => [],
+                kill: () => {
+                  throw new Error('unexpected signal');
+                },
+              });
+            },
+            validity: async () => {
+              events.push('pre-flight');
+              return { status: 'not-run', reason: 'validity: not run' };
+            },
+            cache: async (context) => {
+              events.push(`cache ${context.workload} orphan ${await exists(orphan)}`);
+              // The run's own ballast is placed now, after the sweep, and kept until the run ends.
+              if (!(await exists(own))) await writeFile(own, 'own');
+              return { status: 'not-run', reason: 'cache: not run' };
+            },
+          }),
+        );
+        expect(run.records).toHaveLength(2);
+        expect(events).toEqual([
+          'sweep true',
+          'pre-flight',
+          'cache sustained orphan false',
+          'pre-flight',
+          'cache decode-8k orphan false',
+        ]);
+        expect(await exists(own)).toBe(true);
+        expect(await readdir(runDir)).toEqual([`ballast-${process.pid}-1.gguf`]);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
 });

@@ -98,11 +98,10 @@ documentation if that matters to you.
 | `~/.memfit/logs/net.jsonl` | The call log |
 | `~/.memfit/models/` (or the `--dir` of `pull`, `import` and `models`) | The model files `pull` downloaded, one directory per model, and the links `import` made. An unfinished download is in `.partial/`, next to a small file with its URL, expected SHA-256, size and the server's entity tag, and, while a pull runs, a lock file with its process id |
 
-- A record has no host name and no serial number. Paths under your home directory are
-  written with `~` in the command and in the engine's arguments.
-- The host report holds the paths of `vmtouch` and `llama-server` as they were found on
-  your `PATH`, unchanged. If one of them is installed under your home directory, that path
-  contains your user name. Look at `host.tools` before you share a record.
+- A record has no host name and no serial number. Your home directory is written as `~` in
+  every field of a record, the paths of `vmtouch`, `llama-server` and the engines included.
+  Records written before 2026-12-24 can still hold the full path of a tool: look
+  at `host.tools` before you share one.
 - `memfit import --from ollama|lmstudio|hf` reads the model directory of that tool, and only
   when you run it. It looks for GGUF files, reads their headers, and puts a symbolic link
   into the models directory. It copies nothing, changes nothing in the other tool's

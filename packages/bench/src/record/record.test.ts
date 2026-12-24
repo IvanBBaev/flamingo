@@ -23,6 +23,7 @@ import {
   invalidValidity,
   parseQuant,
   redactHome,
+  redactHomeDeep,
   writeRecord,
   type RecordInput,
 } from './index.ts';
@@ -101,6 +102,20 @@ describe('record', () => {
     expect(redactHome('/Users/a/models/m.gguf', '/Users/a')).toBe('~/models/m.gguf');
     expect(redactHome('--model=/Users/a/m', '/Users/a')).toBe('--model=~/m');
     expect(redactHome('/x', '/')).toBe('/x');
+    expect(redactHome('/Users/a', '/Users/a')).toBe('~');
+    expect(redactHome('PATH=/Users/a/bin:/Users/a', '/Users/a')).toBe('PATH=~/bin:~');
+  });
+
+  it('P0-34 AC3: a directory that only starts with the home path is not changed', () => {
+    for (const path of ['/Users/ab/m', '/Users/a-b/m', '/Users/a_b', '/Users/a1', '/Users/aя'])
+      expect(redactHome(path, '/Users/a')).toBe(path);
+    expect(redactHome('/Users/ab /Users/a/m', '/Users/a')).toBe('/Users/ab ~/m');
+  });
+
+  it('P0-34: redacts every string of a JSON value and changes nothing else', () => {
+    const value = { a: ['/h/x', 1, null, { b: '/h' }], c: true, d: undefined };
+    expect(redactHomeDeep(value, '/h')).toEqual({ a: ['~/x', 1, null, { b: '~' }], c: true });
+    expect(value.a[0]).toBe('/h/x');
   });
 
   it('derives labels in contract order', () => {

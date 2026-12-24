@@ -36,8 +36,10 @@ import {
   describeModel,
   invalidValidity,
   redactHome,
+  redactHomeDeep,
   writeRecord,
   type ModelInfo,
+  type RecordInput,
 } from '../record/index.ts';
 import { monitorThermal, severity, settle, waitForPoll } from './evidence.ts';
 import { probeHost, probeThermal } from '@memfit/host-probe';
@@ -227,7 +229,6 @@ export async function runLocked(
   const model = await c.describeModel(modelPath);
   const session = await c.openEngine(resolve(flags.recipe));
 
-  const command = options.command.map((arg) => redactHome(arg, c.home));
   const capMib = engineCap(flags);
 
   const selected = flags.workloads ?? WORKLOAD_NAMES;
@@ -499,17 +500,18 @@ export async function runLocked(
     const parityReport: ParityReport | undefined =
       parity?.status === 'done' ? parity.report : undefined;
 
-    const record = buildRecord({
+    // Redacted here and not earlier: the phases above need the absolute tool paths.
+    const input: RecordInput = {
       executionId: randomUUID(),
       configuration: configuration(flags, session, host, model.sha256, name),
       createdAt: c.timestamp(),
-      command: [...command],
+      command: [...options.command],
       host,
       engine: {
         recipeId: session.recipeId,
         version: session.version ?? 'unknown',
         ...(session.versionCheck === undefined ? {} : { versionCheck: session.versionCheck }),
-        argv: engine.argv.map((arg) => redactHome(arg, c.home)),
+        argv: [...engine.argv],
       },
       model,
       workload: {
@@ -543,7 +545,8 @@ export async function runLocked(
       timing,
       validity: { ...validityReport, inRun },
       labels: deriveLabels(cacheReport.enforcement, memory),
-    });
+    };
+    const record = buildRecord(redactHomeDeep(input, c.home));
     records.push(record);
     const onSealed =
       record.validity.status === 'valid' && parity?.status === 'done' ? parity.onSealed : undefined;

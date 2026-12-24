@@ -60,10 +60,28 @@ export function invalidValidity(reasons: readonly string[], preflight: Preflight
   };
 }
 
-/** Replaces the home directory with `~` so records carry no user name. */
+/**
+ * Replaces the home directory with `~` so records carry no user name. Only the whole
+ * directory name counts: `/Users/ab` is not under `/Users/a`.
+ */
 export function redactHome(value: string, home: string): string {
   if (home === '' || home === '/') return value;
-  return value.split(home).join('~');
+  const [first = '', ...rest] = value.split(home);
+  return rest.reduce(
+    (text, part) => text + (/^[\p{L}\p{N}_-]/u.test(part) ? home : '~') + part,
+    first,
+  );
+}
+
+/** `redactHome` on every string inside a JSON value; the input is not changed. */
+export function redactHomeDeep<T>(value: T, home: string): T;
+export function redactHomeDeep(value: unknown, home: string): unknown {
+  if (typeof value === 'string') return redactHome(value, home);
+  if (Array.isArray(value)) return value.map((item: unknown) => redactHomeDeep(item, home));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, redactHomeDeep<unknown>(item, home)]),
+  );
 }
 
 export type ModelInfo = BenchRecord['model'];
