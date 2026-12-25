@@ -1094,7 +1094,7 @@ fixtures for the implementation checks.
 | P0-34 | No home path anywhere in a record | done | P0-33 |
 | P0-35 | Model directories and linked models | done | P0-34 |
 | P0-36 | Residency sampling rate in the record | done | P0-35 |
-| P0-37 | Hold the memory cap for another program | open | P0-36 |
+| P0-37 | Hold the memory cap for another program | done | P0-36 |
 
 ### Round 2 (owner decision 2026-12-23)
 
