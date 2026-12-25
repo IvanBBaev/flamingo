@@ -54,7 +54,7 @@
 | W1-03 | `doctor` (F08) | mvp-features F08 | `open` | 3 | W0-01b |
 | W1-04 | `gguf-meta` reader (F12) | mvp-features F12 | `done` | 6 | W0-01a |
 | W1-05 | `plan --mem N` (F13) | mvp-features F13 | `open` | 10 | W1-04, W1-10 |
-| W1-06 | Gateway (F19 part 1) | mvp-features F19 | `open` | 8 | W0-01c |
+| W1-06 | Gateway (F19 part 1) | mvp-features F19 | `done` | 8 | W0-01c |
 | W1-07 | `net` module and privacy baseline (F16) | mvp-features F16 | `done` | 3 | W0-01a |
 | W1-08 | Catalogue and verified pull (F14) | mvp-features F14 | `done` | 8 | W1-07 |
 | W1-09 | Model store and import (F15) | mvp-features F15 | `done` | 6 | W1-08 |
