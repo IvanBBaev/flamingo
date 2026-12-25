@@ -7,6 +7,10 @@
 //   node research/k2-eval/src/cli.ts report --dir <results> --verdict A-8GB:B-8GB \
 //     [--verdict A-12GB:B-12GB] [--segment A-16GB:C-16GB] [--title text]
 //
+// `--budget` only labels the arm. The cap comes from `memfit hold --enforced <GB>`: start it in
+// another terminal, wait until it says the cap is held, then start the engine, then `run`. Stop
+// the engine before the hold.
+//
 // `run` resumes from `<dir>/<label>.jsonl`; Ctrl-C stops after the current task.
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

@@ -43,7 +43,7 @@ export function measurementExit(
  * A refusal, not a failed run: another bench holds bench.lock (ADR 0002 §6), or an orphaned
  * ballast process could not be ended (P0-31). Everything else is an execution error.
  */
-function refusalExit(error: unknown): ExitCode {
+export function refusalExit(error: unknown): ExitCode {
   return error instanceof BenchLockBusyError || error instanceof BallastSweepError
     ? EXIT.usage
     : EXIT.failure;
@@ -97,6 +97,15 @@ function positiveInteger(flag: string, raw: string | undefined, fallback: number
   const value = Number(raw);
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1) {
     throw new BenchUsageError(`--${flag} must be a positive integer, got '${raw}'`);
+  }
+  return value;
+}
+
+/** Parses the GB value of `--enforced`; throws `BenchUsageError` unless it is positive. */
+export function parseEnforcedGb(raw: string): number {
+  const value = Number(raw);
+  if (!/^\d+(?:\.\d+)?$/.test(raw) || !(value > 0)) {
+    throw new BenchUsageError(`--enforced must be a positive number of GB, got '${raw}'`);
   }
   return value;
 }
@@ -171,13 +180,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     throw new BenchUsageError(`--cache must be one of ${CACHE_STATES.join(', ')}, got '${cache}'`);
   }
   const enforcedRaw = text('enforced');
-  let enforcedGb: number | undefined;
-  if (enforcedRaw !== undefined) {
-    enforcedGb = Number(enforcedRaw);
-    if (!/^\d+(?:\.\d+)?$/.test(enforcedRaw) || !(enforcedGb > 0)) {
-      throw new BenchUsageError(`--enforced must be a positive number of GB, got '${enforcedRaw}'`);
-    }
-  }
+  const enforcedGb = enforcedRaw === undefined ? undefined : parseEnforcedGb(enforcedRaw);
   return {
     ...(values['dry-run'] ? { dryRun: true, json: values['json'] === true } : {}),
     recipe,

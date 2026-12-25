@@ -92,8 +92,8 @@ documentation if that matters to you.
 | Where | What |
 |---|---|
 | The `--out` directory of `bench` (for example `results/local/`) | One record per run: the host report (chip, core counts, memory, macOS version, power and thermal state, the paths of `vmtouch` and `llama-server`), the engine and its arguments, the model file's name, size and SHA-256, the measurements and the memory samples |
-| `~/.memfit/bench.lock` | The process id and start time of the running `bench` |
-| `~/.memfit/run/` | Filler files of the memory ballast, removed when the run ends |
+| `~/.memfit/bench.lock` | The process id and start time of the running `bench` or `hold` |
+| `~/.memfit/run/` | Filler files of the memory ballast, removed when the run or the `hold` ends |
 | `~/.memfit/parity/` | The reference output of an engine for memfit's fixed parity prompts |
 | `~/.memfit/logs/net.jsonl` | The call log |
 | `~/.memfit/models/` (or the `--dir` of `pull`, `import` and `models`) | The model files `pull` downloaded, one directory per model, and the links `import` made. An unfinished download is in `.partial/`, next to a small file with its URL, expected SHA-256, size and the server's entity tag, and, while a pull runs, a lock file with its process id |

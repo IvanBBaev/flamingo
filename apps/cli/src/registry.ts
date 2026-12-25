@@ -2,6 +2,7 @@ import type { Command } from './command.ts';
 import { benchCommand } from './commands/bench.ts';
 import { connectCommand } from './commands/connect.ts';
 import { doctorCommand } from './commands/doctor.ts';
+import { holdCommand } from './commands/hold.ts';
 import { importCommand } from './commands/import.ts';
 import { modelsCommand } from './commands/models.ts';
 import { planCommand } from './commands/plan.ts';
@@ -13,6 +14,7 @@ import { serveCommand } from './commands/serve.ts';
 export const commands: readonly Command[] = [
   doctorCommand,
   benchCommand,
+  holdCommand,
   planCommand,
   pullCommand,
   modelsCommand,

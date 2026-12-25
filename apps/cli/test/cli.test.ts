@@ -17,6 +17,7 @@ describe('memfit cli', () => {
       'bench',
       'connect',
       'doctor',
+      'hold',
       'import',
       'models',
       'plan',

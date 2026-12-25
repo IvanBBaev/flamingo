@@ -84,7 +84,10 @@ happened:
 - **`enforced`:** `bench --enforced N` first fills memory with a **ballast**, a wired
   allocation that cannot be paged out, sized so that only N GB stay free for the engine and
   the model file. The record carries the cap, the ballast size and whether the ballast was
-  seen as wired.
+  seen as wired. For a program memfit does not start, `memfit hold --enforced N` places the
+  same ballast and keeps it until Ctrl-C. Start the program only after `hold` says the cap
+  is held: memory in use before that counts as already taken, not as part of the N GB. `hold`
+  refuses when it cannot enforce the cap, and exits 1 if the ballast is lost on the way.
 - **`unenforced`:** no ballast. The record says how much memory was free when the run
   started. The engine could have used more than any figure quoted next to it.
 - **`simulated-16GB`:** an enforced run on a Mac with more memory that stands in for a

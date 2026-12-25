@@ -63,6 +63,8 @@ export type BallastRequest = {
 };
 
 export type PlacedBallast = {
+  /** The process that holds the ballast; present only when a ballast is in place. */
+  readonly pid?: number;
   readonly minimumWiredBytes?: number;
   readonly enforcement: EnforcementReport;
   /** Stops the ballast and removes its filler; present only when a ballast is in place. */
@@ -251,6 +253,7 @@ async function place(
             return done;
           };
           return {
+            pid: running.pid,
             enforcement: {
               mode: 'enforced',
               capBytes: p.capBytes,
