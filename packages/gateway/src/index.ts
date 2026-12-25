@@ -1,12 +1,23 @@
-// Skeleton (P0-01). W1-06 replaces these stubs.
-import { notImplemented, type GatewayConfig } from '@memfit/contracts';
-
-export type GatewayHandle = {
-  readonly url: string;
-  close(): Promise<void>;
-};
-
-/** Starts the loopback listener with auth and allow-lists. */
-export function startGateway(_config: GatewayConfig): Promise<GatewayHandle> {
-  return notImplemented('gateway.startGateway');
-}
+export {
+  DEFAULT_GATEWAY_CONFIG,
+  defaultConfigPath,
+  loadGatewayConfig,
+  parseGatewayConfig,
+} from './config.ts';
+export { GatewayError, type GatewayErrorCode } from './errors.ts';
+export {
+  GATEWAY_HOST,
+  startGateway,
+  type EngineAddress,
+  type GatewayHandle,
+  type GatewayOptions,
+} from './gateway.ts';
+export { createRunDir, defaultRunRoot, type RunDir } from './paths.ts';
+export {
+  defaultTokenPath,
+  loadOrCreateToken,
+  type GatewayToken,
+  type SecurityResult,
+  type SecurityRunner,
+  type TokenStoreOptions,
+} from './token.ts';
