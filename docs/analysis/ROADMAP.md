@@ -1094,6 +1094,7 @@ fixtures for the implementation checks.
 | P0-34 | No home path anywhere in a record | done | P0-33 |
 | P0-35 | Model directories and linked models | done | P0-34 |
 | P0-36 | Residency sampling rate in the record | done | P0-35 |
+| P0-37 | Hold the memory cap for another program | open | P0-36 |
 
 ### Round 2 (owner decision 2026-12-23)
 
@@ -1327,3 +1328,37 @@ latest earlier `vmtouch` value, so a slow `vmtouch` goes unnoticed: one pass ove
 - **Out of scope:** a cheaper way to read the residency of a large file. It depends on what
   X1 measures with the real model.
 - **Stop if:** the fields need a change in a frozen contract.
+
+### P0-37 — Hold the memory cap for another program
+
+**Feature:** F04, X4 · **Wave:** P0 · **Deps:** P0-36
+
+Only `bench --enforced N` can place the ballast, and it starts the engine itself. K2 (P0-13)
+asks an engine that the caller started, and its `--budget` is only a label, so an "8 GB" arm
+would run with all the memory of the Mac.
+
+- **Owns:** `packages/bench/src/hold/**`; `packages/bench/src/index.ts`;
+  `packages/bench/src/phases/cache/**`; `apps/cli/src/commands/{hold,bench}.ts`;
+  `apps/cli/src/commands/hold.test.ts`; `apps/cli/test/cli.test.ts`; the header comment of
+  `research/k2-eval/src/cli.ts`; `docs/method.md`; `docs/privacy.md`. One-time exception for
+  the hot file `apps/cli/src/registry.ts` (owner, 2026-12-25): one import and one entry.
+- **Reads:** `docs/architecture/adr/0002-memory-metric.md`; `packages/bench/src/{lock,runner}/**`.
+- **Build:** `memfit hold --enforced <GB> [--wait]`:
+  - Takes `bench.lock`, sweeps orphaned ballast, places the ballast with the code `bench`
+    uses, says that the engine can be started now, and holds until Ctrl-C, SIGTERM or SIGHUP.
+    Then it stops the ballast, removes the filler and only after that frees the lock.
+  - Refuses instead of going on when the cap is not enforced, when the ballast is not
+    verified as wired, or when no more than the cap is free already.
+  - Checks the ballast while it holds. If its process ends or the wired memory drops, it says
+    that measurements since the last good check do not count, and exits 1.
+- **AC:**
+  1. With the ballast in place the command reports it, keeps the lock, and on an interrupt
+     releases the ballast before the lock and exits 0.
+  2. Unenforced, not verified and nothing to hold each exit 1 with the reason, and leave no
+     ballast and no lock.
+  3. A ballast that is lost while held exits 1 and names the time of the last good check.
+  4. A busy lock or an orphan that cannot be ended exits 2; a wrong flag exits 2 with the usage.
+  5. A real process that holds a tiny ballast (FakeEngine) leaves no child, no filler and no
+     lock after SIGINT and after SIGHUP.
+- **Out of scope:** starting the engine; a real ballast or model run; the K2 run itself.
+- **Stop if:** the hold needs root or a change in a frozen contract.
