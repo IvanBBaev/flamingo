@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import * as contracts from '../src/index.ts';
 
-// Every contract frozen at v1 has a document it accepts and one it rejects (W0-01a). The
+// Every contract frozen at v1 has a document it accepts and one it rejects (W0-01a, W0-01c). The
 // invalid fixture differs from the valid one in exactly the place named here.
 const FROZEN: readonly { name: string; schema: z.ZodType; invalidAt: string }[] = [
   { name: 'gguf-summary', schema: contracts.ggufSummarySchema, invalidAt: 'experts.usedPerToken' },
@@ -11,6 +11,7 @@ const FROZEN: readonly { name: string; schema: z.ZodType; invalidAt: string }[] 
   { name: 'net-call', schema: contracts.netCallSchema, invalidAt: 'path' },
   { name: 'catalogue-entry', schema: contracts.catalogueEntrySchema, invalidAt: 'source.revision' },
   { name: 'catalogue', schema: contracts.catalogueSchema, invalidAt: 'models' },
+  { name: 'gateway-config', schema: contracts.gatewayConfigSchema, invalidAt: 'allowedOrigins.0' },
 ];
 
 function fixture(name: string): Record<string, unknown> {
@@ -122,10 +123,69 @@ describe('CatalogueEntry', () => {
   });
 });
 
-describe('freeze state', () => {
-  const FROZEN_FILES = ['GGUF', 'NET', 'CATALOGUE'];
+describe('GatewayConfig', () => {
+  const valid = fixture('gateway-config.valid');
+  const paths = (change: Record<string, unknown>) =>
+    issuePaths(contracts.gatewayConfigSchema, { ...valid, ...change });
 
-  it('marks gguf, net and catalogue as v1 and every other contract as v0', () => {
+  it('has no bind address and no token', () => {
+    for (const field of ['host', 'bind', 'address', 'token', 'apiKey']) {
+      expect(paths({ [field]: '0.0.0.0' }), field).toEqual(['']);
+    }
+  });
+
+  it('accepts origins as a browser sends them', () => {
+    for (const origin of [
+      'http://localhost:3000',
+      'https://app.example.org',
+      'http://[::1]:8080',
+      'http://my_app.test',
+      'vscode-webview://0abc',
+      'https://app.example.org:80',
+    ]) {
+      expect(paths({ allowedOrigins: [origin] }), origin).toEqual([]);
+    }
+    expect(paths({ allowedOrigins: [] })).toEqual([]);
+  });
+
+  it('rejects an origin that is open to every page or can never match', () => {
+    for (const origin of [
+      '*',
+      'null',
+      '',
+      'https://*.example.org',
+      'https://app.example.org/',
+      'https://App.example.org',
+      'https://user@app.example.org',
+      'https://app.example.org:443',
+      'http://localhost:80',
+      'http://[::1]:80',
+      'http://localhost:65536',
+      'localhost:3000',
+    ]) {
+      expect(paths({ allowedOrigins: [origin] }), origin).toEqual(['allowedOrigins.0']);
+    }
+  });
+
+  it('takes a fixed port or null for a random one', () => {
+    expect(paths({ port: null })).toEqual([]);
+    for (const port of [0, 65_536, 80.5, '8080']) expect(paths({ port })).toEqual(['port']);
+  });
+
+  it('requires every cap to be a positive whole number', () => {
+    const limits = valid['limits'] as Record<string, unknown>;
+    for (const cap of Object.keys(limits)) {
+      for (const value of [0, -1, 1.5, null, undefined]) {
+        expect(paths({ limits: { ...limits, [cap]: value } }), cap).toEqual([`limits.${cap}`]);
+      }
+    }
+  });
+});
+
+describe('freeze state', () => {
+  const FROZEN_FILES = ['GGUF', 'NET', 'CATALOGUE', 'GATEWAY'];
+
+  it('marks gguf, net, catalogue and gateway as v1 and every other contract as v0', () => {
     const markers = Object.entries(contracts).filter(([key]) => key.endsWith('_CONTRACT_VERSION'));
     for (const [key, version] of markers) {
       const frozen = FROZEN_FILES.includes(key.replace('_CONTRACT_VERSION', ''));
@@ -137,7 +197,11 @@ describe('freeze state', () => {
   it('ends the schema id of a frozen document in /1 and of every other in /0', () => {
     const ids = Object.entries(contracts).filter(([key]) => key.endsWith('_SCHEMA_ID'));
     for (const [key, id] of ids) {
-      const frozen = key === 'NET_CALL_SCHEMA_ID' || key === 'CATALOGUE_SCHEMA_ID';
+      const frozen = [
+        'NET_CALL_SCHEMA_ID',
+        'CATALOGUE_SCHEMA_ID',
+        'GATEWAY_CONFIG_SCHEMA_ID',
+      ].includes(key);
       expect(id, key).toMatch(frozen ? /\/1$/ : /\/0$/);
     }
   });

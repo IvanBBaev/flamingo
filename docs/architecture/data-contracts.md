@@ -10,8 +10,9 @@
 - Every persisted document has a `schema` field such as `"memfit.bench-record/1"`.
 - **v0** contracts exist during Phase 0. Phase 0 stories may change the contract file they own
   (see the owner column in §2). Rows written in Phase 0 carry `/0` and are never headlines.
-- **v1** is frozen in two steps. W0-01a froze the contracts that no measurement can change:
-  `gguf.ts`, `net.ts` and `catalogue.ts`. W0-01b freezes every other contract after K1. The
+- **v1** is frozen in steps. W0-01a and W0-01c froze the contracts that no measurement can
+  change: `gguf.ts`, `net.ts` and `catalogue.ts`, then `gateway.ts`. W0-01b freezes every
+  other contract after K1. The
   version column in §2 and the `<NAME>_CONTRACT_VERSION` marker of each file say which
   state a contract is in.
 - After a contract is frozen, a breaking change needs a new major version, a migration in
@@ -38,7 +39,7 @@
 | `CatalogueEntry`, `Catalogue` | `catalogue.ts` | `catalogue/models.json` | v1 | W0-01a | models, planner |
 | `LaunchSpec`, `Capabilities`, `EngineEvent`, `ExitClass` | `engine.ts` | no | v0 | W0-01b | engine-llama, engine-fake, supervisor |
 | `EngineStats` | `stats.ts` | inside BenchRecord, plan-vs-actual | v0 | W0-01b | bench, supervisor |
-| `GatewayConfig` | `gateway.ts` | `~/.memfit/config.json` | v0 | W0-01b | gateway, supervisor, connect |
+| `GatewayConfig` | `gateway.ts` | `~/.memfit/config.json` | v1 | W0-01c | gateway, supervisor, connect |
 | `AgentRecipe`, `ConnectRecord` | `connect.ts` | `~/.memfit/connect/*.json` | v0 | W0-01b | connect |
 | `NetCall` | `net.ts` | `~/.memfit/logs/net.jsonl` | v1 | W0-01a | net |
 
@@ -350,6 +351,31 @@ type Catalogue = {
   a bench record carries in `model.sha256`.
 - `source.file` has no `.` or `..` segment and no leading slash.
 - A model with another licence is not in the catalogue; it needs `--allow-unverified`.
+
+### 3.11 `GatewayConfig` (v1)
+
+```ts
+type GatewayConfig = {
+  schema: "memfit.gateway-config/1";
+  port: number | null;             // on 127.0.0.1; null: a random free port at every start
+  allowedOrigins: string[];        // exact Origin values; empty: no browser page may call
+  limits: {
+    requestBytes: number;          // largest request body
+    headerBytes: number;           // largest request line and header block together
+    concurrentStreams: number;     // requests proxied at the same time
+  };
+};
+```
+
+- `~/.memfit/config.json` holds what the user may set on the gateway
+  ([ADR 0004](adr/0004-local-listener-security.md)). The gateway supplies the defaults when
+  the file does not exist.
+- There is no bind address: the gateway listens on `127.0.0.1` only. There is no token: it
+  lives in the Keychain or in a `0600` file. A file that names either is rejected.
+- An origin is written as a browser sends it: lower case, no path, no default port. `*` and
+  `null` are rejected.
+- The upstream engine address is not here. It changes with every run and is passed to the
+  gateway by the process that starts it.
 
 ## 4. Canonical JSON and hashing
 

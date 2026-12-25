@@ -21,6 +21,7 @@ describe('JSON Schema export', () => {
     expect(files).toEqual([
       'catalogue-entry.json',
       'catalogue.json',
+      'gateway-config.json',
       'gguf-summary.json',
       'memory-breakdown.json',
       'net-call.json',

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   catalogueEntrySchema,
   catalogueSchema,
+  gatewayConfigSchema,
   ggufSummarySchema,
   memoryBreakdownSchema,
   netCallSchema,
@@ -16,6 +17,7 @@ import {
 export const FROZEN_CONTRACTS = {
   catalogue: catalogueSchema,
   'catalogue-entry': catalogueEntrySchema,
+  'gateway-config': gatewayConfigSchema,
   'gguf-summary': ggufSummarySchema,
   'memory-breakdown': memoryBreakdownSchema,
   'net-call': netCallSchema,

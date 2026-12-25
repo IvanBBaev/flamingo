@@ -12,6 +12,7 @@ const {
   canonicalSha256,
   catalogueSchema,
   enforcementReportSchema,
+  gatewayConfigSchema,
   ggufSummarySchema,
   hostReportSchema,
   memoryBreakdownSchema,
@@ -115,6 +116,7 @@ const CONTRACTS: readonly {
   { name: 'MemoryBreakdown', section: '3.8', schema: memoryBreakdownSchema },
   { name: 'NetCall', section: '3.9', schema: netCallSchema },
   { name: 'Catalogue', section: '3.10', schema: catalogueSchema },
+  { name: 'GatewayConfig', section: '3.11', schema: gatewayConfigSchema },
 ];
 
 describe('data-contracts.md §3', () => {
@@ -213,11 +215,17 @@ describe('data-contracts.md §2', () => {
     for (const { file, version } of rows) expect(version, file).toBe(`v${String(marker(file))}`);
   });
 
-  it('marks gguf, net and catalogue as frozen at v1 and every other contract as v0', () => {
+  it('marks the frozen contracts as v1 with their story and every other contract as v0', () => {
     const frozen = rows.filter(({ version }) => version === 'v1');
-    expect(frozen.map(({ file }) => file).sort()).toEqual(['catalogue', 'gguf', 'net']);
-    expect(frozen.every(({ owner }) => owner === 'W0-01a')).toBe(true);
-    expect(rows.filter(({ version }) => version === 'v0')).toHaveLength(rows.length - 3);
+    expect(Object.fromEntries(frozen.map(({ file, owner }) => [file, owner]))).toEqual({
+      catalogue: 'W0-01a',
+      gateway: 'W0-01c',
+      gguf: 'W0-01a',
+      net: 'W0-01a',
+    });
+    expect(rows.filter(({ version }) => version === 'v0')).toHaveLength(
+      rows.length - frozen.length,
+    );
   });
 });
 

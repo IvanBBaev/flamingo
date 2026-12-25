@@ -1,0 +1,6 @@
+{
+  "schema": "memfit.gateway-config/1",
+  "port": 8765,
+  "allowedOrigins": ["http://localhost:3000", "https://app.example.org"],
+  "limits": { "requestBytes": 67108864, "headerBytes": 16384, "concurrentStreams": 4 }
+}
