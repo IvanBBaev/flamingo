@@ -46,7 +46,7 @@
 | P0-21 | `bench --report` / `--compare`: Markdown tables, K1 table and deltas from records | owner addition 2026-12-08; REL-F8 | `done` | 4 | P0-20 |
 | W0-02 | Owner: accept ADRs, choose the name (D3), confirm the licence; rename if needed | ADR 0001–0009 | done | 1 | — |
 | W0-01a | Contracts v1 freeze, part 1: `gguf`, `net`, `catalogue` | data-contracts §1; owner decision 2026-12-23 | `done` | 2 | W0-02, W0-03, P0-33 |
-| W0-01c | Contracts v1 freeze, gateway only: `GatewayConfig` | data-contracts §1; owner decision 2026-12-26 | `open` | 1 | W0-01a |
+| W0-01c | Contracts v1 freeze, gateway only: `GatewayConfig` | data-contracts §1; owner decision 2026-12-26 | `done` | 1 | W0-01a |
 | W0-01b | Contracts v1 freeze, part 2: the bench record and every other contract | data-contracts §1 | `open` | 3 | P0-15, W0-01c |
 | W0-03 | ADR 0003 amendment: `plan/1` ranks one model file | owner addition 2026-12-08; synthesis S-6 | `done` | 1 | — |
 | W1-01 | Bench migration to contracts v1 | data-contracts §1 | `open` | 4 | W0-01b |
