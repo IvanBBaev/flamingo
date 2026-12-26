@@ -1,4 +1,6 @@
 import { buildIdentity } from './identity.ts';
+import type { ChildProcess } from 'node:child_process';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { createServer } from 'node:net';
 import {
   checkVersion,
@@ -8,6 +10,7 @@ import {
   probeVersion,
 } from '@memfit/recipes';
 import type { Recipe } from '@memfit/contracts';
+import { EngineDeathError, exitOf, type EngineExit } from './death.ts';
 import type { EngineSession, LaunchedEngine, LaunchValues } from './index.ts';
 
 const PORT_TOKEN = '${port}';
@@ -40,6 +43,43 @@ export function freeLoopbackPort(): Promise<number> {
       server.close(() => (port > 0 ? resolve(port) : reject(new Error('no free port'))));
     });
   });
+}
+
+/**
+ * How the engine ended before it was healthy, from the message of `launchRecipe` (its error has
+ * no fields); null for a launch that failed for another reason, such as a missing binary.
+ */
+function launchExit(message: string): EngineExit | null {
+  const ended = /engine exited before it was healthy \((?:exit code (\d+)|signal (\w+))\)/.exec(
+    message,
+  );
+  if (ended) return exitOf(Number(ended[1] ?? 0), ended[2] ?? null);
+  return /: not healthy within \d+ ms/.test(message) ? { class: 'timeout' } : null;
+}
+
+/**
+ * Watches the processes this one starts, through Node's `child_process` diagnostics channel:
+ * `launchRecipe` hands out a pid, not the exit status of an engine that ends after it was
+ * healthy.
+ */
+function watchChildren() {
+  const children: ChildProcess[] = [];
+  const onChild = (message: unknown) => {
+    children.push((message as { process: ChildProcess }).process);
+  };
+  subscribe('child_process', onChild);
+  return {
+    exitOfPid(pid: number): Promise<EngineExit> | undefined {
+      const child = children.find((c) => c.pid === pid);
+      if (child === undefined) return undefined;
+      return new Promise((resolve) => {
+        child.once('exit', (code, signal) => resolve(exitOf(code, signal)));
+      });
+    },
+    stop: () => {
+      unsubscribe('child_process', onChild);
+    },
+  };
 }
 
 export type RecipeEngineOptions = {
@@ -79,12 +119,32 @@ export async function openRecipeEngine(
       const recipeValues = { ...values, port };
       // Expanded first so a bad recipe fails before anything is spawned.
       const argv = recordedArgv(recipe, recipeValues);
-      const engine = await launchRecipe(recipe, recipeValues, {
-        ...cwd,
-        ...(onStart ? { onSpawn: onStart } : {}),
-        ...(signal === undefined ? {} : { signal }),
-      });
-      return { baseUrl: engine.url, pid: engine.pid, argv, stop: engine.stop };
+      const children = watchChildren();
+      let exited: Promise<EngineExit> | undefined;
+      try {
+        const engine = await launchRecipe(recipe, recipeValues, {
+          ...cwd,
+          onSpawn: (pid) => {
+            exited = children.exitOfPid(pid);
+            onStart?.(pid);
+          },
+          ...(signal === undefined ? {} : { signal }),
+        });
+        return {
+          baseUrl: engine.url,
+          pid: engine.pid,
+          argv,
+          stop: engine.stop,
+          ...(exited === undefined ? {} : { exited }),
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const exit = signal?.aborted ? null : launchExit(message);
+        if (exit === null) throw error;
+        throw new EngineDeathError(message, exit, argv);
+      } finally {
+        children.stop();
+      }
     },
   };
 }

@@ -34,6 +34,54 @@ export type BenchLabel = z.infer<typeof benchLabelSchema>;
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, 'lower-case hex sha256');
 const nonNegative = z.number().nonnegative();
 
+/** What was measured, as one digest and its fields; repeats of a cell share the `id`. */
+const configurationSchema = z
+  .strictObject({
+    id: sha256Schema,
+    method: z.string(),
+    machineSha256: sha256Schema,
+    recipeId: z.string(),
+    version: z.string(),
+    recipeSha256: sha256Schema.nullable(),
+    executableSha256: sha256Schema.nullable(),
+    scripts: z.array(sha256Schema),
+    modelSha256: sha256Schema,
+    tokenizerSha256: sha256Schema,
+    ctx: z.int().positive(),
+    batch: z.string(),
+    microbatch: z.string(),
+    kvK: z.string(),
+    kvV: z.string(),
+    offload: z.string(),
+    cache: z.enum(['warm', 'cold', 'reference', 'uncached']),
+    capMib: nonNegative.nullable(),
+    enforcedGb: nonNegative.nullable(),
+    workload: benchWorkloadNameSchema,
+    maxTokens: z.int().positive(),
+    repetitions: z.int().positive(),
+    parity: z.boolean(),
+    promptSha256: sha256Schema,
+    /** Reported prompt tokens the workload aims at (P0-32); null for `sustained`. */
+    promptTarget: z.int().positive().nullable().optional(),
+  })
+  .refine(({ id, ...fields }) => canonicalSha256(fields) === id, 'configuration digest mismatch');
+
+const engineSchema = z.strictObject({
+  recipeId: z.string().min(1),
+  version: z.string().min(1),
+  /** The probed version against the recipe's range; absent on rows before P0-30. */
+  versionCheck: versionCheckSchema.optional(),
+  argv: z.array(z.string()).min(1),
+});
+
+const modelSchema = z.strictObject({
+  file: z.string().min(1),
+  sha256: sha256Schema,
+  sizeBytes: z.int().nonnegative(),
+  quant: z.string().min(1),
+  arch: z.string().min(1),
+});
+
 /**
  * One workload on one engine, model and host. `id` covers everything but `id`, `hash` and
  * `createdAt` (executionId distinguishes repeats even at the same timestamp);
@@ -44,55 +92,13 @@ export const benchRecordSchema = z.strictObject({
   id: sha256Schema,
   /** Absent on legacy rows. Execution nonces distinguish independent repeats. */
   executionId: z.uuid().optional(),
-  configuration: z
-    .strictObject({
-      id: sha256Schema,
-      method: z.string(),
-      machineSha256: sha256Schema,
-      recipeId: z.string(),
-      version: z.string(),
-      recipeSha256: sha256Schema.nullable(),
-      executableSha256: sha256Schema.nullable(),
-      scripts: z.array(sha256Schema),
-      modelSha256: sha256Schema,
-      tokenizerSha256: sha256Schema,
-      ctx: z.int().positive(),
-      batch: z.string(),
-      microbatch: z.string(),
-      kvK: z.string(),
-      kvV: z.string(),
-      offload: z.string(),
-      cache: z.enum(['warm', 'cold', 'reference', 'uncached']),
-      capMib: nonNegative.nullable(),
-      enforcedGb: nonNegative.nullable(),
-      workload: benchWorkloadNameSchema,
-      maxTokens: z.int().positive(),
-      repetitions: z.int().positive(),
-      parity: z.boolean(),
-      promptSha256: sha256Schema,
-      /** Reported prompt tokens the workload aims at (P0-32); null for `sustained`. */
-      promptTarget: z.int().positive().nullable().optional(),
-    })
-    .refine(({ id, ...fields }) => canonicalSha256(fields) === id, 'configuration digest mismatch')
-    .optional(),
+  configuration: configurationSchema.optional(),
   createdAt: z.iso.datetime({ offset: true }),
   /** The exact argv that produced the record, home directory shown as `~`. */
   command: z.array(z.string()).min(1),
   host: hostReportSchema,
-  engine: z.strictObject({
-    recipeId: z.string().min(1),
-    version: z.string().min(1),
-    /** The probed version against the recipe's range; absent on rows before P0-30. */
-    versionCheck: versionCheckSchema.optional(),
-    argv: z.array(z.string()).min(1),
-  }),
-  model: z.strictObject({
-    file: z.string().min(1),
-    sha256: sha256Schema,
-    sizeBytes: z.int().nonnegative(),
-    quant: z.string().min(1),
-    arch: z.string().min(1),
-  }),
+  engine: engineSchema,
+  model: modelSchema,
   workload: z.strictObject({
     name: benchWorkloadNameSchema,
     promptSha256: sha256Schema,
@@ -139,3 +145,44 @@ export type BenchRecord = z.infer<typeof benchRecordSchema>;
 
 /** Top-level fields left out of `id` in addition to `id` and `hash` (data-contracts §4). */
 export const BENCH_RECORD_ID_OMIT = ['createdAt'] as const;
+
+export const BENCH_FAILURE_SCHEMA_ID = 'memfit.bench-failure/0';
+
+/** Where a run stood when its engine ended. */
+export const benchFailurePhaseSchema = z.enum(['launch', 'sizing', 'warm-up', 'measure', 'parity']);
+
+/** How the engine ended, as far as the runner could see it. */
+export const benchFailureExitSchema = z.discriminatedUnion('class', [
+  z.strictObject({ class: z.literal('exit-code'), code: z.int() }),
+  z.strictObject({ class: z.literal('signal'), signal: z.string().min(1) }),
+  /** Not healthy in time, or a request that hit its time limit. */
+  z.strictObject({ class: z.literal('timeout') }),
+  /** The server stopped answering and no exit status was seen. */
+  z.strictObject({ class: z.literal('refused') }),
+]);
+
+/**
+ * One workload that has no result because its engine ended (P0-58). Not a measurement: it has
+ * its own schema id and no results, and it lives in `<out>/failures/`. `id` and `hash` are
+ * computed as for a bench record, with `BENCH_RECORD_ID_OMIT`.
+ */
+export const benchFailureSchema = z.strictObject({
+  schema: z.literal(BENCH_FAILURE_SCHEMA_ID),
+  id: sha256Schema,
+  executionId: z.uuid(),
+  configuration: configurationSchema,
+  createdAt: z.iso.datetime({ offset: true }),
+  command: z.array(z.string()).min(1),
+  host: hostReportSchema,
+  engine: engineSchema,
+  model: modelSchema,
+  cache: cacheStateSchema,
+  enforcement: enforcementReportSchema,
+  phase: benchFailurePhaseSchema,
+  exit: benchFailureExitSchema,
+  /** The samples up to the end of the engine; empty when there was no sampler. */
+  memory: memorySeriesSchema,
+  reasons: z.array(z.string()).min(1),
+  hash: sha256Schema,
+});
+export type BenchFailure = z.infer<typeof benchFailureSchema>;

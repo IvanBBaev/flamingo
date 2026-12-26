@@ -1,4 +1,4 @@
-import { canonicalSha256 } from '@memfit/contracts';
+import { canonicalSha256, type MemorySeries } from '@memfit/contracts';
 import { chatCompletion, joinUrl, type Clock } from '../client/index.ts';
 import {
   buildPrompt,
@@ -8,6 +8,7 @@ import {
   type WorkloadName,
 } from '../workloads/index.ts';
 import { sizePrompts, type CountPrompt } from '../workloads/sizing.ts';
+import { EngineDeathError, engineDeath, NO_SAMPLES, type EngineExit } from './death.ts';
 import type { EngineSession, LaunchValues } from './index.ts';
 
 /** Sizes found earlier in a matrix, keyed by recipe, executable and model digests and name. */
@@ -31,18 +32,31 @@ export type SizingOptions = {
   readonly now: Clock;
   readonly requestTimeoutMs: number;
   readonly signal?: AbortSignal;
+  /** Samples the engine's memory until `stop` aborts; only a death uses the series. */
+  readonly observe?: (pid: number, stop: AbortSignal) => Promise<MemorySeries>;
+};
+
+/** An engine that ended during the pass, and the workloads that have no size because of it. */
+export type SizingDeath = {
+  readonly names: readonly WorkloadName[];
+  readonly phase: 'launch' | 'sizing';
+  readonly exit: EngineExit;
+  readonly argv: readonly string[];
+  readonly memory: MemorySeries;
 };
 
 export type SizingResult = {
   readonly sizes: ReadonlyMap<WorkloadName, PromptSize>;
   /** Engine start, requests and stop of the pass; null when no pass ran. */
   readonly ms: number | null;
+  readonly death?: SizingDeath;
 };
 
 /**
  * The sizing pass of one engine session and model (P0-32): launch the engine, send the
  * `max_tokens: 1` sizing requests over the OpenAI chat route, stop the engine. Sizes in
- * `cache` for the same digests are reused; with all of them there, nothing is launched.
+ * `cache` for the same digests are reused; with all of them there, nothing is launched. An
+ * engine that ends during the pass is reported in `death`, and its failed sizes are not kept.
  */
 export async function sizingPass(options: SizingOptions): Promise<SizingResult> {
   const { session, signal } = options;
@@ -58,8 +72,29 @@ export async function sizingPass(options: SizingOptions): Promise<SizingResult> 
   if (missing.length === 0) return { sizes, ms: null };
 
   const start = options.now();
-  const engine = await session.launch(options.values, signal);
+  const stopSampling = new AbortController();
+  let sampled: Promise<MemorySeries> | undefined;
+  const observe = (pid: number) => {
+    sampled ??= options.observe?.(pid, stopSampling.signal);
+    void sampled?.catch(() => undefined);
+  };
+  const series = async () => {
+    stopSampling.abort();
+    return (await sampled?.catch(() => undefined)) ?? NO_SAMPLES;
+  };
+  let engine;
   try {
+    engine = await session.launch(options.values, signal, observe);
+  } catch (error) {
+    const memory = await series();
+    if (!(error instanceof EngineDeathError)) throw error;
+    const { exit, argv } = error;
+    const death: SizingDeath = { names: missing, phase: 'launch', exit, argv, memory };
+    return { sizes, ms: options.now() - start, death };
+  }
+  let death: SizingDeath | undefined;
+  try {
+    observe(engine.pid);
     const apiBase = joinUrl(engine.baseUrl, session.basePath);
     const count: CountPrompt = async (label, words) => {
       try {
@@ -82,12 +117,20 @@ export async function sizingPass(options: SizingOptions): Promise<SizingResult> 
       missing.map((name) => WORKLOADS[name]),
       count,
     );
+    const unsized = [...found].filter(([, size]) => size.reason !== null).map(([name]) => name);
+    const exit = unsized.length > 0 ? await engineDeath(engine) : null;
+    if (exit !== null) {
+      const memory = await series();
+      death = { names: unsized, phase: 'sizing', exit, argv: engine.argv, memory };
+    }
     for (const [name, size] of found) {
+      if (death?.names.includes(name)) continue;
       sizes.set(name, size);
       if (key !== null) options.cache?.set(`${key}|${name}`, size);
     }
   } finally {
+    await series();
     await engine.stop();
   }
-  return { sizes, ms: options.now() - start };
+  return { sizes, ms: options.now() - start, ...(death === undefined ? {} : { death }) };
 }

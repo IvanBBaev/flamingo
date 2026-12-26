@@ -32,15 +32,18 @@ import {
   type ValidityPhase,
 } from '../phases/validity/index.ts';
 import {
+  buildFailure,
   buildRecord,
   deriveLabels,
   describeModel,
   invalidValidity,
   redactHome,
   redactHomeDeep,
+  writeFailure,
   writeRecord,
   type ModelInfo,
   type RecordInput,
+  type StoredFailure,
 } from '../record/index.ts';
 import { monitorThermal, severity, settle, waitForPoll } from './evidence.ts';
 import { probeHost, probeThermal } from '@memfit/host-probe';
@@ -62,6 +65,15 @@ import {
   WORKLOADS,
   type WorkloadName,
 } from '../workloads/index.ts';
+import {
+  countRequests,
+  describeExit,
+  engineDeath,
+  EngineDeathError,
+  NO_SAMPLES,
+  type EngineExit,
+  type FailurePhase,
+} from './death.ts';
 import { openRecipeEngine } from './engine.ts';
 import { sizingPass, type SizeCache } from './sizing.ts';
 import type { BenchFlags, CacheStateName, PhaseContext } from './types.ts';
@@ -73,7 +85,8 @@ export {
   recordedArgv,
   type RecipeEngineOptions,
 } from './engine.ts';
-export { sizingPass, type SizeCache, type SizingResult } from './sizing.ts';
+export { EngineDeathError, type EngineExit } from './death.ts';
+export { sizingPass, type SizeCache, type SizingDeath, type SizingResult } from './sizing.ts';
 
 /** Values the runner hands to an engine launch (the recipe placeholders it controls). */
 export type LaunchValues = {
@@ -88,6 +101,8 @@ export type LaunchedEngine = {
   readonly pid: number;
   /** The argv the engine was started with. */
   readonly argv: readonly string[];
+  /** Settles when the engine process ends; absent when its exit status cannot be seen. */
+  readonly exited?: Promise<EngineExit>;
   stop(): Promise<void>;
 };
 
@@ -155,9 +170,32 @@ export type BenchRunOptions = {
 export type BenchRun = {
   readonly records: readonly BenchRecord[];
   readonly paths: readonly string[];
+  /** Workloads without a record because their engine ended (P0-58), already written. */
+  readonly failures: readonly StoredFailure[];
   /** Workloads left out because they do not fit into `--ctx`. */
   readonly skipped: readonly WorkloadName[];
 };
+
+/** What a failure document needs to know about the end of one engine. */
+type Death = {
+  readonly phase: FailurePhase;
+  readonly exit: EngineExit;
+  readonly argv: readonly string[];
+  readonly memory: MemorySeries;
+  readonly launchStart: number;
+  readonly cache: Pick<CacheReport, 'cache' | 'enforcement'>;
+  readonly reasons: readonly string[];
+};
+
+/** Leaves a launch cycle whose engine ended, after the engine and the ballast are gone. */
+class CycleDeath extends Error {
+  readonly death: Death;
+
+  constructor(death: Death) {
+    super(`engine ended in ${death.phase}: ${describeExit(death.exit)}`);
+    this.death = death;
+  }
+}
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -218,6 +256,7 @@ export async function runBench(
  * workloads, before any pre-flight. Then per workload: validity phase, cache phase, engine
  * launch, sampler start, warm-up and repetitions, sampler stop, parity phase, engine stop,
  * then one sealed record written to `flags.out`. A matrix passes `sizes` to reuse them.
+ * A workload whose engine ends gets a failure document instead, and the next one still runs.
  */
 export async function runLocked(
   options: BenchRunOptions,
@@ -237,12 +276,53 @@ export async function runLocked(
   const skipped = selected.filter((name) => !fitsContext(WORKLOADS[name], flags.ctx));
   const records: BenchRecord[] = [];
   const paths: string[] = [];
+  const failures: StoredFailure[] = [];
   const launchValues = {
     model: modelPath,
     ctx: flags.ctx,
     ...(capMib === undefined ? {} : { capMib }),
   };
+  const sample = (pid: number, stop: AbortSignal, minimumWiredBytes?: number) => {
+    const pending = c.sampler(pid, {
+      intervalMs: c.sampleIntervalMs,
+      signal: stop,
+      modelFile: modelPath,
+      ...(minimumWiredBytes === undefined ? {} : { minimumWiredBytes }),
+    });
+    // Launch may still be awaiting readiness when the sampler rejects.
+    void pending.catch(() => undefined);
+    return pending;
+  };
+  const recordFailure = async (name: WorkloadName, host: HostReport, death: Death) => {
+    const document = buildFailure(
+      redactHomeDeep(
+        {
+          executionId: randomUUID(),
+          configuration: configuration(flags, session, host, model.sha256, name),
+          createdAt: c.timestamp(),
+          command: [...options.command],
+          host,
+          engine: engineIdentity(session, death.argv),
+          model,
+          cache: death.cache.cache,
+          enforcement: death.cache.enforcement,
+          phase: death.phase,
+          exit: death.exit,
+          memory: death.memory,
+          reasons: [
+            ...new Set([
+              `engine ended in ${death.phase}: ${describeExit(death.exit)}`,
+              ...death.reasons,
+            ]),
+          ],
+        },
+        c.home,
+      ),
+    );
+    failures.push({ document, path: await writeFailure(flags.out, document) });
+  };
   const sizing = await sizingPass({
+    observe: sample,
     session,
     values: launchValues,
     names: selected.filter((name) => !skipped.includes(name)),
@@ -259,6 +339,20 @@ export async function runLocked(
     const spec = WORKLOADS[name];
     const size = sizing.sizes.get(name);
     const cacheState: CacheStateName = flags.cache ?? spec.defaultCache;
+    if (sizing.death?.names.includes(name)) {
+      await recordFailure(name, await c.probeHost(), {
+        ...sizing.death,
+        launchStart: 0,
+        cache: notRunCacheReport(cacheState, c.freeMemory()),
+        reasons: [
+          'the engine ended in the sizing pass, before the cache phase',
+          ...(flags.enforcedGb === undefined
+            ? []
+            : [`enforcement: ${flags.enforcedGb} GB requested, not applied`]),
+        ],
+      });
+      continue;
+    }
     // A no-sample run is already invalid. Avoid waiting on ambient load in that mode.
     const { host, loadAvg1, settleMs } =
       c.sampler === fakeSampler && c.wait === waitForPoll
@@ -288,19 +382,35 @@ export async function runLocked(
       let launchStart = c.now();
       const stopSampling = new AbortController();
       let sampled: Promise<MemorySeries> | undefined;
-      const observe = (pid: number) => {
-        const pending = c.sampler(pid, {
-          intervalMs: c.sampleIntervalMs,
-          signal: stopSampling.signal,
-          modelFile: modelPath,
-          ...(cache.status === 'done' && cache.report.minimumWiredBytes !== undefined
-            ? { minimumWiredBytes: cache.report.minimumWiredBytes }
-            : {}),
+      const observe = (pid: number) =>
+        sample(
+          pid,
+          stopSampling.signal,
+          cache.status === 'done' ? cache.report.minimumWiredBytes : undefined,
+        );
+      const cacheReport: CacheReport =
+        cache.status === 'done' ? cache.report : notRunCacheReport(cacheState, available);
+      const died = (
+        phase: FailurePhase,
+        exit: EngineExit,
+        argv: readonly string[],
+        series: MemorySeries,
+      ) =>
+        new CycleDeath({
+          phase,
+          exit,
+          argv,
+          memory: series,
+          launchStart,
+          cache: cacheReport,
+          reasons: [
+            ...(count > 1 ? [`cold trial ${index + 1} of ${count}`] : []),
+            ...(cache.status === 'not-run' ? [cache.reason] : (cache.report.reasons ?? [])),
+            ...(cache.status === 'not-run' && flags.enforcedGb !== undefined
+              ? [`enforcement: ${flags.enforcedGb} GB requested, not applied`]
+              : []),
+          ],
         });
-        // Launch may still be awaiting readiness when the sampler rejects.
-        void pending.catch(() => undefined);
-        return pending;
-      };
       const engine = await session
         .launch(launchValues, signal, (pid) => {
           launchStart = c.now();
@@ -308,10 +418,14 @@ export async function runLocked(
         })
         .catch(async (error: unknown) => {
           stopSampling.abort();
-          await sampled?.catch(() => undefined);
+          const series = (await sampled?.catch(() => undefined)) ?? NO_SAMPLES;
           await stopThermal();
           await releaseBallast?.();
-          throw error;
+          if (!(error instanceof EngineDeathError)) throw error;
+          throw died('launch', error.exit, error.argv, {
+            ...series,
+            startupCovered: series.samples.length > 0,
+          });
         });
       const engineStartMs = c.now() - launchStart;
 
@@ -319,49 +433,75 @@ export async function runLocked(
       const apiBase = joinUrl(engine.baseUrl, session.basePath);
       const observedSpawn = sampled !== undefined;
       let memory: MemorySeries;
-      let run;
+      let run: Awaited<ReturnType<typeof runWorkload>> | undefined;
       let parity;
       try {
         sampled ??= observe(engine.pid);
-        try {
-          run = await runWorkload(spec, {
-            apiBase,
-            reps: cold ? 1 : flags.reps,
-            offset: index,
-            cache: cacheState,
-            now: c.now,
-            requestTimeoutMs: c.requestTimeoutMs,
-            ...(size === undefined ? {} : { size }),
-            ...(signal === undefined ? {} : { signal }),
-          });
-        } finally {
-          stopSampling.abort();
-          const series = await sampled;
-          memory = {
-            ...series,
-            startupCovered:
-              observedSpawn && series.samples.some((point) => point.tMs < engineStartMs),
-          };
+        const requests = countRequests(engine.baseUrl);
+        let failed: { readonly error: unknown } | undefined;
+        run = await runWorkload(spec, {
+          apiBase,
+          reps: cold ? 1 : flags.reps,
+          offset: index,
+          cache: cacheState,
+          now: c.now,
+          requestTimeoutMs: c.requestTimeoutMs,
+          ...(size === undefined ? {} : { size }),
+          ...(signal === undefined ? {} : { signal }),
+        }).catch((error: unknown) => {
+          failed = { error };
+          return undefined;
+        });
+        requests.stop();
+        stopSampling.abort();
+        const series = await sampled.catch((error: unknown) => {
+          if (run !== undefined) throw error;
+          return NO_SAMPLES;
+        });
+        memory = {
+          ...series,
+          startupCovered:
+            observedSpawn && series.samples.some((point) => point.tMs < engineStartMs),
+        };
+        if (run === undefined) {
+          const error = failed?.error;
+          const exit = signal?.aborted ? null : await engineDeath(engine, error);
+          if (exit === null) throw error;
+          // The warm-up is the first request, and only a `warm` run sends one.
+          const phase = cacheState === 'warm' && requests.count() <= 1 ? 'warm-up' : 'measure';
+          throw died(phase, exit, engine.argv, memory);
         }
         // Without --parity the comparison is not requested: no call, no reason, no parity field.
-        parity =
-          flags.parity && index === count - 1
-            ? await c.parity({
-                ...context,
-                apiBase,
-                logprobs: session.logprobs,
-                recipeId: session.recipeId,
-                engineVersion: session.version ?? 'unknown',
-                argv: engine.argv.map((arg) => redactHome(arg, c.home)),
-                modelSha256: model.sha256,
-                buildSha256: canonicalSha256({ build: session.build, version: session.version }),
-                // What the cache phase reached, not what was asked for: only a run that really is
-                // in the `reference` state may become the parity reference.
-                ...(cache.status === 'done'
-                  ? { establishedCacheState: cache.report.cache.state }
-                  : {}),
-              })
-            : undefined;
+        if (flags.parity && index === count - 1) {
+          let parityError: { readonly error: unknown } | undefined;
+          parity = await c
+            .parity({
+              ...context,
+              apiBase,
+              logprobs: session.logprobs,
+              recipeId: session.recipeId,
+              engineVersion: session.version ?? 'unknown',
+              argv: engine.argv.map((arg) => redactHome(arg, c.home)),
+              modelSha256: model.sha256,
+              buildSha256: canonicalSha256({ build: session.build, version: session.version }),
+              // What the cache phase reached, not what was asked for: only a run that really is
+              // in the `reference` state may become the parity reference.
+              ...(cache.status === 'done'
+                ? { establishedCacheState: cache.report.cache.state }
+                : {}),
+            })
+            .catch((error: unknown) => {
+              parityError = { error };
+              return undefined;
+            });
+          // The phase turns a failed request into `not-run`, so a dead engine hides behind it.
+          if (parity?.status !== 'done') {
+            const error = parityError?.error;
+            const exit = signal?.aborted ? null : await engineDeath(engine, error);
+            if (exit !== null) throw died('parity', exit, engine.argv, memory);
+            if (parity === undefined) throw error;
+          }
+        }
       } finally {
         try {
           inRun = await stopThermal();
@@ -371,24 +511,28 @@ export async function runLocked(
         }
       }
 
-      const cacheReport: CacheReport =
-        cache.status === 'done'
-          ? cache.report
-          : {
-              cache: {
-                state: cold ? 'warm' : cacheState,
-                residencyBeforePct: null,
-                method: 'none',
-              },
-              enforcement: { mode: 'unenforced', freeBytes: available },
-            };
-
       return { cache, cacheReport, engine, engineStartMs, run, memory, inRun, parity, launchStart };
     };
 
-    const first = await runCycle(0);
-    const cycles = [first];
-    for (let i = 1; i < count; i++) cycles.push(await runCycle(i));
+    const cycles: Awaited<ReturnType<typeof runCycle>>[] = [];
+    let death: Death | undefined;
+    try {
+      for (let i = 0; i < count; i++) cycles.push(await runCycle(i));
+    } catch (error) {
+      if (!(error instanceof CycleDeath)) throw error;
+      death = error.death;
+    }
+    if (death !== undefined) {
+      const trials = [...cycles, death];
+      const start = trials[0]?.launchStart ?? 0;
+      const memory = mergeSeries(
+        trials.map((t) => ({ series: t.memory, offsetMs: t.launchStart - start })),
+      );
+      await recordFailure(name, host, { ...death, memory });
+      continue;
+    }
+    const first = cycles[0];
+    if (first === undefined) throw new Error('no launch cycle ran');
     const { parity, engine } = cycles.at(-1) ?? first;
     const inRun = { ...first.inRun };
     const memory = mergeSeries(
@@ -489,12 +633,7 @@ export async function runLocked(
       createdAt: c.timestamp(),
       command: [...options.command],
       host,
-      engine: {
-        recipeId: session.recipeId,
-        version: session.version ?? 'unknown',
-        ...(session.versionCheck === undefined ? {} : { versionCheck: session.versionCheck }),
-        argv: [...engine.argv],
-      },
+      engine: engineIdentity(session, engine.argv),
       model,
       workload: {
         name,
@@ -539,5 +678,22 @@ export async function runLocked(
       await onSealed?.(record.id);
     }
   }
-  return { records, paths, skipped };
+  return { records, paths, failures, skipped };
+}
+
+function engineIdentity(session: EngineSession, argv: readonly string[]): BenchRecord['engine'] {
+  return {
+    recipeId: session.recipeId,
+    version: session.version ?? 'unknown',
+    ...(session.versionCheck === undefined ? {} : { versionCheck: session.versionCheck }),
+    argv: [...argv],
+  };
+}
+
+/** The cache and enforcement of a launch the cache phase did not prepare. */
+function notRunCacheReport(state: CacheStateName, freeBytes: number): CacheReport {
+  return {
+    cache: { state: state === 'cold' ? 'warm' : state, residencyBeforePct: null, method: 'none' },
+    enforcement: { mode: 'unenforced', freeBytes },
+  };
 }

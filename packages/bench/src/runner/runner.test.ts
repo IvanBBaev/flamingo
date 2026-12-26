@@ -389,7 +389,7 @@ describe('runner', () => {
       { flags: flags(join(dir, 'skip'), { ctx: 4096, workloads: ['decode-8k'] }), command: ['m'] },
       collaborators({ openEngine: fakeOpener({}, calls) }),
     );
-    expect(run).toEqual({ records: [], paths: [], skipped: ['decode-8k'] });
+    expect(run).toEqual({ records: [], paths: [], failures: [], skipped: ['decode-8k'] });
     expect(calls).toEqual([]);
 
     await expect(
@@ -439,8 +439,9 @@ it('refreshes the host and times each launch and request interval independently'
   expect(probes).toBe(2);
   expect(run.records.map((r) => r.validity.preflight.swapStartBytes)).toEqual([0, 1024]);
   for (const [i, r] of run.records.entries()) {
-    const start = boundaries[2 * i] ?? 0;
-    const end = boundaries[2 * i + 1] ?? 0;
+    // The first pair is the sizing pass, which samples too.
+    const start = boundaries[2 * i + 2] ?? 0;
+    const end = boundaries[2 * i + 3] ?? 0;
     expect(r.timing).toMatchObject({ engineStartMs: 1, workloadMs: end - start - 1 });
     expect(r.timing.workloadMs).toBeGreaterThan(0);
   }
@@ -493,7 +494,8 @@ it.each([
   ['no value when one launch has none', {}],
 ])('P0-36 AC3: combines the residency rate of cold launches (%s)', async (name, second) => {
   const good = { residentHz: 10, residentMaxGapMs: 100 };
-  const rates = [good, second, good];
+  // The first launch is the sizing pass; its series is used only when the engine ends there.
+  const rates = [{ residentHz: 1 }, good, second, good];
   let launch = 0;
   const result = await runBench(
     {
@@ -516,7 +518,7 @@ it.each([
       }),
     }),
   );
-  expect(launch).toBe(3);
+  expect(launch).toBe(4);
   const quality = result.records[0]?.memory.quality;
   expect(quality?.polls).toBe(6);
   expect({

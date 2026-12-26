@@ -299,7 +299,15 @@ export function createBenchCommand(
               `${status}  ${run.paths[index] ?? ''}\n`,
           );
         });
-        return measurementExit(run.records.map((r) => r.validity.status));
+        for (const { document, path } of run.failures) {
+          io.stdout(
+            `${document.configuration.workload}  no result  ${document.reasons[0] ?? ''}  ${path}\n`,
+          );
+        }
+        return measurementExit([
+          ...run.records.map((r) => r.validity.status),
+          ...run.failures.map(() => 'INVALID' as const),
+        ]);
       } catch (error) {
         io.stderr(`memfit bench: ${(error as Error).message}\n`);
         return refusalExit(error);

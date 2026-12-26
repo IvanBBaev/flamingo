@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { z } from 'zod';
 import {
+  BENCH_FAILURE_SCHEMA_ID,
   BENCH_RECORD_ID_OMIT,
   BENCH_RECORD_SCHEMA_ID,
+  benchFailureSchema,
   benchLabelSchema,
   benchRecordSchema,
   sealRecord,
+  verifySeal,
+  type BenchFailure,
   type BenchLabel,
   type BenchRecord,
   type EnforcementReport,
@@ -93,7 +98,55 @@ export function redactHomeDeep(value: unknown, home: string): unknown {
 }
 
 /** Writes `<dir>/<id>.json` and returns its path. */
-export async function writeRecord(dir: string, record: BenchRecord): Promise<string> {
+export function writeRecord(dir: string, record: BenchRecord): Promise<string> {
+  return writeSealed(dir, record);
+}
+
+/** Everything in a failure document except `schema`, `id` and `hash`. */
+export type FailureInput = Omit<BenchFailure, 'schema' | 'id' | 'hash'>;
+
+/** Directory under `--out` for failure documents; readers of records never look into it. */
+export const FAILURES_DIR = 'failures';
+
+/** Seals and validates a failure document, with the same `id` and `hash` rules as a record. */
+export function buildFailure(input: FailureInput): BenchFailure {
+  return benchFailureSchema.parse(
+    sealRecord({ schema: BENCH_FAILURE_SCHEMA_ID, ...input }, { omit: BENCH_RECORD_ID_OMIT }),
+  );
+}
+
+/** Writes `<out>/failures/<id>.json` and returns its path. */
+export function writeFailure(out: string, failure: BenchFailure): Promise<string> {
+  return writeSealed(join(out, FAILURES_DIR), failure);
+}
+
+export type StoredFailure = { readonly document: BenchFailure; readonly path: string };
+
+/** The sealed failure documents under `<out>/failures/`, newest first; other files are skipped. */
+export async function readFailures(out: string): Promise<StoredFailure[]> {
+  const dir = join(out, FAILURES_DIR);
+  const files = await readdir(dir, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    },
+  );
+  const found: StoredFailure[] = [];
+  for (const file of files) {
+    if (!file.isFile() || !file.name.endsWith('.json')) continue;
+    const path = join(dir, file.name);
+    try {
+      const document = benchFailureSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+      const seal = verifySeal(document, { omit: BENCH_RECORD_ID_OMIT });
+      if (seal.idOk && seal.hashOk) found.push({ document, path });
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof z.ZodError)) throw error;
+    }
+  }
+  return found.sort((a, b) => Date.parse(b.document.createdAt) - Date.parse(a.document.createdAt));
+}
+
+async function writeSealed(dir: string, record: { readonly id: string }): Promise<string> {
   await mkdir(dir, { recursive: true });
   const path = join(dir, `${record.id}.json`);
   const tmp = join(dir, `.${record.id}.${randomUUID()}.tmp`);

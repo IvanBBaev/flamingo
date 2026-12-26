@@ -185,6 +185,43 @@ type Configuration = {
   `engine-default` when the argv does not set them.
 - Every record written in Phase 0 carries the label `phase0`.
 
+A workload whose engine ends before it has a result gets a failure document instead of a
+record (P0-58):
+
+```ts
+type BenchFailure = {
+  schema: "memfit.bench-failure/0";
+  id: string;                      // see §4; computed as for a record
+  executionId: string;
+  configuration: Configuration;    // the same id as the record this run would have written
+  createdAt: string;
+  command: string[];
+  host: HostReport;
+  engine: BenchRecord["engine"];
+  model: BenchRecord["model"];
+  cache: CacheState;
+  enforcement: EnforcementReport;
+  phase: "launch" | "sizing" | "warm-up" | "measure" | "parity";
+  exit: { class: "exit-code"; code: number } | { class: "signal"; signal: string }
+      | { class: "timeout" } | { class: "refused" };
+  memory: MemorySeries;            // the samples up to the end; may be empty
+  reasons: string[];               // at least one; the first names the phase and the exit
+  hash: string;                    // see §4
+};
+```
+
+- It is written to `<out>/failures/<id>.json`. It is not a measurement: it has no results and
+  no validity, and nothing that reads records takes it as one.
+- `timeout`: the engine was not healthy in time, or a request hit its time limit. `refused`:
+  the server stopped answering and no exit status was seen.
+- An engine that ends in the sizing pass leaves one document per workload that has no size
+  because of it. The cache phase had not run, so `enforcement` is `unenforced` and the reasons
+  name a requested cap.
+- An engine that answers a request with an error has not ended: that is an execution error and
+  leaves no document.
+- A matrix cell with such a workload is `INVALID`. A resumed matrix does not run it again while
+  the configuration is the same; `--redo-invalid` does.
+
 ### 3.4 `ValidityReport`, `CacheState`, `ParityReport`
 
 ```ts

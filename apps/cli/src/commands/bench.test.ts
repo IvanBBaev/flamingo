@@ -10,7 +10,7 @@ import {
   fakeSampler,
   type BenchCollaborators,
 } from '@memfit/bench';
-import { benchRecordSchema, type HostReport } from '@memfit/contracts';
+import { benchFailureSchema, benchRecordSchema, type HostReport } from '@memfit/contracts';
 import { FAKE_ENGINE_BIN, FAKE_ENGINE_RECIPE } from '@memfit/engine-fake';
 import { EXIT, type CliIo } from '../command.ts';
 import {
@@ -283,7 +283,8 @@ function benchProcess(
     '  loadAvg1:()=>0, freeMemory:()=>12*2**30, probeThermal:async()=>"nominal",',
     '  sampler: mode==="invalid"?fakeSampler:async (pid,options)=>{',
     '    const series=await fakeSampler(pid,options);',
-    '    if(mode==="mixed" && index++>0) return series;',
+    // Call 0 is the sizing pass, call 1 the first workload.
+    '    if(mode==="mixed" && index++>1) return series;',
     '    return {...series,samples:[{tMs:0,footprintBytes:1,modelResidentBytes:null,swapUsedBytes:0,compressedBytes:0,pressure:"normal"}],peakCp6Bytes:1};',
     '  },',
     '}));',
@@ -523,4 +524,41 @@ describe('memfit bench: recipe version range (P0-30)', () => {
     expect(io.out).toContain(`Recipe versions: ${RANGE} (out-of-range)`);
     await expect(readdir(join(home, 'dry'))).rejects.toThrow();
   }, 30_000);
+});
+
+describe('memfit bench: an engine that ends (P0-58)', () => {
+  // The file name has to match the recipe id, so every variant gets its own directory.
+  async function dyingRecipe(name: string, extra: string[]): Promise<string> {
+    const fixture = JSON.parse(await readFile(recipe, 'utf8')) as { launch: { argv: string[] } };
+    fixture.launch.argv.push(...extra);
+    await mkdir(join(dir, name), { recursive: true });
+    const path = join(dir, name, 'fake-engine.json');
+    await writeFile(path, JSON.stringify(fixture));
+    return path;
+  }
+
+  it.each([
+    ['launch', ['--die-launch-ms', '20'], 'launch'],
+    ['tokens', ['--die-after-tokens', '20', '--die-with', 'SIGKILL'], 'measure'],
+  ])(
+    'AC4: exits 4 and prints the failure document (%s)',
+    async (name, extra, phase) => {
+      const path = await dyingRecipe(name, extra);
+      const out = await mkdtemp(join(dir, `died-${name}-`));
+      const io = capture();
+      const args = ['--recipe', path, '--model', model, '--reps', '1', '--out', out];
+      const code = await command.run([...args, '--workload', 'sustained'], io);
+      expect(code, io.err).toBe(EXIT.invalid);
+      expect(await readdir(out)).toEqual(['failures']);
+      const [file] = await readdir(join(out, 'failures'));
+      const document = benchFailureSchema.parse(
+        JSON.parse(await readFile(join(out, 'failures', file!), 'utf8')) as unknown,
+      );
+      expect(document.phase).toBe(phase);
+      expect(io.out).toContain(`sustained  no result  engine ended in ${phase}: `);
+      expect(io.out).toContain(join(out, 'failures', file!));
+      await expect(readFile(join(dir, 'bench.lock'))).rejects.toThrow();
+    },
+    60_000,
+  );
 });
