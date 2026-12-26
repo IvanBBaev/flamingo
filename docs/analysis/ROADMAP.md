@@ -1456,7 +1456,7 @@ lose a result: take them first.
 
 | ID | Item | Lane | Status | Depends on |
 |---|---|---|---|---|
-| P0-38 | Round 4 skeleton: stubs, seams and shared files | opener | open | P0-37 |
+| P0-38 | Round 4 skeleton: stubs, seams and shared files | opener | done | P0-37 |
 | P0-39 | FakeEngine modes for round 4 | opener | done | P0-37 |
 | P0-40 | Reasoning tokens and answer checks † | A | open | P0-38, P0-39 |
 | P0-41 | Prompt-cache reuse check and the engine's own counters † | A | open | P0-40 |
