@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -84,4 +84,33 @@ describe('recipe engine version check (P0-30)', () => {
       expect(session).toMatchObject({ version: '0.0.0', versions, versionCheck: answer });
     }
   }, 30_000);
+});
+
+describe('how a launch ended (P0-60)', () => {
+  it('takes the exit from the typed error, whatever the engine wrote', async () => {
+    const recipe = await loadRecipe(FAKE_ENGINE_RECIPE);
+    const text = 'fake-engine: not healthy within 5 ms (last: signal SIGKILL)';
+    const argv = [
+      ...recipe.launch.argv,
+      ...['--die-launch-ms', '1', '--die-with', '7', '--die-stderr', text],
+    ];
+    const path = join(dir, 'fake-engine.json');
+    await writeFile(path, JSON.stringify({ ...recipe, launch: { ...recipe.launch, argv } }));
+    const session = await openRecipeEngine(path, { cwd: REPO_ROOT });
+    await expect(session.launch({ model: join(dir, 'm.gguf'), ctx: 4096 })).rejects.toMatchObject({
+      name: 'EngineDeathError',
+      exit: { class: 'exit-code', code: 7 },
+    });
+  }, 30_000);
+
+  it('subscribes to no diagnostics channel in the runner', async () => {
+    const files = (await readdir(import.meta.dirname)).filter(
+      (name) => name.endsWith('.ts') && !name.endsWith('.test.ts'),
+    );
+    expect(files).toContain('engine.ts');
+    for (const name of files) {
+      const source = await readFile(join(import.meta.dirname, name), 'utf8');
+      expect(source, name).not.toContain('diagnostics_channel');
+    }
+  });
 });

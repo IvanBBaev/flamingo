@@ -66,11 +66,11 @@ import {
   type WorkloadName,
 } from '../workloads/index.ts';
 import {
-  countRequests,
   describeExit,
   engineDeath,
   EngineDeathError,
   NO_SAMPLES,
+  watchRequests,
   type EngineExit,
   type FailurePhase,
 } from './death.ts';
@@ -437,14 +437,14 @@ export async function runLocked(
       let parity;
       try {
         sampled ??= observe(engine.pid);
-        const requests = countRequests(engine.baseUrl);
+        const requests = watchRequests(spec, c.now);
         let failed: { readonly error: unknown } | undefined;
-        run = await runWorkload(spec, {
+        run = await runWorkload(requests.spec, {
           apiBase,
           reps: cold ? 1 : flags.reps,
           offset: index,
           cache: cacheState,
-          now: c.now,
+          now: requests.now,
           requestTimeoutMs: c.requestTimeoutMs,
           ...(size === undefined ? {} : { size }),
           ...(signal === undefined ? {} : { signal }),
@@ -452,7 +452,6 @@ export async function runLocked(
           failed = { error };
           return undefined;
         });
-        requests.stop();
         stopSampling.abort();
         const series = await sampled.catch((error: unknown) => {
           if (run !== undefined) throw error;
@@ -468,7 +467,7 @@ export async function runLocked(
           const exit = signal?.aborted ? null : await engineDeath(engine, error);
           if (exit === null) throw error;
           // The warm-up is the first request, and only a `warm` run sends one.
-          const phase = cacheState === 'warm' && requests.count() <= 1 ? 'warm-up' : 'measure';
+          const phase = cacheState === 'warm' && !requests.measuring() ? 'warm-up' : 'measure';
           throw died(phase, exit, engine.argv, memory);
         }
         // Without --parity the comparison is not requested: no call, no reason, no parity field.

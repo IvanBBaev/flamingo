@@ -1,6 +1,6 @@
-import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import type { BenchFailure, MemorySeries } from '@memfit/contracts';
-import { getStatus } from '../client/index.ts';
+import { getStatus, type Clock } from '../client/index.ts';
+import type { WorkloadSpec } from '../workloads/index.ts';
 import type { LaunchedEngine } from './index.ts';
 
 /** How an engine ended: the `exit` field of a failure document. */
@@ -92,21 +92,29 @@ export async function engineDeath(
 }
 
 /**
- * Counts the POST requests this process starts to one server, through Node's own `undici`
- * diagnostics channel. Tells a death during the warm-up from one during a measured request.
+ * Tells a death during the warm-up from one during a measured request. `runWorkload` reads the
+ * clock when it sends its first request, and takes `maxTokens` from the spec again for every
+ * measured one; the warm-up has a size of its own. Pass it the `spec` and `now` returned here.
  */
-export function countRequests(baseUrl: string): { count(): number; stop(): void } {
-  const { origin } = new URL(baseUrl);
-  let requests = 0;
-  const onCreate = (message: unknown) => {
-    const { request } = message as { request: { origin?: unknown; method?: unknown } };
-    if (request.method === 'POST' && String(request.origin) === origin) requests++;
-  };
-  subscribe('undici:request:create', onCreate);
+export function watchRequests(
+  spec: WorkloadSpec,
+  now: Clock,
+): { readonly spec: WorkloadSpec; readonly now: Clock; measuring(): boolean } {
+  const { maxTokens } = spec;
+  let sent = false;
+  let measuring = false;
   return {
-    count: () => requests,
-    stop: () => {
-      unsubscribe('undici:request:create', onCreate);
+    spec: Object.defineProperty({ ...spec }, 'maxTokens', {
+      enumerable: true,
+      get: () => {
+        measuring ||= sent;
+        return maxTokens;
+      },
+    }),
+    now: () => {
+      sent = true;
+      return now();
     },
+    measuring: () => measuring,
   };
 }
