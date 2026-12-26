@@ -16,13 +16,59 @@ export function hostAllowed(req: IncomingMessage, hosts: ReadonlySet<string>): b
 
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
 
-/** Compares bearer tokens in constant time, whatever their length. */
-export function tokenChecker(token: string): (authorization: string | undefined) => boolean {
+/**
+ * Checks the token of a request, given as `Authorization: Bearer` or as `x-api-key`. Every
+ * credential the request carries must be the token, so two different ones are refused. The
+ * comparison takes constant time, whatever the length.
+ */
+export function tokenChecker(token: string): (req: IncomingMessage) => boolean {
   const expected = digest(token);
-  return (authorization) => {
-    const given = /^bearer +(\S+)$/i.exec(authorization ?? '')?.[1];
-    return given !== undefined && timingSafeEqual(digest(given), expected);
+  return (req) => {
+    const given = [
+      ...(req.headersDistinct['authorization'] ?? []).map(
+        (value) => /^bearer +(\S+)$/i.exec(value)?.[1] ?? '',
+      ),
+      ...(req.headersDistinct['x-api-key'] ?? []),
+    ];
+    const wrong = given.filter((value) => !timingSafeEqual(digest(value), expected));
+    return given.length > 0 && wrong.length === 0;
   };
+}
+
+/**
+ * True for `/health` and for paths below `/v1/`: the engine's own routes (`/slots`, `/props`)
+ * stay out of reach. A path the engine could resolve to somewhere else is not allowed either.
+ */
+export function pathAllowed(target: string): boolean {
+  const path = target.split('?', 1)[0] ?? '';
+  if (path === '/health') return true;
+  if (!path.startsWith('/v1/')) return false;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return false;
+  }
+  // A `%` that is left was encoded twice.
+  if (/[%\\#]/.test(decoded)) return false;
+  return decoded
+    .slice(1)
+    .split('/')
+    .every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+}
+
+/**
+ * True when the request has no body or declares it as JSON. A page can post a form or plain
+ * text to any address without a preflight, but not JSON.
+ */
+export function bodyTypeAllowed(req: IncomingMessage): boolean {
+  const hasBody =
+    req.headers['transfer-encoding'] !== undefined ||
+    Number(req.headers['content-length'] ?? 0) > 0;
+  if (!hasBody) return true;
+  const types = req.headersDistinct['content-type'] ?? [];
+  const mediaType = types[0]?.split(';', 1)[0]?.trim().toLowerCase();
+  return types.length === 1 && mediaType === 'application/json';
 }
 
 const HOP_BY_HOP = [

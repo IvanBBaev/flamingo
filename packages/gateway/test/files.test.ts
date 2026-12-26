@@ -7,6 +7,7 @@ import {
   DEFAULT_GATEWAY_CONFIG,
   loadGatewayConfig,
   loadOrCreateToken,
+  removeToken,
   type SecurityRunner,
 } from '../src/index.ts';
 import { gatewayTo, onSocket, temporaryDir } from './helpers.ts';
@@ -79,6 +80,11 @@ function fakeKeychain(options: { item?: string; code?: number | null } = {}) {
     if (args[0] === '-i') {
       state.item ??= / -w (\S+)\n$/.exec(stdin)?.[1];
       return Promise.resolve({ code: 0, stdout: '' });
+    }
+    if (args[0] === 'delete-generic-password') {
+      const code = state.item === undefined ? 44 : 0;
+      state.item = undefined;
+      return Promise.resolve({ code, stdout: '' });
     }
     return Promise.resolve(
       state.item === undefined ? { code: 44, stdout: '' } : { code: 0, stdout: `${state.item}\n` },
@@ -169,6 +175,42 @@ describe('token store', () => {
         security: fakeKeychain({ item: 'x' }).security,
       }),
     ).rejects.toMatchObject({ code: 'token-invalid' });
+  });
+});
+
+describe('removeToken', () => {
+  it('deletes the Keychain item and the file, and says what was there', async () => {
+    const filePath = join(await temporaryDir(), 'gateway-token');
+    const { state, security } = fakeKeychain({ item: 'cd'.repeat(32) });
+    await writeFile(filePath, 'ab'.repeat(32), { mode: 0o600 });
+    expect(await removeToken({ filePath, security })).toEqual({
+      keychain: 'removed',
+      file: 'removed',
+    });
+    expect(state.item).toBeUndefined();
+    expect(state.args).toEqual(['delete-generic-password', '-a', 'memfit', '-s', 'memfit-gateway']);
+    await expect(lstat(filePath)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await removeToken({ filePath, security })).toEqual({
+      keychain: 'missing',
+      file: 'missing',
+    });
+  });
+
+  it('deletes the file when the Keychain cannot be used, and does not hide that', async () => {
+    const dir = await temporaryDir();
+    const filePath = join(dir, 'gateway-token');
+    for (const code of [null, 36]) {
+      const { security } = fakeKeychain({ code });
+      await writeFile(filePath, 'ab'.repeat(32), { mode: 0o600 });
+      expect(await removeToken({ filePath, security })).toEqual({
+        keychain: 'unusable',
+        file: 'removed',
+      });
+    }
+    const { security } = fakeKeychain();
+    await expect(removeToken({ filePath: dir, security })).rejects.toMatchObject({
+      code: 'token-store',
+    });
   });
 });
 

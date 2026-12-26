@@ -1,5 +1,6 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { connect } from 'node:net';
+import { createFakeEngine } from '@memfit/engine-fake';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_GATEWAY_CONFIG, startGateway } from '../src/index.ts';
 import {
@@ -11,6 +12,7 @@ import {
   gatewayToFake,
   gatewayToHandler,
   onPort,
+  onSocket,
   TOKEN,
 } from './helpers.ts';
 
@@ -97,6 +99,146 @@ describe('token', () => {
       path: `/v1/models?api_key=${TOKEN}`,
     });
     expect(inQuery.status).toBe(401);
+    expect(reached()).toBe(0);
+  });
+});
+
+describe('x-api-key', () => {
+  const WRONG = '0'.repeat(64);
+
+  it('is accepted in place of a bearer token, and neither header reaches the engine', async () => {
+    const seen: string[] = [];
+    const gateway = await gatewayToHandler((req, res) => {
+      seen.push(...Object.keys(req.headers));
+      res.end('ok');
+    });
+    for (const headers of [{ 'x-api-key': TOKEN }, { ...AUTH, 'x-api-key': TOKEN }]) {
+      expect((await call(gateway.port, { headers })).status).toBe(200);
+    }
+    expect(seen).toContain('host');
+    expect(seen).not.toContain('x-api-key');
+    expect(seen).not.toContain('authorization');
+  });
+
+  it('is refused when it is wrong or differs from the bearer token', async () => {
+    const { gateway, reached } = await gatewayToFake();
+    for (const headers of [
+      { 'x-api-key': '' },
+      { 'x-api-key': WRONG },
+      { 'x-api-key': `Bearer ${TOKEN}` },
+      { 'x-api-key': [TOKEN, WRONG] },
+      { ...AUTH, 'x-api-key': WRONG },
+      { ...AUTH, 'x-api-key': '' },
+      { authorization: `Bearer ${WRONG}`, 'x-api-key': TOKEN },
+      { authorization: `Basic ${TOKEN}`, 'x-api-key': TOKEN },
+    ]) {
+      const reply = await call(gateway.port, { headers });
+      expect(reply.status, JSON.stringify(headers)).toBe(401);
+      expect(codeOf(reply)).toBe('invalid_token');
+    }
+    // Node keeps only the first of two Authorization headers unless it is asked for all.
+    const twice = [TOKEN, WRONG].map((token) => `Authorization: Bearer ${token}\r\n`).join('');
+    const head = `GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:${gateway.port}\r\n`;
+    expect(await raw(gateway.port, `${head}${twice}Connection: close\r\n\r\n`)).toMatch(
+      /^HTTP\/1\.1 401 /,
+    );
+    expect(reached()).toBe(0);
+  });
+});
+
+describe('path', () => {
+  it('passes /v1/... and /health on', async () => {
+    const paths: unknown[] = [];
+    const gateway = await gatewayToHandler((req, res) => {
+      paths.push(req.url);
+      res.end('ok');
+    });
+    const allowed = ['/health', '/health?a=/slots', '/v1/models', '/v1/models/org%2Fname?a=../b'];
+    for (const path of allowed) {
+      expect((await call(gateway.port, { path, headers: AUTH })).status, path).toBe(200);
+    }
+    expect(paths).toEqual(allowed);
+  });
+
+  it('answers 404 to everything else without a connection to the engine', async () => {
+    const { server } = createFakeEngine();
+    let connections = 0;
+    server.on('connection', () => {
+      connections += 1;
+    });
+    const gateway = await gatewayTo(await onSocket(server));
+    for (const path of [
+      '/',
+      '/slots',
+      '/props',
+      '/metrics',
+      '/health/',
+      '/healthz',
+      '/v1',
+      '/v1/',
+      '/v10/models',
+      '/V1/models',
+      '//v1/models',
+      '/slots?/v1/models',
+      '/v1/../slots',
+      '/v1/./models',
+      '/v1//slots',
+      '/v1/%2e%2e/slots',
+      '/v1/..%2Fslots',
+      '/v1/%252e%252e/slots',
+      '/v1/..\\slots',
+      '/v1/models#/slots',
+      '/v1/%zz',
+    ]) {
+      const reply = await call(gateway.port, { path, headers: AUTH });
+      expect(reply.status, path).toBe(404);
+      expect(codeOf(reply)).toBe('path_not_allowed');
+    }
+    // Without the token nothing is said about the path.
+    expect((await call(gateway.port, { path: '/slots' })).status).toBe(401);
+    expect(connections).toBe(0);
+    expect((await call(gateway.port, { headers: AUTH })).status).toBe(200);
+    expect(connections).toBe(1);
+  });
+});
+
+describe('content type', () => {
+  it('passes a JSON body, and a request without a body whatever its type', async () => {
+    const { gateway } = await gatewayToFake();
+    for (const type of ['application/json', 'Application/JSON; charset=utf-8']) {
+      const headers = { ...AUTH, 'content-type': type };
+      expect((await call(gateway.port, { ...chat('hello'), headers })).status, type).toBe(200);
+    }
+    const headers = { ...AUTH, 'content-type': 'text/plain', 'content-length': 0 };
+    expect((await call(gateway.port, { headers })).status).toBe(200);
+  });
+
+  it('refuses any other body with 415 before the engine sees it', async () => {
+    const { gateway, reached } = await gatewayToFake();
+    for (const type of [
+      undefined,
+      'application/x-www-form-urlencoded',
+      'multipart/form-data; boundary=x',
+      'text/plain',
+      'text/plain; application/json',
+      'application/jsonp',
+    ]) {
+      for (const framing of [{}, { 'transfer-encoding': 'chunked' }]) {
+        const headers = {
+          ...AUTH,
+          ...framing,
+          ...(type === undefined ? {} : { 'content-type': type }),
+        };
+        const reply = await call(gateway.port, { ...chat('hello'), headers });
+        expect(reply.status, String(type)).toBe(415);
+        expect(codeOf(reply)).toBe('unsupported_media_type');
+      }
+    }
+    const head =
+      `POST /v1/completions HTTP/1.1\r\nHost: 127.0.0.1:${gateway.port}\r\n` +
+      `Authorization: Bearer ${TOKEN}\r\nConnection: close\r\nContent-Length: 2\r\n`;
+    const twoTypes = 'Content-Type: application/json\r\nContent-Type: text/plain\r\n';
+    expect(await raw(gateway.port, `${head}${twoTypes}\r\n{}`)).toMatch(/^HTTP\/1\.1 415 /);
     expect(reached()).toBe(0);
   });
 });
@@ -239,7 +381,8 @@ describe('caps', () => {
   it('decides on the declared size without waiting for the body', async () => {
     const { gateway } = await gatewayToFake({ limits: { requestBytes: 1000 } });
     const head =
-      `POST / HTTP/1.1\r\nHost: 127.0.0.1:${gateway.port}\r\n` +
+      `POST /v1/completions HTTP/1.1\r\nHost: 127.0.0.1:${gateway.port}\r\n` +
+      'Content-Type: application/json\r\n' +
       `Authorization: Bearer ${TOKEN}\r\nContent-Length: 1001\r\n`;
     expect(await raw(gateway.port, `${head}\r\n`)).toMatch(/^HTTP\/1\.1 413 /);
     // A refused client is not asked for the body first.
@@ -263,7 +406,7 @@ describe('caps', () => {
     // The client announces `Connection: close` and still gets to read the answer.
     const reply = await call(gateway.port, {
       ...chat(''),
-      headers: { ...AUTH, 'transfer-encoding': 'chunked' },
+      headers: { ...AUTH, 'content-type': 'application/json', 'transfer-encoding': 'chunked' },
       body: Buffer.alloc(2 * 1024 * 1024, 'x'),
     });
     expect(reply.status).toBe(413);

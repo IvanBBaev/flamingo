@@ -13,10 +13,12 @@ import { errnoOf, GatewayError, messageOf } from './errors.ts';
 import { secureSocket } from './paths.ts';
 import {
   allowedHosts,
+  bodyTypeAllowed,
   clientResponseHeaders,
   corsHeaders,
   engineRequestHeaders,
   hostAllowed,
+  pathAllowed,
   tokenChecker,
 } from './policy.ts';
 import { TOKEN_PATTERN } from './token.ts';
@@ -26,6 +28,8 @@ export const GATEWAY_HOST = '127.0.0.1';
 
 /** How long a refused client may keep sending before its connection is cut. */
 const LINGER_MS = 1000;
+/** How long the engine may send nothing. Provisional: a long prefill is silent as well. */
+const ENGINE_IDLE_MS = 15 * 60 * 1000;
 const PREFLIGHT_MAX_AGE_S = 600;
 
 /** Where the engine listens. The tcp form is only for engines without UNIX socket support. */
@@ -49,8 +53,8 @@ export type GatewayHandle = {
 };
 
 /**
- * Starts the only listener other processes can reach: loopback, bearer token, Host and Origin
- * allow-lists, and a streaming proxy to the engine. Prompts and answers pass through; they are
+ * Starts the only listener other processes can reach: loopback, token, allow-lists for Host,
+ * Origin and path, and a streaming proxy to the engine. Prompts and answers pass through; they are
  * never logged, cached or put into an error.
  */
 export async function startGateway(options: GatewayOptions): Promise<GatewayHandle> {
@@ -85,7 +89,7 @@ export async function startGateway(options: GatewayOptions): Promise<GatewayHand
       res.writeHead(204, { ...cors, ...preflightHeaders(req) }).end();
       return;
     }
-    if (!tokenMatches(req.headers.authorization)) {
+    if (!tokenMatches(req)) {
       return refuse(req, res, 401, 'invalid_token', {
         ...cors,
         'www-authenticate': 'Bearer',
@@ -93,6 +97,8 @@ export async function startGateway(options: GatewayOptions): Promise<GatewayHand
     }
     // An absolute URL here would ask for a proxy to somewhere else.
     if (!(req.url ?? '').startsWith('/')) return refuse(req, res, 400, 'invalid_path', cors);
+    if (!pathAllowed(req.url ?? '')) return refuse(req, res, 404, 'path_not_allowed', cors);
+    if (!bodyTypeAllowed(req)) return refuse(req, res, 415, 'unsupported_media_type', cors);
     if (Number(req.headers['content-length'] ?? 0) > config.limits.requestBytes) {
       return refuse(req, res, 413, 'request_too_large', cors);
     }
@@ -132,6 +138,14 @@ export async function startGateway(options: GatewayOptions): Promise<GatewayHand
       refuse(req, res, status, code, cors);
     };
 
+    const idle = setTimeout(() => {
+      // The engine is not silent when it waits for a client that does not read.
+      if (res.writableNeedDrain) idle.refresh();
+      else if (settled) upstream.destroy();
+      else settle(504, 'engine_timeout');
+    }, ENGINE_IDLE_MS);
+    upstream.on('socket', (socket) => socket.on('data', () => idle.refresh()));
+
     upstream.on('response', (reply) => {
       if (settled) {
         reply.destroy();
@@ -148,7 +162,10 @@ export async function startGateway(options: GatewayOptions): Promise<GatewayHand
       });
     });
     upstream.on('error', () => settle(502, 'engine_unreachable'));
-    upstream.on('close', () => settle(502, 'engine_unreachable'));
+    upstream.on('close', () => {
+      clearTimeout(idle);
+      settle(502, 'engine_unreachable');
+    });
     // The client left: stop the engine from generating for nobody.
     res.once('close', () => {
       settled = true;
@@ -210,11 +227,14 @@ function preflightHeaders(req: IncomingMessage): OutgoingHttpHeaders {
 const MESSAGES = {
   host_not_allowed: 'The Host header does not name this gateway.',
   origin_not_allowed: 'This origin is not in the allow-list.',
-  invalid_token: 'A valid bearer token is required.',
+  invalid_token: 'A valid gateway token is required.',
   invalid_path: 'The request target must be a path.',
+  path_not_allowed: 'Only /v1/... and /health are available.',
+  unsupported_media_type: 'A request body must be application/json.',
   request_too_large: 'The request body is larger than the configured limit.',
   too_many_streams: 'The configured number of concurrent requests is already running.',
   engine_unreachable: 'The engine did not answer.',
+  engine_timeout: 'The engine sent nothing for too long.',
 } as const;
 type Refusal = keyof typeof MESSAGES;
 

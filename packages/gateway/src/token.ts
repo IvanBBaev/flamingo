@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, mkdir, open, rm, type FileHandle } from 'node:fs/promises';
+import { link, mkdir, open, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { errnoOf, GatewayError, messageOf } from './errors.ts';
@@ -79,6 +79,30 @@ export async function loadOrCreateToken(options: TokenStoreOptions = {}): Promis
   }
   if (found.state === 'found') return { token: found.token, source: 'keychain' };
   return { token: await createTokenFile(filePath), source: 'file' };
+}
+
+export type RemovedToken = {
+  /** `unusable`: the Keychain could not be asked, so an item may still be in it. */
+  readonly keychain: 'removed' | 'missing' | 'unusable';
+  readonly file: 'removed' | 'missing';
+};
+
+/** Deletes the token from the Keychain and from the file; the next start makes a new one. */
+export async function removeToken(options: TokenStoreOptions = {}): Promise<RemovedToken> {
+  const filePath = options.filePath ?? defaultTokenPath();
+  const security = options.security ?? runSecurity;
+
+  const { code } = await security(['delete-generic-password', '-a', ACCOUNT, '-s', SERVICE]);
+  const keychain = code === 0 ? 'removed' : code === NOT_FOUND ? 'missing' : 'unusable';
+  try {
+    await unlink(filePath);
+    return { keychain, file: 'removed' };
+  } catch (error) {
+    if (errnoOf(error) === 'ENOENT') return { keychain, file: 'missing' };
+    throw new GatewayError('token-store', `cannot delete ${filePath}: ${messageOf(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 function newToken(): string {

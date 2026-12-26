@@ -1,7 +1,18 @@
-import { createServer, request, type IncomingHttpHeaders } from 'node:http';
+import { createServer, request, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
 import { createFakeEngine } from '@memfit/engine-fake';
-import { describe, expect, it, vi } from 'vitest';
-import { AUTH, call, chat, gatewayTo, gatewayToFake, gatewayToHandler, onPort } from './helpers.ts';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  AUTH,
+  call,
+  chat,
+  codeOf,
+  gatewayTo,
+  gatewayToFake,
+  gatewayToHandler,
+  onPort,
+  TOKEN,
+  type Reply,
+} from './helpers.ts';
 
 describe('proxy', () => {
   it('passes a chat completion through a UNIX socket', async () => {
@@ -60,7 +71,7 @@ describe('proxy', () => {
         ...AUTH,
         cookie: 'a=b',
         referer: 'http://localhost/',
-        'x-api-key': 'k',
+        'x-api-key': TOKEN,
         'x-hop': '1',
         connection: 'x-hop',
         accept: 'application/json',
@@ -133,7 +144,7 @@ describe('proxy', () => {
       for (const framing of variants) {
         const reply = await call(gateway.port, {
           method,
-          headers: { ...AUTH, ...framing },
+          headers: { ...AUTH, 'content-type': 'application/json', ...framing },
           body: 'hello',
         });
         expect(reply.status).toBe(201);
@@ -154,13 +165,16 @@ describe('proxy', () => {
       res.write('first');
     });
     await new Promise<void>((resolve) => {
-      const req = request({ host: '127.0.0.1', port: gateway.port, headers: AUTH }, (res) => {
-        res.on('error', () => {});
-        res.once('data', () => {
-          req.destroy();
-          resolve();
-        });
-      });
+      const req = request(
+        { host: '127.0.0.1', port: gateway.port, path: '/v1/models', headers: AUTH },
+        (res) => {
+          res.on('error', () => {});
+          res.once('data', () => {
+            req.destroy();
+            resolve();
+          });
+        },
+      );
       req.on('error', () => {});
       req.end();
     });
@@ -176,7 +190,12 @@ describe('proxy', () => {
         closed = true;
       });
     });
-    const req = request({ host: '127.0.0.1', port: gateway.port, headers: AUTH });
+    const req = request({
+      host: '127.0.0.1',
+      port: gateway.port,
+      path: '/v1/models',
+      headers: AUTH,
+    });
     req.on('error', () => {});
     req.end();
     await vi.waitFor(() => expect(started).toBe(true));
@@ -217,5 +236,112 @@ describe('proxy', () => {
     await expect(call(gateway.port, { headers: AUTH })).rejects.toMatchObject({
       code: 'ECONNREFUSED',
     });
+  });
+});
+
+describe('silent engine', () => {
+  const MINUTE = 60_000;
+
+  /** An engine the test speaks for. Only the timers are faked; the sockets are real. */
+  async function silentEngine() {
+    let resolve = (_res: ServerResponse): void => {};
+    const asked = new Promise<ServerResponse>((done) => {
+      resolve = done;
+    });
+    let closed = false;
+    const gateway = await gatewayToHandler((req, res) => {
+      req.resume();
+      res.on('close', () => {
+        closed = true;
+      });
+      resolve(res);
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    return { gateway, asked, closed: () => closed };
+  }
+
+  /** Lets real socket traffic happen; `setImmediate` is not faked. */
+  async function until(condition: () => boolean): Promise<void> {
+    const end = performance.now() + 5000;
+    while (!condition()) {
+      if (performance.now() > end) throw new Error('the condition was not met in 5 s');
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  it('gets 504 after 15 minutes without a byte, and its connection is closed', async () => {
+    const { gateway, asked, closed } = await silentEngine();
+    let reply: Reply | undefined;
+    const pending = call(gateway.port, chat('hello')).then((value) => (reply = value));
+    await asked;
+    vi.advanceTimersByTime(15 * MINUTE - 1);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect([reply, closed()]).toEqual([undefined, false]);
+    vi.advanceTimersByTime(1);
+    const answer = await pending;
+    expect(answer.status).toBe(504);
+    expect(codeOf(answer)).toBe('engine_timeout');
+    await until(closed);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('is not assumed while a stream keeps sending; a stream that stops is cut', async () => {
+    const { gateway, asked, closed } = await silentEngine();
+    let text = '';
+    let error: unknown;
+    const { headers, method, path, body } = chat('hello', { stream: true });
+    const req = request({ host: '127.0.0.1', port: gateway.port, headers, method, path }, (res) => {
+      res.on('data', (data: Buffer) => {
+        text += data.toString();
+      });
+      res.on('error', (reason) => {
+        error = reason;
+      });
+    });
+    req.end(body);
+    const engine = await asked;
+    for (let sent = 1; sent <= 4; sent += 1) {
+      vi.advanceTimersByTime(14 * MINUTE);
+      engine.write('x');
+      await until(() => text.length === sent);
+    }
+    expect([closed(), error]).toEqual([false, undefined]);
+    vi.advanceTimersByTime(15 * MINUTE);
+    await until(() => error !== undefined && closed());
+    expect(error).toMatchObject({ code: 'ECONNRESET' });
+  });
+
+  it('is not blamed for a client that does not read', async () => {
+    const { gateway, asked, closed } = await silentEngine();
+    const size = 32 * 1024 * 1024;
+    let received = 0;
+    let ended = false;
+    let start = (): void => {};
+    const req = request(
+      { host: '127.0.0.1', port: gateway.port, headers: AUTH, path: '/v1/models' },
+      (res) => {
+        start = () => {
+          res.on('data', (data: Buffer) => {
+            received += data.length;
+          });
+          res.on('end', () => {
+            ended = true;
+          });
+        };
+      },
+    );
+    req.end();
+    const engine = await asked;
+    engine.end(Buffer.alloc(size, 'x'));
+    // Real time for the buffers on the way to fill up.
+    const filled = performance.now() + 200;
+    await until(() => performance.now() > filled);
+    vi.advanceTimersByTime(40 * MINUTE);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed()).toBe(false);
+    start();
+    await until(() => ended);
+    expect(received).toBe(size);
   });
 });
