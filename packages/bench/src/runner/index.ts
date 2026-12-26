@@ -74,6 +74,14 @@ import {
   type EngineExit,
   type FailurePhase,
 } from './death.ts';
+import {
+  clockReader,
+  preventSleep,
+  sleepReason,
+  type ClockPair,
+  type KeepAwake,
+  type ReadClocks,
+} from './awake.ts';
 import { EnforcementRequiredError, requireEnforcement } from './enforced.ts';
 import { openRecipeEngine } from './engine.ts';
 import { guardSession, lastOutput, withOutput } from './guarded.ts';
@@ -88,6 +96,7 @@ export {
   recordedArgv,
   type RecipeEngineOptions,
 } from './engine.ts';
+export { preventSleep, type ClockPair, type KeepAwake, type ReadClocks };
 export { EnforcementRequiredError };
 export { EngineDeathError, type EngineExit } from './death.ts';
 export { jetsamReader, parseJetsamReport, type JetsamReason } from './jetsam.ts';
@@ -171,6 +180,13 @@ export type BenchCollaborators = {
    * before the first pre-flight; throws when an orphan cannot be ended.
    */
   readonly sweepBallast: (runDir: string, warn: (message: string) => void) => Promise<SweepResult>;
+  /** Read before and after each workload, to see whether the system slept in between. */
+  readonly clocks: ReadClocks;
+  /**
+   * Keeps the Mac awake for the whole run. Absent in `defaultCollaborators`, so that a test that
+   * builds on them starts no helper; `liveCollaborators` has it.
+   */
+  readonly keepAwake?: KeepAwake;
 };
 
 export type BenchRunOptions = {
@@ -240,7 +256,13 @@ export function defaultCollaborators(): BenchCollaborators {
     lockPath: defaultLockPath(homedir()),
     warn: (message) => process.stderr.write(`memfit bench: ${message}\n`),
     sweepBallast: (runDir, warn) => sweepOrphanedBallast(runDir, realSweepTools({ warn })),
+    clocks: clockReader(),
   };
+}
+
+/** What the CLI runs with: the real collaborators and the helper that prevents sleep. */
+export function liveCollaborators(): BenchCollaborators {
+  return { ...defaultCollaborators(), keepAwake: preventSleep };
 }
 
 /**
@@ -260,7 +282,12 @@ export async function runBench(
   });
   try {
     await collaborators.sweepBallast(ballastRunDir(collaborators.lockPath), collaborators.warn);
-    return await runLocked(options, collaborators);
+    const letSleep = collaborators.keepAwake?.(collaborators.warn);
+    try {
+      return await runLocked(options, collaborators);
+    } finally {
+      letSleep?.();
+    }
   } finally {
     await lock.release();
   }
@@ -404,6 +431,7 @@ export async function runLocked(
       ...(signal === undefined ? {} : { signal }),
     };
     const freeBytes = c.freeMemory();
+    const clocks = await c.clocks();
 
     const validity = await c.validity({ ...context, freeBytes, loadAvg1, settleMs });
     const cold = cacheState === 'cold';
@@ -571,13 +599,18 @@ export async function runLocked(
       if (!(error instanceof CycleDeath)) throw error;
       death = error.death;
     }
+    const slept = sleepReason(clocks, await c.clocks());
     if (death !== undefined) {
       const trials = [...cycles, death];
       const start = trials[0]?.launchStart ?? 0;
       const memory = mergeSeries(
         trials.map((t) => ({ series: t.memory, offsetMs: t.launchStart - start })),
       );
-      await recordFailure(name, host, { ...death, memory });
+      await recordFailure(name, host, {
+        ...death,
+        memory,
+        reasons: [...death.reasons, ...(slept === undefined ? [] : [slept])],
+      });
       continue;
     }
     const first = cycles[0];
@@ -612,6 +645,7 @@ export async function runLocked(
     if (flags.enforcedGb !== undefined && cycles.some((t) => t.cache.status === 'not-run')) {
       reasons.push(`enforcement: ${flags.enforcedGb} GB requested, not applied`);
     }
+    if (slept !== undefined) reasons.push(slept);
     reasons.push(...inRunReasons(memory, host.swapUsedBytes));
     if (flags.parity && cacheState === 'reference' && parity?.status === 'done') {
       if (!session.build?.executableSha256 || !session.version || session.version === 'unknown')

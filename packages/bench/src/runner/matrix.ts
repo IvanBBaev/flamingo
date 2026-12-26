@@ -1,5 +1,4 @@
 import { configuration } from './identity.ts';
-import { spawn } from 'node:child_process';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -30,6 +29,7 @@ import {
   type BenchCollaborators,
   type SizeCache,
 } from './index.ts';
+import { preventSleep, type KeepAwake } from './awake.ts';
 import { openMatrixJournal, type JournalEntry } from './journal.ts';
 import {
   drawSeed,
@@ -207,17 +207,6 @@ export async function previewMatrix(
   };
 }
 
-function preventSleep(warn: (s: string) => void) {
-  if (process.platform !== 'darwin') return () => {};
-  const child = spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], {
-    stdio: 'ignore',
-  });
-  child.on('error', (e) => warn('caffeinate: ' + e.message));
-  return () => {
-    child.kill();
-  };
-}
-
 /** Calls `onEnd` after `ms`; the result cancels it. */
 export type StartTimer = (ms: number, onEnd: () => void) => () => void;
 const startTimeout: StartTimer = (ms, onEnd) => {
@@ -241,7 +230,7 @@ type Options = CellSelection & {
   /** Runs the cells an earlier run stopped in, instead of skipping them. */
   retryCrashed?: boolean;
   signal?: AbortSignal;
-  keepAwake?: typeof preventSleep;
+  keepAwake?: KeepAwake;
   /** The timer behind `maxCellMinutes`. */
   startTimer?: StartTimer;
 };
@@ -267,7 +256,7 @@ export async function runMatrix(
     });
     try {
       await c.sweepBallast(ballastRunDir(c.lockPath), c.warn);
-      const stop = (options.keepAwake ?? preventSleep)(c.warn);
+      const stop = (options.keepAwake ?? c.keepAwake ?? preventSleep)(c.warn);
       try {
         return await executeMatrix(matrix, cells, c, signal, options);
       } finally {

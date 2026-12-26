@@ -7,7 +7,7 @@ import {
   DEFAULT_CONTEXT,
   PROFILES,
   CACHE_STATES,
-  defaultCollaborators,
+  liveCollaborators,
   fitsContext,
   runBench,
   matrixSchema,
@@ -215,7 +215,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
 
 /** `memfit bench` with replaceable collaborators (tests inject the host probe and sampler). */
 export function createBenchCommand(
-  collaborators: () => BenchCollaborators = defaultCollaborators,
+  collaborators: () => BenchCollaborators = liveCollaborators,
 ): Command {
   return {
     name: 'bench',
