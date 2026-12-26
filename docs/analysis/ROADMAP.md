@@ -1490,7 +1490,7 @@ lose a result: take them first.
 | P0-69 | Documents in step | K | done | — |
 | P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-69 |
 | P0-71 | K1 preparation on the Mac | owner | blocked-owner | P0-70 |
-| P0-72 | Read-only lookups for `memfit status` | H, I | open | P0-64, P0-65 |
+| P0-72 | Read-only lookups for `memfit status` | H, I | done | P0-64, P0-65 |
 
 ### Not in this round
 
