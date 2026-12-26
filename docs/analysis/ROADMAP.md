@@ -1483,7 +1483,7 @@ lose a result: take them first.
 | P0-62 | Run ergonomics | G | open | P0-61 |
 | P0-63 | Recheck after an engine update | G | open | P0-62, P0-54 |
 | P0-64 | Gateway: `x-api-key`, path list, content type, idle timeout | H | done | — |
-| P0-65 | `models info`, `models verify` and JSON listings | I | open | — |
+| P0-65 | `models info`, `models verify` and JSON listings | I | done | — |
 | P0-66 | `memfit inspect` | J | open | P0-38 |
 | P0-67 | CLI shell: help per command, suggestions, `--offline` everywhere, `net log` | J | open | P0-38 |
 | P0-68 | `memfit status` and `memfit clean` | J | open | P0-38, P0-72 |
