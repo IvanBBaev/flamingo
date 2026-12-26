@@ -13,6 +13,8 @@ export const validityPreflightSchema = z.strictObject({
   /** Thermal state as `HostReport.thermal` reports it, e.g. `nominal`. */
   thermal: z.string(),
   freeBytes: bytes,
+  /** `HostReport.availableBytes`: `null` when unreadable, absent when the host report has none. */
+  availableBytes: bytes.nullable().optional(),
   swapStartBytes: bytes,
   settleMs: z.number().nonnegative(),
   loadAvg1: z.number().nonnegative(),

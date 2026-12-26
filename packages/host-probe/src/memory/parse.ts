@@ -28,6 +28,24 @@ export function parsePressureLevel(text: string): MemorySample['pressure'] | nul
   }
 }
 
+/**
+ * What macOS can hand out without swapping, from `vm_stat`: the free, inactive, speculative and
+ * purgeable pages × page size; `null` when any of them is absent. `vm_stat` leaves speculative
+ * pages out of "Pages free". An upper estimate: a purgeable page can be inactive too, and an
+ * inactive anonymous page is compressed before it is reused.
+ */
+export function parseAvailableBytes(text: string): number | null {
+  const pageSize = /page size of (\d+) bytes/.exec(text)?.[1];
+  if (pageSize === undefined) return null;
+  let pages = 0;
+  for (const kind of ['free', 'inactive', 'speculative', 'purgeable']) {
+    const count = new RegExp(`^Pages ${kind}:\\s*(\\d+)`, 'm').exec(text)?.[1];
+    if (count === undefined) return null;
+    pages += Number(count);
+  }
+  return pages * Number(pageSize);
+}
+
 /** Compressor size from `vm_stat`: "Pages occupied by compressor" × page size; `null` if absent. */
 export function parseCompressedBytes(text: string): number | null {
   const pageSize = /page size of (\d+) bytes/.exec(text)?.[1];

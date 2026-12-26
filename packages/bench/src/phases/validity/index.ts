@@ -24,8 +24,10 @@ export type ValidityThresholds = {
   readonly requireLowPowerModeOff: boolean;
   /** The only thermal state a valid run may start in. */
   readonly thermal: string;
-  /** Minimum free RAM at the start of a workload. */
+  /** Minimum available RAM at the start of a workload (free RAM where that is unreadable). */
   readonly minFreeBytes: number;
+  /** A run next to another model server, or with an unreadable process list, is INVALID. */
+  readonly requireNoOtherEngines: boolean;
   /** Swap in use at the start; 0 means a run must start from a machine that has not swapped. */
   readonly maxSwapStartBytes: number;
   /** Background load: 1-minute load average per CPU core (performance + efficiency). */
@@ -49,17 +51,19 @@ export type ValidityThresholds = {
  *   throughout").
  * - `requireAcPower`, `thermal`: the pre-flight list of story P0-05; the strictest reading
  *   (AC only, thermal exactly `nominal` as host-probe reports it).
- * - `requireLowPowerModeOff`: story P0-45.
+ * - `requireLowPowerModeOff`: story P0-45. `requireNoOtherEngines`: story P0-46.
  * - `minFreeBytes`, `maxSwapStartBytes`, `maxLoadPerCore`, `aaBoundPct`, `canaryMaxDeltaPct`:
  *   not stated in ADR 0002; conservative values chosen by P0-05 until the X1 calibration
- *   (P0-08) measures better ones. `freeBytes` is the kernel's free page count (`os.freemem`),
- *   which excludes the file cache, so it reads low on macOS.
+ *   (P0-08) measures better ones. `minFreeBytes` applies to `HostReport.availableBytes`; the
+ *   kernel's free page count (`os.freemem`) excludes the file cache, so it reads low on macOS
+ *   and decides only where `availableBytes` is missing.
  */
 export const VALIDITY_THRESHOLDS: ValidityThresholds = Object.freeze({
   requireAcPower: true,
   requireLowPowerModeOff: true,
   thermal: 'nominal',
   minFreeBytes: 2 * GIB,
+  requireNoOtherEngines: true,
   maxSwapStartBytes: 0,
   maxLoadPerCore: 0.25,
   maxSwapDeltaBytes: 0,
@@ -76,7 +80,8 @@ export function formatMib(bytes: number): string {
 
 /**
  * The pre-flight verdict for one workload, decided only from the context (no machine reads):
- * AC power, Low Power Mode, thermal state, free RAM, swap at start and background load.
+ * AC power, Low Power Mode, thermal state, available RAM, other engines, swap at start and
+ * background load.
  */
 export function checkPreflight(
   context: ValidityContext,
@@ -93,10 +98,20 @@ export function checkPreflight(
     if (lowPowerMode === null) reasons.push('low power mode unreadable');
   }
   if (host.thermal !== thresholds.thermal) reasons.push(`thermal: ${host.thermal}`);
-  if (freeBytes < thresholds.minFreeBytes) {
+  // Free RAM is never more than the available RAM, so it is the safe stand-in for it.
+  const { availableBytes, otherEngines } = host;
+  const [ram, ramBytes] =
+    typeof availableBytes === 'number' ? ['available', availableBytes] : ['free', freeBytes];
+  if (ramBytes < thresholds.minFreeBytes) {
     reasons.push(
-      `free RAM ${formatMib(freeBytes)} MiB below ${formatMib(thresholds.minFreeBytes)} MiB`,
+      `${ram} RAM ${formatMib(ramBytes)} MiB below ${formatMib(thresholds.minFreeBytes)} MiB`,
     );
+  }
+  if (thresholds.requireNoOtherEngines) {
+    if (otherEngines === null) reasons.push('other engines unreadable');
+    for (const { name, residentBytes } of otherEngines ?? []) {
+      reasons.push(`another engine holds memory: ${name} ${(residentBytes / GIB).toFixed(1)} GiB`);
+    }
   }
   if (host.swapUsedBytes > thresholds.maxSwapStartBytes) {
     reasons.push(`swap in use at start: ${formatMib(host.swapUsedBytes)} MiB`);
@@ -119,6 +134,7 @@ export function checkPreflight(
       ...(lowPowerMode === undefined ? {} : { lowPowerMode }),
       thermal: host.thermal,
       freeBytes: Math.max(0, Math.round(freeBytes)),
+      ...(availableBytes === undefined ? {} : { availableBytes }),
       swapStartBytes: host.swapUsedBytes,
       loadAvg1: Math.max(0, loadAvg1),
     },

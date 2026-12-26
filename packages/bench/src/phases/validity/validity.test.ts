@@ -337,6 +337,8 @@ describe('runner wiring', () => {
       model: 'Mac17,2',
       gpuWorkingSetBytes: 17 * GIB,
       lowPowerMode: false,
+      availableBytes: 12 * GIB,
+      otherEngines: [],
       notes: ['iogpu.wired_limit_mb unset; using the estimated default 1 bytes'],
     };
     const after = await runWith(samples, { probeHost: () => Promise.resolve(host) });
@@ -345,6 +347,7 @@ describe('runner wiring', () => {
     expect(read.host).toEqual(host);
     expect(read.validity.status).toBe('valid');
     expect(read.validity.preflight.lowPowerMode).toBe(false);
+    expect(read.validity.preflight.availableBytes).toBe(12 * GIB);
     expect(read.configuration?.machineSha256).toMatch(/^[a-f0-9]{64}$/);
     expect(read.configuration?.machineSha256).toBe(before.configuration?.machineSha256);
   }, 30_000);

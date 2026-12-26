@@ -229,7 +229,8 @@ type ValidityReport = {
   status: "valid" | "INVALID";
   reasons: string[];               // "on battery", "low power mode", "thermal: serious", ...
   preflight: { acPower: boolean; lowPowerMode?: boolean | null; thermal: string;
-               freeBytes: number; swapStartBytes: number; settleMs: number; loadAvg1: number };
+               freeBytes: number; availableBytes?: number | null; swapStartBytes: number;
+               settleMs: number; loadAvg1: number };
   inRun: { thermalWorst: string; thermalSamples: number };   // thermal state during the run
   aa?: { spreadPct: number; boundPct: number };   // A/A calibration of this session
   canary?: { recipeId: string; deltaPct: number }; // canary engine vs its reference row
@@ -258,6 +259,12 @@ An INVALID report has at least one reason and a valid one has none. `settleMs` i
 for the host to settle before the workload. Low Power Mode gives the reason `low power mode`,
 an unreadable one (`null`) `low power mode unreadable`.
 
+The memory minimum applies to `availableBytes` (`available RAM <n> MiB below <n> MiB`). Where
+that is `null` or absent it applies to `freeBytes` (`free RAM ...`), which leaves out the file
+cache and reads low. Each entry of `HostReport.otherEngines` gives the reason
+`another engine holds memory: <name> <n.n> GiB`, an unreadable list (`null`)
+`other engines unreadable`.
+
 ### 3.5 `HostReport`
 
 ```ts
@@ -267,6 +274,8 @@ type HostReport = {
   cores: { perf: number; eff: number; gpu: number | null };
   memBytes: number; wireLimitBytes: number; swapUsedBytes: number;
   gpuWorkingSetBytes?: number | null;   // Metal's recommendedMaxWorkingSetSize
+  availableBytes?: number | null;       // vm_stat: free + inactive + speculative + purgeable
+  otherEngines?: { name: string; residentBytes: number }[] | null;   // see below
   macos: string; power: "ac" | "battery";
   lowPowerMode?: boolean | null;   // null: unreadable, which pre-flight rejects
   thermal: string;                 // "nominal" | "fair" | "serious" | "critical", see below
@@ -280,7 +289,15 @@ type HostReport = {
 
 `thermal` is `NSProcessInfo.thermalState`, read with `osascript`. When that fails it comes from
 `pmset -g therm`, which shows recorded warnings only: `nominal`, `warning-<level>` or
-`unknown`. `probeHost` always writes the four optional fields; they are absent in records
+`unknown`.
+
+`availableBytes` is what macOS can hand out without swapping; it is an upper estimate.
+`otherEngines` lists the running model servers with more than 1 GiB resident, largest first. The
+programs come from a fixed list (`OTHER_ENGINE_PROGRAMS` in `@memfit/host-probe`), and only the
+listed name and the size are written: no path, argument, pid or user. A program outside the list
+is never written.
+
+`probeHost` always writes the six optional fields; they are absent in records
 written before them. None of them enters `configuration.machineSha256` (§3.3), so records from
 before and after stay comparable.
 

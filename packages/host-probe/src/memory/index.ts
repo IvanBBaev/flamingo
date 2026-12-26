@@ -2,6 +2,12 @@ import { memorySampleSchema, type MemorySample } from '@memfit/contracts';
 import { runCommand, type RunCommand } from '../hardware/run.ts';
 import { parseCompressedBytes, parsePressureLevel, parseSwapUsed } from './parse.ts';
 
+export {
+  OTHER_ENGINE_MIN_BYTES,
+  OTHER_ENGINE_PROGRAMS,
+  type OtherEngine,
+} from './other-engines.ts';
+
 export type ProbeMemoryOptions = {
   /** Receives one line per value that could not be read and was defaulted. */
   readonly onWarning?: (message: string) => void;

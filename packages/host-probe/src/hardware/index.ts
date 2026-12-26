@@ -3,6 +3,8 @@ import { access, statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { HOST_REPORT_SCHEMA_ID, hostReportSchema, type HostReport } from '@memfit/contracts';
+import { readOtherEngines } from '../memory/other-engines.ts';
+import { parseAvailableBytes } from '../memory/parse.ts';
 import {
   defaultWireLimitBytes,
   macClass,
@@ -82,8 +84,8 @@ const EXTRA_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin'];
 
 /**
  * HostReport v0 (data-contracts §3.5): chip, Mac model, cores, RAM, wire limit, Metal's
- * working-set limit, swap, macOS, power, Low Power Mode, thermal, free disk, `macClass` and the
- * measurement tools. `engines` stays empty here; the engine scan belongs to W1-03. Never throws
+ * working-set limit, available memory, other engines, swap, macOS, power, Low Power Mode,
+ * thermal, free disk, `macClass` and the measurement tools. `engines` stays empty here; the engine scan belongs to W1-03. Never throws
  * for a missing tool: each unreadable value gets a documented default and a line in `notes`.
  */
 export async function probeHost(options: ProbeHostOptions = {}): Promise<HostReport> {
@@ -95,18 +97,31 @@ export async function probeHost(options: ProbeHostOptions = {}): Promise<HostRep
   };
   const modelsDir = options.modelsDir ?? join(tools.home, '.memfit', 'models');
 
-  const [sysctl, swVers, batt, facts, ioreg, footprint, vmtouch, llamaServer, diskFree] =
-    await Promise.all([
-      tools.run('/usr/sbin/sysctl', SYSCTL_NAMES),
-      tools.run('/usr/bin/sw_vers', []),
-      tools.run('/usr/bin/pmset', ['-g', 'batt']),
-      readSystemFacts(tools.run),
-      tools.run('/usr/sbin/ioreg', ['-rc', 'AGXAccelerator', '-d', '1']),
-      tools.canExecute('/usr/bin/footprint'),
-      findTool(tools, 'vmtouch'),
-      findTool(tools, 'llama-server'),
-      freeDisk(tools, modelsDir),
-    ]);
+  const [
+    sysctl,
+    swVers,
+    batt,
+    facts,
+    ioreg,
+    vmStat,
+    otherEngines,
+    footprint,
+    vmtouch,
+    llamaServer,
+    diskFree,
+  ] = await Promise.all([
+    tools.run('/usr/sbin/sysctl', SYSCTL_NAMES),
+    tools.run('/usr/bin/sw_vers', []),
+    tools.run('/usr/bin/pmset', ['-g', 'batt']),
+    readSystemFacts(tools.run),
+    tools.run('/usr/sbin/ioreg', ['-rc', 'AGXAccelerator', '-d', '1']),
+    tools.run('/usr/bin/vm_stat', []),
+    readOtherEngines(tools.run),
+    tools.canExecute('/usr/bin/footprint'),
+    findTool(tools, 'vmtouch'),
+    findTool(tools, 'llama-server'),
+    freeDisk(tools, modelsDir),
+  ]);
 
   const values = parseSysctlValues(sysctl.stdout);
   const read = <T>(value: T | null, fallback: T, what: string): T => {
@@ -144,6 +159,9 @@ export async function probeHost(options: ProbeHostOptions = {}): Promise<HostRep
     memBytes,
     wireLimitBytes,
     gpuWorkingSetBytes: read(facts.gpuWorkingSetBytes, null, 'Metal working-set limit'),
+    availableBytes: read(parseAvailableBytes(vmStat.stdout), null, 'available memory (vm_stat)'),
+    // Fail safe: pre-flight rejects `null`.
+    otherEngines: read(otherEngines, null, 'process list'),
     swapUsedBytes: read(parseSwapUsed(values.get('vm.swapusage') ?? ''), 0, 'swap'),
     macos: read(parseSwVers(swVers.stdout), 'unknown', 'macOS version'),
     // Fail safe: an unreadable power source counts as battery, which pre-flight rejects.

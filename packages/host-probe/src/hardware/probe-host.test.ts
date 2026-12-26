@@ -13,6 +13,7 @@ const missing = (file: string): RunResult => ({
   detail: `${file}: ENOENT`,
 });
 const GIB = 1024 ** 3;
+const VM_STAT = readFileSync(new URL('../memory/fixtures/vm_stat.txt', import.meta.url), 'utf8');
 
 function answer(file: string, args: readonly string[]): RunResult {
   if (file === '/usr/sbin/sysctl') return ok(fixture('sysctl-hw.txt'));
@@ -21,6 +22,8 @@ function answer(file: string, args: readonly string[]): RunResult {
   if (file === '/usr/bin/pmset' && args.includes('therm')) return ok(fixture('pmset-therm.txt'));
   if (file === '/usr/bin/osascript') return ok(fixture('osascript-facts.txt'));
   if (file === '/usr/sbin/ioreg') return ok(fixture('ioreg-agx.txt'));
+  if (file === '/usr/bin/vm_stat') return ok(VM_STAT);
+  if (file === '/bin/ps') return ok('    1  20000 /sbin/launchd\n');
   return missing(file);
 }
 
@@ -52,6 +55,8 @@ describe('probeHost', () => {
       memBytes: 24 * GIB,
       wireLimitBytes: 16 * GIB,
       gpuWorkingSetBytes: 19069665280,
+      availableBytes: (10661 + 255758 + 877 + 16) * 16384,
+      otherEngines: [],
       swapUsedBytes: Math.round(13741.06 * 1024 ** 2),
       macos: '27.0.1 (26A434)',
       power: 'ac',
@@ -107,6 +112,8 @@ describe('probeHost', () => {
       model: null,
       gpuWorkingSetBytes: null,
       lowPowerMode: null,
+      availableBytes: null,
+      otherEngines: null,
       cores: { perf: 0, eff: 0, gpu: null },
       memBytes: 0,
       macos: 'unknown',
@@ -118,8 +125,8 @@ describe('probeHost', () => {
     });
     expect(report.notes).toEqual(warnings);
     // One line per value, and none carries a path of this Mac.
-    expect(warnings).toHaveLength(15);
-    expect(new Set(warnings).size).toBe(15);
+    expect(warnings).toHaveLength(17);
+    expect(new Set(warnings).size).toBe(17);
     expect(warnings.join('\n')).not.toContain('/nowhere');
   });
 

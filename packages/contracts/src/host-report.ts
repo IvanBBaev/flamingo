@@ -21,6 +21,19 @@ export const hostReportSchema = z.strictObject({
   wireLimitBytes: bytes,
   /** Metal's `recommendedMaxWorkingSetSize`; `null` when unreadable. */
   gpuWorkingSetBytes: bytes.nullable().optional(),
+  /**
+   * Free, inactive, speculative and purgeable pages (`vm_stat`): what macOS can hand out without
+   * swapping; `null` when unreadable.
+   */
+  availableBytes: bytes.nullable().optional(),
+  /**
+   * Running model servers from a fixed list with more than 1 GiB resident, by name and size
+   * only; `null` when the process list was unreadable.
+   */
+  otherEngines: z
+    .array(z.strictObject({ name: z.string().min(1), residentBytes: bytes }))
+    .nullable()
+    .optional(),
   swapUsedBytes: bytes,
   /** macOS product version and build. */
   macos: z.string(),

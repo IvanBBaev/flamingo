@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { RunResult } from '../hardware/run.ts';
 import { probeMemory } from './index.ts';
-import { parseCompressedBytes, parsePressureLevel, parseSwapUsed } from './parse.ts';
+import {
+  parseAvailableBytes,
+  parseCompressedBytes,
+  parsePressureLevel,
+  parseSwapUsed,
+} from './parse.ts';
 
 const vmStat = readFileSync(new URL('fixtures/vm_stat.txt', import.meta.url), 'utf8');
 const ok = (stdout: string): RunResult => ({ status: 'ok', stdout, detail: '' });
@@ -17,6 +22,12 @@ describe('memory parsers', () => {
     expect(parsePressureLevel('9')).toBeNull();
     expect(parseCompressedBytes(vmStat)).toBe(749829 * 16384);
     expect(parseCompressedBytes('')).toBeNull();
+  });
+
+  it('add up the available pages, or give null when a count is absent', () => {
+    expect(parseAvailableBytes(vmStat)).toBe((10661 + 255758 + 877 + 16) * 16384);
+    expect(parseAvailableBytes(vmStat.replace(/^Pages purgeable.*$/m, ''))).toBeNull();
+    expect(parseAvailableBytes('')).toBeNull();
   });
 });
 
