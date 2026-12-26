@@ -1,0 +1,1 @@
+{"lowPowerMode":false,"thermalState":0,"gpuWorkingSetBytes":19069665280}

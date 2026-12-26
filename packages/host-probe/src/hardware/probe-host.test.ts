@@ -19,6 +19,7 @@ function answer(file: string, args: readonly string[]): RunResult {
   if (file === '/usr/bin/sw_vers') return ok(fixture('sw_vers.txt'));
   if (file === '/usr/bin/pmset' && args.includes('batt')) return ok(fixture('pmset-batt.txt'));
   if (file === '/usr/bin/pmset' && args.includes('therm')) return ok(fixture('pmset-therm.txt'));
+  if (file === '/usr/bin/osascript') return ok(fixture('osascript-facts.txt'));
   if (file === '/usr/sbin/ioreg') return ok(fixture('ioreg-agx.txt'));
   return missing(file);
 }
@@ -46,17 +47,21 @@ describe('probeHost', () => {
     expect(report).toEqual({
       schema: 'memfit.host-report/0',
       chip: 'Apple M5',
+      model: 'Mac17,2',
       cores: { perf: 4, eff: 6, gpu: 10 },
       memBytes: 24 * GIB,
       wireLimitBytes: 16 * GIB,
+      gpuWorkingSetBytes: 19069665280,
       swapUsedBytes: Math.round(13741.06 * 1024 ** 2),
       macos: '27.0.1 (26A434)',
       power: 'ac',
+      lowPowerMode: false,
       thermal: 'nominal',
       diskFreeBytes: 100 * GIB,
       macClass: 'M5-24GB',
       engines: [],
       tools: { footprint: true, vmtouch: null, llamaServer: '/opt/homebrew/bin/llama-server' },
+      notes: ['iogpu.wired_limit_mb unset; using the estimated default 17179869184 bytes'],
     });
     // Free disk is read at the nearest existing ancestor of ~/.memfit/models.
     expect(freeAsked).toEqual(['/home/.memfit/models', '/home/.memfit', '/home']);
@@ -82,6 +87,7 @@ describe('probeHost', () => {
       },
     });
     expect(report.wireLimitBytes).toBe(20 * GIB);
+    expect(report.notes).toEqual([]);
   });
 
   it('every tool missing: a valid report with fail-safe defaults and warnings, no throw', async () => {
@@ -98,6 +104,9 @@ describe('probeHost', () => {
     });
     expect(report).toMatchObject({
       chip: 'unknown',
+      model: null,
+      gpuWorkingSetBytes: null,
+      lowPowerMode: null,
       cores: { perf: 0, eff: 0, gpu: null },
       memBytes: 0,
       macos: 'unknown',
@@ -107,7 +116,11 @@ describe('probeHost', () => {
       macClass: 'unknown-0GB',
       tools: { footprint: false, vmtouch: null, llamaServer: null },
     });
-    expect(warnings.length).toBeGreaterThanOrEqual(7);
+    expect(report.notes).toEqual(warnings);
+    // One line per value, and none carries a path of this Mac.
+    expect(warnings).toHaveLength(15);
+    expect(new Set(warnings).size).toBe(15);
+    expect(warnings.join('\n')).not.toContain('/nowhere');
   });
 
   it.skipIf(process.env.MEMFIT_REAL_TOOLS !== '1')(

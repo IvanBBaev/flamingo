@@ -190,9 +190,9 @@ type Configuration = {
 ```ts
 type ValidityReport = {
   status: "valid" | "INVALID";
-  reasons: string[];               // "on battery", "thermal: serious", "swap delta 312 MiB", ...
-  preflight: { acPower: boolean; thermal: string; freeBytes: number; swapStartBytes: number;
-               settleMs: number; loadAvg1: number };
+  reasons: string[];               // "on battery", "low power mode", "thermal: serious", ...
+  preflight: { acPower: boolean; lowPowerMode?: boolean | null; thermal: string;
+               freeBytes: number; swapStartBytes: number; settleMs: number; loadAvg1: number };
   inRun: { thermalWorst: string; thermalSamples: number };   // thermal state during the run
   aa?: { spreadPct: number; boundPct: number };   // A/A calibration of this session
   canary?: { recipeId: string; deltaPct: number }; // canary engine vs its reference row
@@ -214,22 +214,34 @@ type ParityReport = {
 ```
 
 An INVALID report has at least one reason and a valid one has none. `settleMs` is the wait
-for the host to settle before the workload.
+for the host to settle before the workload. Low Power Mode gives the reason `low power mode`,
+an unreadable one (`null`) `low power mode unreadable`.
 
 ### 3.5 `HostReport`
 
 ```ts
 type HostReport = {
   schema: "memfit.host-report/0";
-  chip: string; cores: { perf: number; eff: number; gpu: number | null };
+  chip: string; model?: string | null;   // hw.model, e.g. "Mac17,2"
+  cores: { perf: number; eff: number; gpu: number | null };
   memBytes: number; wireLimitBytes: number; swapUsedBytes: number;
-  macos: string; power: "ac" | "battery"; thermal: string;
+  gpuWorkingSetBytes?: number | null;   // Metal's recommendedMaxWorkingSetSize
+  macos: string; power: "ac" | "battery";
+  lowPowerMode?: boolean | null;   // null: unreadable, which pre-flight rejects
+  thermal: string;                 // "nominal" | "fair" | "serious" | "critical", see below
   diskFreeBytes: number;           // volume of ~/.memfit/models
   macClass: string;                // e.g. "M5-24GB", the key results are grouped by
   engines: { recipeId: string; version: string | null; path: string | null }[];
   tools: { footprint: boolean; vmtouch: string | null; llamaServer: string | null };
+  notes?: string[];                // one line per value that could not be read, with its default
 };
 ```
+
+`thermal` is `NSProcessInfo.thermalState`, read with `osascript`. When that fails it comes from
+`pmset -g therm`, which shows recorded warnings only: `nominal`, `warning-<level>` or
+`unknown`. `probeHost` always writes the four optional fields; they are absent in records
+written before them. None of them enters `configuration.machineSha256` (§3.3), so records from
+before and after stay comparable.
 
 ### 3.6 `BudgetPlan` / `PlanOutcome` (v0, frozen in W0-01b)
 

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  benchRecordSchema,
   validityReportSchema,
   type BenchRecord,
   type HostReport,
@@ -117,6 +118,25 @@ describe('pre-flight', () => {
       'background load 3.00 above 2.50 (10 cores)',
     ]);
     expect(validityReportSchema.safeParse(report).success).toBe(true);
+  });
+
+  it.each([
+    [false, []],
+    [true, ['low power mode']],
+    [null, ['low power mode unreadable']],
+  ])('records Low Power Mode %s and gives %j', (lowPowerMode, reasons) => {
+    const report = checkPreflight(context({ lowPowerMode }));
+    expect(report.reasons).toEqual(reasons);
+    expect(report.status).toBe(reasons.length === 0 ? 'valid' : 'INVALID');
+    expect(report.preflight.lowPowerMode).toBe(lowPowerMode);
+    expect(validityReportSchema.parse(report)).toEqual(report);
+  });
+
+  it('rejects the thermal state fair', () => {
+    expect(checkPreflight(context({ thermal: 'fair' }))).toMatchObject({
+      status: 'INVALID',
+      reasons: ['thermal: fair'],
+    });
   });
 
   it('is the validity phase the runner calls by default', async () => {
@@ -308,6 +328,26 @@ describe('runner wiring', () => {
     expect(clean.validity.inRun.thermalWorst).toBe('nominal');
     expect(clean.validity.inRun.thermalSamples).toBeGreaterThan(0);
   });
+
+  it('round-trips the new host facts and keeps machineSha256', async () => {
+    const samples = [sample(0, 0, 'normal')];
+    const before = await runWith(samples);
+    const host: HostReport = {
+      ...HOST,
+      model: 'Mac17,2',
+      gpuWorkingSetBytes: 17 * GIB,
+      lowPowerMode: false,
+      notes: ['iogpu.wired_limit_mb unset; using the estimated default 1 bytes'],
+    };
+    const after = await runWith(samples, { probeHost: () => Promise.resolve(host) });
+    const read = benchRecordSchema.parse(JSON.parse(JSON.stringify(after)));
+    expect(read).toEqual(after);
+    expect(read.host).toEqual(host);
+    expect(read.validity.status).toBe('valid');
+    expect(read.validity.preflight.lowPowerMode).toBe(false);
+    expect(read.configuration?.machineSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(read.configuration?.machineSha256).toBe(before.configuration?.machineSha256);
+  }, 30_000);
 
   it.each([10_000, Infinity])(
     'settles before launching or invalidates after 180 seconds (quiet at %s)',

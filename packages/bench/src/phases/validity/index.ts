@@ -20,6 +20,8 @@ const GIB = 2 ** 30;
 export type ValidityThresholds = {
   /** A run on battery is INVALID (power management throttles the chip). */
   readonly requireAcPower: boolean;
+  /** A run in Low Power Mode, or with an unreadable mode, is INVALID (it slows the chip on AC). */
+  readonly requireLowPowerModeOff: boolean;
   /** The only thermal state a valid run may start in. */
   readonly thermal: string;
   /** Minimum free RAM at the start of a workload. */
@@ -47,6 +49,7 @@ export type ValidityThresholds = {
  *   throughout").
  * - `requireAcPower`, `thermal`: the pre-flight list of story P0-05; the strictest reading
  *   (AC only, thermal exactly `nominal` as host-probe reports it).
+ * - `requireLowPowerModeOff`: story P0-45.
  * - `minFreeBytes`, `maxSwapStartBytes`, `maxLoadPerCore`, `aaBoundPct`, `canaryMaxDeltaPct`:
  *   not stated in ADR 0002; conservative values chosen by P0-05 until the X1 calibration
  *   (P0-08) measures better ones. `freeBytes` is the kernel's free page count (`os.freemem`),
@@ -54,6 +57,7 @@ export type ValidityThresholds = {
  */
 export const VALIDITY_THRESHOLDS: ValidityThresholds = Object.freeze({
   requireAcPower: true,
+  requireLowPowerModeOff: true,
   thermal: 'nominal',
   minFreeBytes: 2 * GIB,
   maxSwapStartBytes: 0,
@@ -72,7 +76,7 @@ export function formatMib(bytes: number): string {
 
 /**
  * The pre-flight verdict for one workload, decided only from the context (no machine reads):
- * AC power, thermal state, free RAM, swap at start and background load.
+ * AC power, Low Power Mode, thermal state, free RAM, swap at start and background load.
  */
 export function checkPreflight(
   context: ValidityContext,
@@ -82,6 +86,12 @@ export function checkPreflight(
   const reasons: string[] = [];
   const acPower = host.power === 'ac';
   if (thresholds.requireAcPower && !acPower) reasons.push('on battery');
+  // Absent only in a host report written before the field existed; `probeHost` always sets it.
+  const { lowPowerMode } = host;
+  if (thresholds.requireLowPowerModeOff) {
+    if (lowPowerMode === true) reasons.push('low power mode');
+    if (lowPowerMode === null) reasons.push('low power mode unreadable');
+  }
   if (host.thermal !== thresholds.thermal) reasons.push(`thermal: ${host.thermal}`);
   if (freeBytes < thresholds.minFreeBytes) {
     reasons.push(
@@ -106,6 +116,7 @@ export function checkPreflight(
     preflight: {
       settleMs: context.settleMs ?? 0,
       acPower,
+      ...(lowPowerMode === undefined ? {} : { lowPowerMode }),
       thermal: host.thermal,
       freeBytes: Math.max(0, Math.round(freeBytes)),
       swapStartBytes: host.swapUsedBytes,

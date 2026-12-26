@@ -8,6 +8,8 @@ const bytes = z.number().int().nonnegative();
 /** The machine state a run started from (data-contracts §3.4). */
 export const validityPreflightSchema = z.strictObject({
   acPower: z.boolean(),
+  /** `HostReport.lowPowerMode`: `null` when unreadable, absent when the host report has none. */
+  lowPowerMode: z.boolean().nullable().optional(),
   /** Thermal state as `HostReport.thermal` reports it, e.g. `nominal`. */
   thermal: z.string(),
   freeBytes: bytes,
@@ -19,7 +21,7 @@ export type ValidityPreflight = z.infer<typeof validityPreflightSchema>;
 
 /**
  * Whether a run counts (ADR 0002 §2, data-contracts §3.4). `INVALID` always carries at least
- * one reason, e.g. `on battery`, `thermal: serious`, `swap delta 312 MiB`.
+ * one reason, e.g. `on battery`, `low power mode`, `thermal: serious`, `swap delta 312 MiB`.
  */
 export const validityReportSchema = z
   .strictObject({

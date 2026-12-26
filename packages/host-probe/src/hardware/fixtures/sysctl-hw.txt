@@ -1,4 +1,5 @@
 hw.memsize: 25769803776
+hw.model: Mac17,2
 machdep.cpu.brand_string: Apple M5
 hw.perflevel0.physicalcpu: 4
 hw.perflevel1.physicalcpu: 6

@@ -54,6 +54,39 @@ export function parsePmsetTherm(text: string): string {
   return level === undefined ? 'unknown' : `warning-${level}`;
 }
 
+/** `NSProcessInfo.thermalState` 0 to 3, in rising order. */
+export const THERMAL_STATES = ['nominal', 'fair', 'serious', 'critical'] as const;
+export type ThermalState = (typeof THERMAL_STATES)[number];
+
+/** Values from the system frameworks; `null` means unreadable. */
+export type SystemFacts = {
+  readonly lowPowerMode: boolean | null;
+  readonly thermal: ThermalState | null;
+  readonly gpuWorkingSetBytes: number | null;
+};
+
+/** The JSON line of the `osascript` probe. Anything unexpected is unreadable, never a guess. */
+export function parseSystemFacts(text: string): SystemFacts {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  const facts = (typeof parsed === 'object' && parsed !== null ? parsed : {}) as Record<
+    string,
+    unknown
+  >;
+  const { lowPowerMode, thermalState, gpuWorkingSetBytes: gpu } = facts;
+  return {
+    lowPowerMode: typeof lowPowerMode === 'boolean' ? lowPowerMode : null,
+    thermal: typeof thermalState === 'number' ? (THERMAL_STATES[thermalState] ?? null) : null,
+    // Metal reports 0 without a device.
+    gpuWorkingSetBytes:
+      typeof gpu === 'number' && Number.isSafeInteger(gpu) && gpu > 0 ? gpu : null,
+  };
+}
+
 /** The Apple GPU entry of `ioreg -rc AGXAccelerator -d 1`: Metal device model and core count. */
 export function parseIoregGpu(text: string): { model: string | null; gpuCores: number | null } {
   const model = /"model"\s*=\s*"([^"]*)"/.exec(text)?.[1] ?? null;

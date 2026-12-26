@@ -13,14 +13,24 @@ export const hostReportSchema = z.strictObject({
   schema: z.literal(HOST_REPORT_SCHEMA_ID),
   /** Chip name as the OS reports it, e.g. "Apple M5". */
   chip: z.string(),
+  /** Mac model identifier (`hw.model`), e.g. "Mac17,2"; `null` when unreadable. */
+  model: z.string().nullable().optional(),
   cores: z.strictObject({ perf: count, eff: count, gpu: count.nullable() }),
   memBytes: bytes,
   /** GPU wired-memory limit (`iogpu.wired_limit_mb`, or the OS default when unset). */
   wireLimitBytes: bytes,
+  /** Metal's `recommendedMaxWorkingSetSize`; `null` when unreadable. */
+  gpuWorkingSetBytes: bytes.nullable().optional(),
   swapUsedBytes: bytes,
   /** macOS product version and build. */
   macos: z.string(),
   power: z.enum(['ac', 'battery']),
+  /** Low Power Mode, which slows the chip on mains power too; `null` when unreadable. */
+  lowPowerMode: z.boolean().nullable().optional(),
+  /**
+   * `nominal`, `fair`, `serious` or `critical` (`NSProcessInfo.thermalState`); from the
+   * fallback `pmset -g therm`: `nominal`, `warning-<level>` or `unknown`.
+   */
   thermal: z.string(),
   /** Free bytes on the volume of `~/.memfit/models`. */
   diskFreeBytes: bytes,
@@ -38,5 +48,7 @@ export const hostReportSchema = z.strictObject({
     vmtouch: z.string().nullable(),
     llamaServer: z.string().nullable(),
   }),
+  /** One line per value that could not be read, with the default used. */
+  notes: z.array(z.string().min(1)).optional(),
 });
 export type HostReport = z.infer<typeof hostReportSchema>;
