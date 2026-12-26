@@ -20,6 +20,9 @@ export const memorySampleSchema = z.strictObject({
 });
 export type MemorySample = z.infer<typeof memorySampleSchema>;
 
+/** Most notes one series keeps. */
+export const MEMORY_NOTES_MAX = 20;
+
 /** A sampled run: the samples, the tools that produced them and the CP6 peak. */
 export const memorySeriesSchema = z.strictObject({
   /** Tree membership transitions observed while polling. */
@@ -47,5 +50,15 @@ export const memorySeriesSchema = z.strictObject({
   samples: z.array(memorySampleSchema),
   /** Max over samples of `footprintBytes + modelResidentBytes`. */
   peakCp6Bytes: bytes,
+  /** Max over samples of `footprintBytes`; absent without a sample. */
+  sampledPeakBytes: bytes.optional(),
+  /**
+   * Sum over every process seen in the tree of its lifetime peak as the kernel reports it, to
+   * cross-check `sampledPeakBytes`. An upper bound: the processes need not peak together.
+   * Absent when a process has no peak, and for every source but `footprint`.
+   */
+  kernelPeakBytes: bytes.optional(),
+  /** Warnings the sampler raised, each text once; absent when there was none. */
+  notes: z.array(z.string()).max(MEMORY_NOTES_MAX).optional(),
 });
 export type MemorySeries = z.infer<typeof memorySeriesSchema>;

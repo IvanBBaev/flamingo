@@ -69,6 +69,9 @@ type MemorySeries = {
   hz: number;                        // achieved, not requested
   samples: MemorySample[];
   peakCp6Bytes: number;              // max over samples of footprint + modelResident
+  sampledPeakBytes?: number;         // max over samples of footprintBytes; absent without a sample
+  kernelPeakBytes?: number;          // sum of each process's lifetime peak, from the kernel
+  notes?: string[];                  // warnings of the sampler, at most 20; absent without one
   treeChanges?: number;              // changes of the process tree seen while polling
   startupCovered?: boolean;          // a sample before readiness on every launch
   quality?: {
@@ -92,6 +95,18 @@ run INVALID. The K1 report takes its memory verdict only from rows where `hz` is
 `hz` and `maxGapMs` describe the footprint samples. Each of them carries the latest earlier
 residency reading, so only `residentHz` and `residentMaxGapMs` show how old that reading can
 be.
+
+`kernelPeakBytes` is a cross-check for `sampledPeakBytes`: a spike between two samples raises
+only the first. Both leave out the model's resident pages, and neither changes `peakCp6Bytes`.
+
+- It adds the last `phys_footprint_peak` of every process `footprint` measured in the tree,
+  also of one that has ended. The processes need not peak at the same time, so with more than
+  one process it can be above the true peak of the tree without a missed spike.
+- It is absent when a measured process reported no peak, when the source is not `footprint`,
+  and in records written before the field existed. A process that ended before `footprint`
+  read it is in neither value.
+- When a record joins several launches, each peak is the largest of the launches, and absent
+  when one launch has none. `notes` keeps the first 20 different texts of all launches.
 
 ### 3.2 `Recipe`
 

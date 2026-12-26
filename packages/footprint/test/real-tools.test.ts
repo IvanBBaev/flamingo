@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,4 +47,23 @@ describe.skipIf(!real)('AC3: real tools (MEMFIT_REAL_TOOLS=1)', () => {
     expect(series.hz).toBeGreaterThanOrEqual(9.5);
     expect(deviation).toBeLessThan(0.1);
   });
+
+  it('P0-48 AC4: the options of the sampler report the lifetime peak', async () => {
+    const child = spawn(
+      process.execPath,
+      ['-e', "console.log('ready'); setInterval(() => {}, 1000);"],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    try {
+      await new Promise((resolve) => child.stdout.once('data', resolve));
+      const series = await sampleFootprint(child.pid ?? 0, { intervalMs: 100, durationMs: 2_000 });
+      console.log(
+        `P0-48: hz=${series.hz} sampled=${series.sampledPeakBytes} kernel=${series.kernelPeakBytes}`,
+      );
+      expect(series.source).toBe('footprint');
+      expect(series.kernelPeakBytes).toBeGreaterThanOrEqual(series.sampledPeakBytes ?? Infinity);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  }, 30_000);
 });

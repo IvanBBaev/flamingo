@@ -15,6 +15,8 @@ import {
 import {
   buildSeries,
   joinSamples,
+  kernelPeakBytes,
+  limitNotes,
   residencyRate,
   type FootprintPoint,
   type SystemTick,
@@ -120,11 +122,15 @@ type PollSource = 'top' | 'rss-proxy';
  *   (`sysctl kern.memorystatus_vm_pressure_level`) are polled every `intervalMs`.
  *
  * Never throws for a missing or failing tool; the series' `source` / `residency` say which
- * tools produced it, and `onWarning` gets the reason.
+ * tools produced it, and `notes` and `onWarning` get the reason.
  */
 export async function sampleFootprint(pid: number, options: SampleOptions): Promise<MemorySeries> {
   const tools: SamplerTools = { ...defaultTools, ...options.tools };
-  const warn = options.onWarning ?? (() => undefined);
+  const warnings: string[] = [];
+  const warn = (message: string) => {
+    warnings.push(message);
+    options.onWarning?.(message);
+  };
   const intervalMs = Math.max(1, options.intervalMs);
   const runStartMs = options.runStartMs ?? tools.now();
   const startedMs = tools.now();
@@ -162,6 +168,9 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     !tools.isAlive(pid);
 
   let treeChanges = 0;
+  // Every process the recorder measured, with the last lifetime peak it reported. Such a peak
+  // never falls, so the largest is the last one, in whatever order the segments end.
+  const kernelPeaks = new Map<number, number | null>();
   const segments: Promise<FootprintPoint[]>[] = [];
   const finishSegment = () => {
     if (!recorder) return;
@@ -178,6 +187,14 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
         incomplete += parsed.filter((tick) =>
           members.some((member) => !tick.byPid.has(member)),
         ).length;
+        for (const { byPid, peakByPid } of parsed) {
+          for (const member of members) {
+            if (!byPid.has(member)) continue;
+            const peak = peakByPid.get(member) ?? null;
+            const known = kernelPeaks.get(member) ?? null;
+            kernelPeaks.set(member, peak === null ? known : Math.max(peak, known ?? 0));
+          }
+        }
         return parsed.map((tick) => ({
           wallMs: tick.wallMs,
           footprintBytes: treeFootprint(tick, members),
@@ -288,8 +305,12 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     missingIntervals,
     ticks.length - series.samples.length,
   );
+  const kernelPeak = kernelPeakBytes(kernelPeaks);
+  const notes = limitNotes(warnings);
   return {
     ...series,
+    ...(kernelPeak === null ? {} : { kernelPeakBytes: kernelPeak }),
+    ...(notes.length === 0 ? {} : { notes }),
     treeChanges,
     quality: {
       requestedHz: 1000 / intervalMs,

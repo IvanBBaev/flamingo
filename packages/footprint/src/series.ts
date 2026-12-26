@@ -1,4 +1,4 @@
-import type { MemorySample, MemorySeries } from '@memfit/contracts';
+import { MEMORY_NOTES_MAX, type MemorySample, type MemorySeries } from '@memfit/contracts';
 
 /** System-wide values read at one poll (unknown readings stay null). */
 export type SystemTick = {
@@ -57,6 +57,33 @@ export function peakCp6Bytes(samples: readonly MemorySample[]): number {
   return peak;
 }
 
+/** Highest sampled footprint, without the model's resident pages; `null` without a sample. */
+export function sampledPeakBytes(samples: readonly MemorySample[]): number | null {
+  let peak: number | null = null;
+  for (const { footprintBytes } of samples) peak = Math.max(peak ?? 0, footprintBytes);
+  return peak;
+}
+
+/**
+ * Sum of the last lifetime peak each process reported. `peaks` has every process the recorder
+ * measured, with `null` for one that never reported a peak: the sum would be too low without
+ * it, so the result is `null` then, and when no process was measured.
+ */
+export function kernelPeakBytes(peaks: ReadonlyMap<number, number | null>): number | null {
+  if (peaks.size === 0) return null;
+  let sum = 0;
+  for (const peak of peaks.values()) {
+    if (peak === null) return null;
+    sum += peak;
+  }
+  return sum;
+}
+
+/** The first `MEMORY_NOTES_MAX` different notes. */
+export function limitNotes(notes: Iterable<string>): string[] {
+  return [...new Set(notes)].slice(0, MEMORY_NOTES_MAX);
+}
+
 /**
  * How often the model's residency was really read. `joinSamples` repeats the latest reading in
  * every later sample, so the rate of the samples says nothing about it. `null` without a reading.
@@ -90,18 +117,20 @@ export function achievedHz(samples: readonly Pick<MemorySample, 'tMs'>[]): numbe
   return Math.round(((samples.length - 1) * 1000 * 100) / spanMs) / 100;
 }
 
-/** Builds a series from its samples, computing `hz` and `peakCp6Bytes`. */
+/** Builds a series from its samples, computing `hz` and the sampled peaks. */
 export function buildSeries(
   source: MemorySeries['source'],
   residency: MemorySeries['residency'],
   samples: readonly MemorySample[],
 ): MemorySeries {
+  const sampledPeak = sampledPeakBytes(samples);
   return {
     source,
     residency,
     hz: achievedHz(samples),
     samples: [...samples],
     peakCp6Bytes: peakCp6Bytes(samples),
+    ...(sampledPeak === null ? {} : { sampledPeakBytes: sampledPeak }),
   };
 }
 

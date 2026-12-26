@@ -5,6 +5,7 @@ import {
   achievedHz,
   buildSeries,
   joinSamples,
+  limitNotes,
   residencyRate,
   sampleFootprint,
   seriesLabels,
@@ -494,5 +495,179 @@ describe('P0-36: the residency rate is measured on its own', () => {
     expect(residencyRate(ticks, 700, 1300)?.residentMaxGapMs).toBe(400);
     expect(residencyRate(ticks, 1000, 1800)?.residentMaxGapMs).toBe(500);
     expect(residencyRate([tick(1000, null)], 1000, 1100)).toBeNull();
+  });
+});
+
+describe('P0-48: the kernel peak next to the sampled one', () => {
+  type Proc = { pid: number; now: number; peak?: number };
+
+  /** A recorder with one answer per start; every snapshot is 100 ms after the one before. */
+  const sample = async (options: {
+    readonly segments: readonly (readonly Proc[][] | null)[];
+    readonly trees?: readonly string[];
+  }) => {
+    let poll = 0;
+    let started = 0;
+    let snapshot = 0;
+    const heard: string[] = [];
+    const { tools } = fakeTools({
+      startMs: 0,
+      executable: (path) => path === '/usr/bin/footprint',
+      answer: (file, args) =>
+        file === '/bin/ps'
+          ? ok(options.trees?.[poll++] ?? options.trees?.at(-1) ?? '1 0')
+          : (systemAnswer(file, args) ?? missing(file)),
+    });
+    const series = await sampleFootprint(1, {
+      intervalMs: 100,
+      durationMs: 200,
+      onWarning: (m) => heard.push(m),
+      tools: {
+        ...tools,
+        startFootprint: () => {
+          const segment = options.segments[started++] ?? null;
+          return Promise.resolve({
+            stop: () =>
+              Promise.resolve(
+                ok(
+                  segment === null
+                    ? 'not JSON'
+                    : JSON.stringify({
+                        samples: segment.map((processes) => ({
+                          start_time: { date: new Date(snapshot++ * 100).toISOString() },
+                          processes: processes.map(({ pid, now, peak }) => ({
+                            pid,
+                            auxiliary: { phys_footprint: now, phys_footprint_peak: peak },
+                          })),
+                        })),
+                      }),
+                ),
+              ),
+          });
+        },
+      },
+    });
+    expect(memorySeriesSchema.parse(JSON.parse(JSON.stringify(series)))).toEqual(series);
+    return { series, heard };
+  };
+
+  it('AC1: a spike between two samples is in the kernel peak only', async () => {
+    const { series } = await sample({
+      segments: [
+        [
+          [{ pid: 1, now: 100, peak: 100 }],
+          [{ pid: 1, now: 110, peak: 900 }],
+          [{ pid: 1, now: 120, peak: 900 }],
+        ],
+      ],
+    });
+    expect(series.sampledPeakBytes).toBe(120);
+    expect(series.kernelPeakBytes).toBe(900);
+    expect(series.peakCp6Bytes).toBe(120);
+    expect(series).not.toHaveProperty('notes');
+  });
+
+  it('AC1: real output gives the sum of the last peaks of the tree', async () => {
+    const expected = expectedFromFixture();
+    const raw = JSON.parse(fixture('footprint-sample-3proc.json.txt')) as {
+      samples: { processes: { pid: number; auxiliary: { phys_footprint_peak: number } }[] }[];
+    };
+    const last = new Map<number, number>();
+    for (const { processes } of raw.samples)
+      for (const p of processes) last.set(p.pid, p.auxiliary.phys_footprint_peak);
+    const { tools } = fakeTools({
+      startMs: expected.startMs,
+      executable: (path) => path === '/usr/bin/footprint',
+      footprintJson: fixture('footprint-sample-3proc.json.txt'),
+      answer: (file, args) =>
+        file === '/bin/ps' ? ok(PS_TREE) : (systemAnswer(file, args) ?? missing(file)),
+    });
+    const series = await sampleFootprint(49271, { intervalMs: 100, durationMs: 0, tools });
+    expect(series.sampledPeakBytes).toBe(expected.peak);
+    expect(series.kernelPeakBytes).toBe(
+      [49271, 49273, 49274].reduce((sum, pid) => sum + (last.get(pid) ?? 0), 0),
+    );
+    expect(series.kernelPeakBytes).toBeGreaterThanOrEqual(expected.peak);
+  });
+
+  it('adds a process that ended, and counts one measured in two segments once', async () => {
+    const { series } = await sample({
+      trees: ['1 0', '1 0\n2 1', '1 0'],
+      segments: [
+        [[{ pid: 1, now: 10, peak: 15 }]],
+        [
+          [
+            { pid: 1, now: 10, peak: 20 },
+            { pid: 2, now: 90, peak: 95 },
+          ],
+        ],
+        [[{ pid: 1, now: 10, peak: 30 }]],
+      ],
+    });
+    expect(series.treeChanges).toBe(2);
+    expect(series.sampledPeakBytes).toBe(100);
+    expect(series.kernelPeakBytes).toBe(30 + 95);
+  });
+
+  it('AC2: no kernel peak when the output, or one process of it, has none', async () => {
+    const none = await sample({ segments: [[[{ pid: 1, now: 100 }]]] });
+    expect(none.series).not.toHaveProperty('kernelPeakBytes');
+    expect(none.series.sampledPeakBytes).toBe(100);
+    const partial = await sample({
+      trees: ['1 0\n2 1'],
+      segments: [
+        [
+          [
+            { pid: 1, now: 100, peak: 200 },
+            { pid: 2, now: 50 },
+          ],
+        ],
+      ],
+    });
+    expect(partial.series).not.toHaveProperty('kernelPeakBytes');
+    expect(partial.series.sampledPeakBytes).toBe(150);
+  });
+
+  it('keeps output that does not parse as a note and still tells the caller', async () => {
+    const { series, heard } = await sample({ segments: [null] });
+    expect(series.notes).toEqual(['footprint produced no samples (unparsed output)']);
+    expect(heard).toEqual(series.notes);
+    expect(series).not.toHaveProperty('sampledPeakBytes');
+    expect(series).not.toHaveProperty('kernelPeakBytes');
+  });
+
+  it('keeps a missing tool and unreadable residency as notes', async () => {
+    const { tools } = fakeTools({
+      startMs: 0,
+      executable: (path) => path.endsWith('/vmtouch'),
+      answer: (file, args) => {
+        if (file === '/bin/ps') return ok('50102 1');
+        if (file === '/usr/bin/top') return ok(fixture('top-3proc.txt'));
+        return systemAnswer(file, args) ?? missing(file);
+      },
+    });
+    const series = await sampleFootprint(50102, {
+      intervalMs: 100,
+      durationMs: 100,
+      modelFile: 'model',
+      tools,
+    });
+    expect(series.source).toBe('top');
+    expect(series.notes).toEqual([
+      '/usr/bin/footprint not found; falling back to top',
+      'vmtouch gave no residency; incomplete coverage',
+      'incomplete memory sample; unavailable values are unknown',
+    ]);
+    expect(series.sampledPeakBytes).toBe(602 * 1024 ** 2);
+    expect(series).not.toHaveProperty('kernelPeakBytes');
+  });
+
+  it('limits the notes to 20 different texts, and the contract refuses more', () => {
+    const texts = Array.from({ length: 30 }, (_, i) => `note ${i}`);
+    expect(limitNotes(['note 0', ...texts])).toEqual(texts.slice(0, 20));
+    const series = buildSeries('footprint', 'unknown', []);
+    expect(memorySeriesSchema.safeParse({ ...series, notes: texts }).success).toBe(false);
+    // A series written before the fields existed.
+    expect(memorySeriesSchema.safeParse(series).success).toBe(true);
   });
 });

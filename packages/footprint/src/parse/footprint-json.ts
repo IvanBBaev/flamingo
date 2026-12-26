@@ -1,10 +1,12 @@
 import { z } from 'zod';
 
-/** One `footprint` snapshot: wall-clock time and `phys_footprint` per PID. */
+/** One `footprint` snapshot: wall-clock time, `phys_footprint` and its lifetime peak per PID. */
 export type FootprintTick = {
   /** Unix epoch milliseconds. */
   readonly wallMs: number;
   readonly byPid: ReadonlyMap<number, number>;
+  /** `phys_footprint_peak`; a PID whose output has no peak is not in the map. */
+  readonly peakByPid: ReadonlyMap<number, number>;
 };
 
 /** Seconds between the Unix epoch and the Core Foundation epoch (2001-01-01T00:00:00Z). */
@@ -13,7 +15,12 @@ const CF_EPOCH_OFFSET_S = 978_307_200;
 const processSchema = z.looseObject({
   pid: z.number().int(),
   footprint: z.number().optional(),
-  auxiliary: z.looseObject({ phys_footprint: z.number().optional() }).optional(),
+  auxiliary: z
+    .looseObject({
+      phys_footprint: z.number().optional(),
+      phys_footprint_peak: z.number().optional(),
+    })
+    .optional(),
 });
 
 const snapshotSchema = z.looseObject({
@@ -48,14 +55,18 @@ export function parseFootprintJson(text: string): FootprintTick[] | null {
     const wallMs = wallMsOf(snapshot.data.start_time);
     if (wallMs === null) continue;
     const byPid = new Map<number, number>();
+    const peakByPid = new Map<number, number>();
     for (const rawProcess of snapshot.data.processes) {
       const proc = processSchema.safeParse(rawProcess);
       if (!proc.success) continue;
       const bytes = proc.data.auxiliary?.phys_footprint ?? proc.data.footprint;
       if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) continue;
       byPid.set(proc.data.pid, Math.round(bytes));
+      const peak = proc.data.auxiliary?.phys_footprint_peak;
+      if (peak !== undefined && Number.isFinite(peak) && peak >= 0)
+        peakByPid.set(proc.data.pid, Math.round(peak));
     }
-    ticks.push({ wallMs, byPid });
+    ticks.push({ wallMs, byPid, peakByPid });
   }
   return ticks;
 }

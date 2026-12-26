@@ -1,4 +1,4 @@
-import type { MemorySeries } from '@memfit/contracts';
+import { memorySeriesSchema, type MemorySeries } from '@memfit/contracts';
 import { describe, expect, it } from 'vitest';
 import { mergeSeries } from '../src/index.ts';
 
@@ -130,6 +130,40 @@ describe('mergeSeries', () => {
     ]);
     expect(merged.treeChanges).toBe(3);
     expect(merged.startupCovered).toBe(false);
+  });
+
+  it('P0-48 AC3: keeps the largest peaks, each from its own launch', () => {
+    const merged = mergeSeries([
+      launch({ sampledPeakBytes: 90, kernelPeakBytes: 100 }),
+      launch({ sampledPeakBytes: 80, kernelPeakBytes: 300 }),
+      launch({ sampledPeakBytes: 95, kernelPeakBytes: 200 }),
+    ]);
+    expect(merged.sampledPeakBytes).toBe(95);
+    expect(merged.kernelPeakBytes).toBe(300);
+    expect(merged.peakCp6Bytes).toBe(100);
+    expect(memorySeriesSchema.parse(merged)).toEqual(merged);
+  });
+
+  it('P0-48: has no peak when one launch has none, whichever it is', () => {
+    const full = launch({ sampledPeakBytes: 90, kernelPeakBytes: 100 });
+    for (const launches of [
+      [full, launch()],
+      [launch(), full],
+    ]) {
+      const merged = mergeSeries(launches);
+      expect(merged).not.toHaveProperty('sampledPeakBytes');
+      expect(merged).not.toHaveProperty('kernelPeakBytes');
+    }
+  });
+
+  it('P0-48: keeps the notes of every launch once, at most 20', () => {
+    expect(mergeSeries([launch(), launch()])).not.toHaveProperty('notes');
+    expect(
+      mergeSeries([launch({ notes: ['a', 'b'] }), launch(), launch({ notes: ['b', 'c'] })]).notes,
+    ).toEqual(['a', 'b', 'c']);
+    const many = (tag: string) => Array.from({ length: 15 }, (_, i) => `${tag}${i}`);
+    const merged = mergeSeries([launch({ notes: many('a') }), launch({ notes: many('b') })]);
+    expect(merged.notes).toEqual([...many('a'), ...many('b')].slice(0, 20));
   });
 
   it('refuses an empty list', () => {

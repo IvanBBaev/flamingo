@@ -51,6 +51,29 @@ describe('parseFootprintJson', () => {
     ]);
   });
 
+  it('P0-48 AC1: keeps the lifetime peak per PID of real output', () => {
+    const [tick] = parseFootprintJson(fixture('footprint-oneshot.json.txt')) ?? [];
+    expect(tick === undefined ? [] : [...tick.peakByPid]).toEqual([
+      [50102, 631194464],
+      [50103, 26935728],
+      [50104, 1097968],
+    ]);
+    expect(tick?.byPid.get(50104)).toBe(1065200);
+  });
+
+  it('P0-48 AC2: a missing or unusable peak is not in the map, the footprint stays', () => {
+    const text = JSON.stringify({
+      start_time: { date: '2026-01-01T00:00:00Z' },
+      processes: [
+        { pid: 1, auxiliary: { phys_footprint: 20 } },
+        { pid: 2, auxiliary: { phys_footprint: 30, phys_footprint_peak: -1 } },
+      ],
+    });
+    const [tick] = parseFootprintJson(text) ?? [];
+    expect(tick?.peakByPid.size).toBe(0);
+    expect(tick?.byPid.size).toBe(2);
+  });
+
   it('returns null for text that is not JSON', () => {
     expect(parseFootprintJson('footprint: error')).toBeNull();
     expect(parseFootprintJson('')).toBeNull();
