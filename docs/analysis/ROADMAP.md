@@ -1469,7 +1469,7 @@ lose a result: take them first.
 | P0-48 | Kernel peak cross-check † | C | done | P0-38 |
 | P0-49 | Paging evidence † | C | open | P0-48 |
 | P0-50 | Enforcement that cannot fail silently † | D | done | P0-38 |
-| P0-51 | `hold`: a command under the cap, and a report | D | open | P0-50 |
+| P0-51 | `hold`: a command under the cap, and a report | D | done | P0-50 |
 | P0-52 | Recipes: pinned reservations, required placeholders, engine output † | E | done | P0-38 |
 | P0-53 | Recipes for mlx-lm, Ollama and LM Studio | E | blocked-owner | P0-52 |
 | P0-54 | Compare memory and latency, not only speed † | F | done | P0-38 |
