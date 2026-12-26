@@ -1467,7 +1467,7 @@ lose a result: take them first.
 | P0-46 | Quiet-machine pre-flight | B | done | P0-45 |
 | P0-47 | In-run reason for a missed footprint peak | B | open | P0-46, P0-49 |
 | P0-48 | Kernel peak cross-check † | C | done | P0-38 |
-| P0-49 | Paging evidence † | C | open | P0-48 |
+| P0-49 | Paging evidence † | C | done | P0-48 |
 | P0-50 | Enforcement that cannot fail silently † | D | done | P0-38 |
 | P0-51 | `hold`: a command under the cap, and a report | D | done | P0-50 |
 | P0-52 | Recipes: pinned reservations, required placeholders, engine output † | E | done | P0-38 |
