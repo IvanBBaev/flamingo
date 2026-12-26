@@ -5,13 +5,17 @@ export const WORKLOAD_CONTRACT_VERSION = 0;
 
 const nonNegative = z.number().nonnegative();
 
-/** The Phase 0 workloads (story P0-04). */
+/** The Phase 0 workloads (story P0-04), then the sized ones that only run by name (P0-43). */
 export const benchWorkloadNameSchema = z.enum([
   'decode-8k',
   'decode-32k',
   'prefill-cold-12k',
   'ttft-warm-16k',
   'sustained',
+  'prefill-cold-4k',
+  'prefill-cold-16k',
+  'ttft-warm-8k',
+  'ttft-warm-32k',
 ]);
 export type BenchWorkloadName = z.infer<typeof benchWorkloadNameSchema>;
 

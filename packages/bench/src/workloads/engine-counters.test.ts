@@ -72,6 +72,19 @@ describe('prompt-cache reuse', () => {
     expect(evidence(await run({ cachedTokens: 'prefix' })).cachedTokensMax).toBe(0);
   });
 
+  it.each(['prefill-cold-4k', 'prefill-cold-16k', 'ttft-warm-8k', 'ttft-warm-32k'] as const)(
+    'P0-43: applies the same limit to %s, and finds no shared prefix',
+    async (name) => {
+      const within = await run({ cachedTokens: TEMPLATE_RESERVE_TOKENS }, WORKLOADS[name]);
+      expect(evidence(within).cachedTokensMax).toBe(TEMPLATE_RESERVE_TOKENS);
+      await expect(
+        run({ cachedTokens: TEMPLATE_RESERVE_TOKENS + 1 }, WORKLOADS[name]),
+      ).rejects.toThrow(`${name}: request ${name}-r1 reused 65 cached prompt tokens`);
+      const shared = await run({ cachedTokens: 'prefix' }, WORKLOADS[name]);
+      expect(evidence(shared).cachedTokensMax).toBe(0);
+    },
+  );
+
   it('AC3: says so when the engine reports no counters', async () => {
     expect(evidence(await run({}))).toMatchObject({
       cachedTokensMax: null,

@@ -33,13 +33,17 @@ function result(partial: Partial<ChatResult>): ChatResult {
 }
 
 describe('workloads', () => {
-  it('defines the five Phase 0 workloads', () => {
+  it('defines the five Phase 0 workloads and the four that run by name', () => {
     expect(WORKLOAD_NAMES).toEqual([
       'decode-8k',
       'decode-32k',
       'prefill-cold-12k',
       'ttft-warm-16k',
       'sustained',
+      'prefill-cold-4k',
+      'prefill-cold-16k',
+      'ttft-warm-8k',
+      'ttft-warm-32k',
     ]);
     for (const name of WORKLOAD_NAMES) expect(WORKLOADS[name].name).toBe(name);
   });

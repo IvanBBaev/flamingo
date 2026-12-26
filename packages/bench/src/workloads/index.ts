@@ -17,6 +17,10 @@ export const WORKLOAD_NAMES = [
   'prefill-cold-12k',
   'ttft-warm-16k',
   'sustained',
+  'prefill-cold-4k',
+  'prefill-cold-16k',
+  'ttft-warm-8k',
+  'ttft-warm-32k',
 ] as const;
 
 export type WorkloadName = (typeof WORKLOAD_NAMES)[number];
@@ -73,6 +77,11 @@ export const WORKLOADS: Readonly<Record<WorkloadName, WorkloadSpec>> = {
     unit: 'tok/s',
     defaultCache: 'warm',
   },
+  // Not in DEFAULT_WORKLOADS: they run only when named (P0-43).
+  'prefill-cold-4k': sized('prefill-cold-4k', 4096, 1, 'prefill'),
+  'prefill-cold-16k': sized('prefill-cold-16k', 16384, 1, 'prefill'),
+  'ttft-warm-8k': sized('ttft-warm-8k', 8192, 1, 'ttft'),
+  'ttft-warm-32k': sized('ttft-warm-32k', 32768, 1, 'ttft'),
 };
 
 /** Tokens kept free for the chat template and the request label below the nominal context. */

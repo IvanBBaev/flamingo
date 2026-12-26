@@ -516,7 +516,9 @@ that a workload can change without touching `bench-record.ts`.
 
 ```ts
 type WorkloadName =
-  | "decode-8k" | "decode-32k" | "prefill-cold-12k" | "ttft-warm-16k" | "sustained";
+  | "decode-8k" | "decode-32k" | "prefill-cold-12k" | "ttft-warm-16k" | "sustained"
+  // run only when named:
+  | "prefill-cold-4k" | "prefill-cold-16k" | "ttft-warm-8k" | "ttft-warm-32k";
 type BenchPrompt = {               // BenchRecord.workload.prompt
   nominalCtx: number | null; target: number | null;
   tokensMin: number | null; tokensMax: number | null;
@@ -542,6 +544,13 @@ type RequestEvidence = {           // BenchRecord.requests: over all measured re
 type EngineRate = { medianTps: number; maxDiffPct: number | null };
 ```
 
+- A run that names no workload measures the first five. The other four run only when a command
+  or a matrix cell names them: `prefill-cold-4k` (context 4096) and `prefill-cold-16k` (16384)
+  give the prefill rate in tok/s, `ttft-warm-8k` (8192) and `ttft-warm-32k` (32768) the time to
+  first token in ms. Each asks for one output token.
+- `warm` in a name means that a short request loaded the weights before the measured ones. It
+  does not mean a warm prompt cache: the limit on cached prompt tokens below holds for every
+  workload.
 - `BenchPrompt`: a sized workload names a nominal context; its `target` is that context minus
   `maxTokens` minus the template reserve. `tokensMin` and `tokensMax` are the smallest and
   largest prompt count the measured requests reported. `sustained` has no target.

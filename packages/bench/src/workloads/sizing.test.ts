@@ -38,6 +38,10 @@ describe('prompt targets', () => {
       ['decode-32k', 32768, 32448],
       ['prefill-cold-12k', 12288, 12223],
       ['ttft-warm-16k', 16384, 16319],
+      ['prefill-cold-4k', 4096, 4031],
+      ['prefill-cold-16k', 16384, 16319],
+      ['ttft-warm-8k', 8192, 8127],
+      ['ttft-warm-32k', 32768, 32703],
     ]);
     expect(promptTarget(WORKLOADS.sustained)).toBeNull();
   });
