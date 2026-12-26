@@ -22,8 +22,9 @@ import {
 export {
   describeModel,
   fileSha256,
+  modelAtContext,
   modelFiles,
-  parseQuant,
+  type DescribedModel,
   type ModelFile,
   type ModelInfo,
 } from './model.ts';

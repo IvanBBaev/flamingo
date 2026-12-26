@@ -3,7 +3,16 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { describeModel, modelFiles } from './model.ts';
+import { memoryBreakdown, readGgufSummary } from '@memfit/gguf-meta';
+import {
+  absent,
+  encodeHead,
+  removeModels,
+  syntheticMoe,
+  u32,
+  writeModel,
+} from '../../../gguf-meta/test/builder.ts';
+import { describeModel, fileSha256, modelAtContext, modelFiles } from './model.ts';
 
 let root = '';
 beforeEach(async () => {
@@ -31,7 +40,7 @@ describe('P0-35: model directories', () => {
       file: 'tiny-Q4_K_M',
       sha256: expect.stringMatching(/^[0-9a-f]{64}$/) as string,
       sizeBytes: 5,
-      quant: 'Q4_K_M',
+      quant: 'unknown',
       arch: 'unknown',
     });
     await writeFile(join(second, '.DS_Store'), 'finder');
@@ -93,5 +102,59 @@ describe('P0-35: model directories', () => {
     } finally {
       await new Promise((done) => server.close(done));
     }
+  });
+});
+
+describe('P0-61: facts from the GGUF header', () => {
+  afterEach(removeModels);
+
+  /** A synthetic mixture-of-experts GGUF with some metadata replaced. */
+  async function moe(...overrides: Parameters<typeof syntheticMoe>): Promise<string> {
+    const { spec, dataBytes } = syntheticMoe(...overrides);
+    return writeModel(encodeHead(spec), dataBytes);
+  }
+
+  it('AC1: names the architecture, the quantisation and the experts', async () => {
+    const path = await moe();
+    expect(await describeModel(path)).toMatchObject({
+      file: 'model.gguf',
+      sha256: await fileSha256(path),
+      quant: 'F16',
+      arch: 'synthmoe',
+      experts: { count: 4, usedPerToken: 2, bytes: 393_216 },
+    });
+  });
+
+  it('AC1: a directory, even one that holds a GGUF file, has unknown facts', async () => {
+    const dir = await modelDir('one');
+    await rename(await moe(), join(dir, 'model.gguf'));
+    const model = await modelAtContext(await describeModel(dir), 4096);
+    expect(model).toMatchObject({ quant: 'unknown', arch: 'unknown' });
+    expect(Object.keys(model)).toEqual(['file', 'sha256', 'sizeBytes', 'quant', 'arch']);
+  });
+
+  it('keeps unknown for a quantisation the header does not name', async () => {
+    for (const value of [absent, u32(9999)])
+      expect(await describeModel(await moe([['general.file_type', value]]))).toMatchObject({
+        quant: 'unknown',
+        arch: 'synthmoe',
+      });
+  });
+
+  it('AC2: the estimate is the one of gguf-meta for the context', async () => {
+    const path = await moe();
+    const described = await describeModel(path);
+    const summary = await readGgufSummary(path);
+    for (const ctx of [2048, 8192]) {
+      const { estimate, ...model } = await modelAtContext(described, ctx);
+      expect(estimate).toEqual(memoryBreakdown(summary, ctx));
+      expect({ ...model, summary }).toEqual(described);
+    }
+  });
+
+  it('has no estimate for a context that gguf-meta refuses', async () => {
+    const model = await modelAtContext(await describeModel(await moe()), 0);
+    expect(model).not.toHaveProperty('estimate');
+    expect(model.arch).toBe('synthmoe');
   });
 });

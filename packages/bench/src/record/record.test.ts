@@ -21,7 +21,6 @@ import {
   deriveLabels,
   describeModel,
   invalidValidity,
-  parseQuant,
   redactHome,
   redactHomeDeep,
   writeRecord,
@@ -91,13 +90,6 @@ function input(createdAt: string): RecordInput {
 }
 
 describe('record', () => {
-  it('parses the quantisation from the file name', () => {
-    expect(parseQuant('/x/qwen3-8b-Q4_K_M.gguf')).toBe('Q4_K_M');
-    expect(parseQuant('model.iq3_xxs.gguf')).toBe('IQ3_XXS');
-    expect(parseQuant('model-F16.gguf')).toBe('F16');
-    expect(parseQuant('model.gguf')).toBe('unknown');
-  });
-
   it('redacts the home directory', () => {
     expect(redactHome('/Users/a/models/m.gguf', '/Users/a')).toBe('~/models/m.gguf');
     expect(redactHome('--model=/Users/a/m', '/Users/a')).toBe('--model=~/m');
@@ -156,7 +148,8 @@ describe('record', () => {
       file: 'tiny-Q8_0.gguf',
       sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
       sizeBytes: 3,
-      quant: 'Q8_0',
+      // Not a GGUF file: the name is not taken for a fact.
+      quant: 'unknown',
       arch: 'unknown',
     });
     const record = buildRecord(input('2026-12-01T10:00:00.000Z'));

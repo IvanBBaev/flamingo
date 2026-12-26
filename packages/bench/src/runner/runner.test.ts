@@ -177,7 +177,7 @@ describe('runner', () => {
         expect(record.results.perRep).toHaveLength(3);
         expect(record.labels).toContain('phase0');
         expect(record.command).toEqual(['memfit', 'bench', '--model', '~/dummy-Q4_K_M.gguf']);
-        expect(record.model.quant).toBe('Q4_K_M');
+        expect(record.model.quant).toBe('unknown');
       }
       const files = await readdir(out);
       expect(files.sort()).toEqual(run.records.map((record) => `${record.id}.json`).sort());
@@ -380,7 +380,7 @@ describe('runner', () => {
     );
     const record = benchRecordSchema.parse(JSON.parse(await readFile(run.paths[0] ?? '', 'utf8')));
     expect(record.model).toEqual(await describeModel(models));
-    expect(record.model).toMatchObject({ file: 'tiny-Q4_K_M', sizeBytes: 5, quant: 'Q4_K_M' });
+    expect(record.model).toMatchObject({ file: 'tiny-Q4_K_M', sizeBytes: 5, quant: 'unknown' });
   });
 
   it('skips workloads that do not fit the context and stops the engine on failure', async () => {

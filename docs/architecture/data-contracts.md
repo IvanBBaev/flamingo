@@ -171,8 +171,14 @@ type BenchRecord = {
   createdAt: string;               // ISO 8601
   command: string[];               // the argv that produced it, home directory shown as "~"
   host: HostReport;
-  engine: { recipeId: string; version: string; versionCheck?: VersionCheck; argv: string[] };
-  model: { file: string; sha256: string; sizeBytes: number; quant: string; arch: string };
+  engine: { recipeId: string; version: string; versionCheck?: VersionCheck; argv: string[];
+            servedModel?: string };
+  model: { file: string; sha256: string; sizeBytes: number; quant: string; arch: string;
+           experts?: { count: number; usedPerToken: number; bytes: number } | null;
+           estimate?: {                // MemoryBreakdown, §3.8, for the context of the run
+             rule: string; ctx: number; weightsBytes: number; expertBytes: number;
+             kvBytes: number; kvElementBytes: number; computeBytes: number;
+             totalBytes: number } };
   workload: { name: WorkloadName; promptSha256: string; maxTokens: number; repetitions: number;
               prompt?: BenchPrompt };
   cache: CacheState;               // cold | warm | uncached | reference
@@ -214,6 +220,25 @@ type Configuration = {
   `{ path, sizeBytes, sha256 }` of every file, sorted by relative path. Links are followed.
   Names that start with a dot are left out, because Finder and engines keep their own state
   there.
+- `model.quant` and `model.arch` come from the header of a GGUF file. They are `unknown` for a
+  directory, for a file that is not GGUF or cannot be read as one, and `quant` also when the
+  header names no quantisation the GGUF specification lists. Rows before P0-61 took `quant`
+  from the file name and had `arch: "unknown"`. Neither is part of `configuration`: the model
+  is identified by `modelSha256` alone.
+- `model.experts` is `null` for a dense model and absent when the header was not read.
+- `model.estimate` is what `@memfit/gguf-meta` computes from the header for the context of the
+  run (§3.8): an estimate with KV elements in f16, whatever the launch argv sets, and never a
+  measurement. Of a model split over several files it covers the one file `model` names. It is
+  absent when there is no header, and on rows before P0-61.
+- `engine.servedModel` is the name the engine gave in `<basePath>/models` once it was ready and
+  before the first request, home directory shown as "~". It is `unknown` when the engine did not
+  answer in time or without a usable name, or listed several models and none is the file that
+  was asked for. It is absent when the engine ended before it was asked, and on rows before
+  P0-61.
+- A served name that is a path to another file than the one asked for makes the record INVALID
+  with `engine serves another model: <name>`. A name counts as a path when it is absolute,
+  starts with `~/`, `./` or `../`, or ends in `.gguf`; a relative one is compared by its file
+  name. Any other name, such as `org/model`, is an alias and gives no reason.
 - `engine.version` is `unknown` when the probe found none. An `out-of-range` `versionCheck`
   makes the record INVALID.
 - `WorkloadName`, `BenchPrompt`, `BenchResults`, `BenchLatency` and `RequestEvidence` are in §3.12.

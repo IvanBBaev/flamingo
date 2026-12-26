@@ -1,6 +1,7 @@
 import { canonicalSha256 } from './canonical.ts';
 import { z } from 'zod';
 import { cacheStateSchema, enforcementReportSchema } from './cache-state.ts';
+import { ggufSummarySchema, memoryBreakdownSchema } from './gguf.ts';
 import { hostReportSchema } from './host-report.ts';
 import { memorySeriesSchema } from './memory.ts';
 import { parityReportSchema } from './parity.ts';
@@ -72,14 +73,25 @@ const engineSchema = z.strictObject({
   /** The probed version against the recipe's range; absent on rows before P0-30. */
   versionCheck: versionCheckSchema.optional(),
   argv: z.array(z.string()).min(1),
+  /**
+   * The model name the engine gave in `/v1/models` before the first request (P0-61); `unknown`
+   * when it named none. Absent when it was not asked, and on rows before P0-61.
+   */
+  servedModel: z.string().min(1).optional(),
 });
 
 const modelSchema = z.strictObject({
   file: z.string().min(1),
   sha256: sha256Schema,
   sizeBytes: z.int().nonnegative(),
+  /** From the GGUF header; `unknown` when it names none. Before P0-61, from the file name. */
   quant: z.string().min(1),
+  /** From the GGUF header; `unknown` for a directory or another format. */
   arch: z.string().min(1),
+  /** Mixture of experts by the GGUF header, `null` for a dense model; absent when not known. */
+  experts: ggufSummarySchema.shape.experts.optional(),
+  /** What the header says the model needs at the context of the run; never a measurement. */
+  estimate: memoryBreakdownSchema.optional(),
 });
 
 /**

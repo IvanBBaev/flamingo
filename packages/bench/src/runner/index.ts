@@ -37,11 +37,12 @@ import {
   deriveLabels,
   describeModel,
   invalidValidity,
+  modelAtContext,
   redactHome,
   redactHomeDeep,
   writeFailure,
   writeRecord,
-  type ModelInfo,
+  type DescribedModel,
   type RecordInput,
   type StoredFailure,
 } from '../record/index.ts';
@@ -87,6 +88,7 @@ import { openRecipeEngine } from './engine.ts';
 import { guardSession, lastOutput, withOutput } from './guarded.ts';
 import { jetsamReader, type JetsamReason } from './jetsam.ts';
 import { sweepLeftoverEngines } from './leftover.ts';
+import { askServedModel, servedModelReason, UNKNOWN_MODEL } from './served.ts';
 import { sizingPass, type SizeCache } from './sizing.ts';
 import type { BenchFlags, CacheStateName, PhaseContext } from './types.ts';
 
@@ -164,7 +166,9 @@ export type BenchCollaborators = {
   readonly timestamp: () => string;
   readonly freeMemory: () => number;
   readonly loadAvg1: () => number;
-  readonly describeModel: (path: string) => Promise<ModelInfo>;
+  readonly describeModel: (path: string) => Promise<DescribedModel>;
+  /** The model a ready engine says it serves; asked once per launch, before the workload. */
+  readonly servedModel: typeof askServedModel;
   readonly writeRecord: typeof writeRecord;
   readonly home: string;
   readonly validity: ValidityPhase;
@@ -222,6 +226,8 @@ type Death = {
   readonly cache: Pick<CacheReport, 'cache' | 'enforcement'>;
   readonly reasons: readonly string[];
   readonly stderrTail: string;
+  /** What the engine said it serves; absent when it ended before it was asked. */
+  readonly servedModel?: string;
 };
 
 /** Leaves a launch cycle whose engine ended, after the engine and the ballast are gone. */
@@ -253,6 +259,7 @@ export function defaultCollaborators(): BenchCollaborators {
     freeMemory: freemem,
     loadAvg1: () => loadavg()[0] ?? 0,
     describeModel,
+    servedModel: askServedModel,
     writeRecord,
     home: homedir(),
     validity: validityPhase,
@@ -321,7 +328,7 @@ export async function runLocked(
   const { flags, signal } = options;
   const c = collaborators;
   const modelPath = resolve(flags.model);
-  const model = await c.describeModel(modelPath);
+  const model = await modelAtContext(await c.describeModel(modelPath), flags.ctx);
   const session = guardSession(await c.openEngine(resolve(flags.recipe)), c);
 
   const capMib = engineCap(flags);
@@ -358,7 +365,7 @@ export async function runLocked(
           createdAt: c.timestamp(),
           command: [...options.command],
           host,
-          engine: engineIdentity(session, death.argv),
+          engine: engineIdentity(session, death.argv, death.servedModel),
           model,
           cache: death.cache.cache,
           enforcement: death.cache.enforcement,
@@ -473,6 +480,7 @@ export async function runLocked(
         );
       const cacheReport: CacheReport =
         cache.status === 'done' ? cache.report : notRunCacheReport(cacheState, available);
+      let served: { readonly name: string; readonly reason?: string } | undefined;
       const died = (
         phase: FailurePhase,
         exit: EngineExit,
@@ -488,12 +496,14 @@ export async function runLocked(
           stderrTail,
           launchStart,
           cache: cacheReport,
+          ...(served === undefined ? {} : { servedModel: served.name }),
           reasons: [
             ...(count > 1 ? [`cold trial ${index + 1} of ${count}`] : []),
             ...(cache.status === 'not-run' ? [cache.reason] : (cache.report.reasons ?? [])),
             ...(cache.status === 'not-run' && flags.enforcedGb !== undefined
               ? [`enforcement: ${flags.enforcedGb} GB requested, not applied`]
               : []),
+            ...(served?.reason === undefined ? [] : [served.reason]),
           ],
         });
       const engine = await session
@@ -520,6 +530,10 @@ export async function runLocked(
       let parity;
       try {
         sampled ??= observe(engine.pid);
+        // After readiness and before the workload starts its clock: no timing includes it.
+        const name = await c.servedModel(apiBase, modelPath, signal);
+        const reason = await servedModelReason(name, modelPath);
+        served = { name: name ?? UNKNOWN_MODEL, ...(reason === undefined ? {} : { reason }) };
         const requests = watchRequests(spec, c.now);
         let failed: { readonly error: unknown } | undefined;
         run = await runWorkload(requests.spec, {
@@ -600,7 +614,18 @@ export async function runLocked(
         }
       }
 
-      return { cache, cacheReport, engine, engineStartMs, run, memory, inRun, parity, launchStart };
+      return {
+        cache,
+        cacheReport,
+        engine,
+        engineStartMs,
+        run,
+        memory,
+        inRun,
+        parity,
+        launchStart,
+        served,
+      };
     };
 
     const cycles: Awaited<ReturnType<typeof runCycle>>[] = [];
@@ -628,6 +653,8 @@ export async function runLocked(
     const first = cycles[0];
     if (first === undefined) throw new Error('no launch cycle ran');
     const { parity, engine } = cycles.at(-1) ?? first;
+    // Of several launches, the one that served another model is the one to name.
+    const { served } = cycles.find((t) => t.served.reason !== undefined) ?? first;
     const inRun = { ...first.inRun };
     const memory = mergeSeries(
       cycles.map((trial) => ({
@@ -653,6 +680,7 @@ export async function runLocked(
       reasons.unshift(versionRangeReason(session.version ?? 'unknown', session.versions ?? '?'));
     if (validity.status === 'not-run') reasons.unshift(validity.reason);
     if (size?.reason) reasons.push(size.reason);
+    for (const { served } of cycles) if (served.reason !== undefined) reasons.push(served.reason);
     if (parity?.status === 'not-run') reasons.push(parity.reason);
     if (flags.enforcedGb !== undefined && cycles.some((t) => t.cache.status === 'not-run')) {
       reasons.push(`enforcement: ${flags.enforcedGb} GB requested, not applied`);
@@ -728,7 +756,7 @@ export async function runLocked(
       createdAt: c.timestamp(),
       command: [...options.command],
       host,
-      engine: engineIdentity(session, engine.argv),
+      engine: engineIdentity(session, engine.argv, served.name),
       model,
       workload: {
         name,
@@ -776,12 +804,17 @@ export async function runLocked(
   return { records, paths, failures, skipped };
 }
 
-function engineIdentity(session: EngineSession, argv: readonly string[]): BenchRecord['engine'] {
+function engineIdentity(
+  session: EngineSession,
+  argv: readonly string[],
+  servedModel?: string,
+): BenchRecord['engine'] {
   return {
     recipeId: session.recipeId,
     version: session.version ?? 'unknown',
     ...(session.versionCheck === undefined ? {} : { versionCheck: session.versionCheck }),
     argv: [...argv],
+    ...(servedModel === undefined ? {} : { servedModel }),
   };
 }
 
