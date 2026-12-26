@@ -123,7 +123,7 @@ At most **four** sessions at once. Measurement stories run one at a time, under
 | 3a | P0-18 → P0-19 → P0-20 → P0-21 · W0-03 | The four P0 stories share one lane and run in this order: each edits `packages/bench`. Agent-only; not while a measurement runs on the Mac. |
 | 3b | W0-01a → W1-04 · W1-07 · W1-12 | Before K1 by owner decision of 2026-12-23: contracts and stories that no measurement can change. W1-08 and W1-09 follow W1-07. Agent-only. |
 | 3c | W0-01c → W1-06 | Before K1 by owner decision of 2026-12-26: the gateway rests on ADR 0004 only. Agent-only. |
-| 3d | Round 4: P0-38 · P0-39, then up to four of its lanes at once | Before K1, asked for by the owner on 2026-12-26: 34 rows outside the release table, cut into lanes with separate files (see "Round 4: parallel lanes before K1"). Sessions start with an ID. Agent-only; not while a measurement runs on the Mac. |
+| 3d | Round 4: P0-38 · P0-39, then up to four of its lanes at once | Before K1, asked for by the owner on 2026-12-26: 35 rows outside the release table, cut into lanes with separate files (see "Round 4: parallel lanes before K1"). Sessions start with an ID. Agent-only; not while a measurement runs on the Mac. |
 | 4 | Owner: P0-08 → P0-09 (W0-02 at any time) | Serial on the Mac; needs D4. P0-09 waits for P0-21. |
 | 5 | P0-15 · P0-16 | Short; can share a step. |
 | 6 | W0-01b | Alone (edits the contracts index, a hot file). |
@@ -1449,7 +1449,7 @@ lose a result: take them first.
 | Step | Free at the same time | Notes |
 |---|---|---|
 | 1 | P0-38 · P0-39 · P0-64 · P0-65 · P0-69 | The two openers, and three stories that need neither. |
-| 2 | P0-40 · P0-45 · P0-48 · P0-50 · P0-52 · P0-54 · P0-58 · P0-66 · P0-67 | The first story of each lane. P0-68 follows P0-64 and P0-65. |
+| 2 | P0-40 · P0-45 · P0-48 · P0-50 · P0-52 · P0-54 · P0-58 · P0-66 · P0-67 | The first story of each lane. P0-68 follows P0-72, which follows P0-64 and P0-65. |
 | 3 | each lane goes on in the order of its rows | Lane G is the longest chain: six stories. |
 | 4 | P0-70 | Alone: it writes across `packages/bench`. |
 | 5 | P0-71 | The owner, on the Mac. |
@@ -1486,10 +1486,11 @@ lose a result: take them first.
 | P0-65 | `models info`, `models verify` and JSON listings | I | open | — |
 | P0-66 | `memfit inspect` | J | open | P0-38 |
 | P0-67 | CLI shell: help per command, suggestions, `--offline` everywhere, `net log` | J | open | P0-38 |
-| P0-68 | `memfit status` and `memfit clean` | J | open | P0-38, P0-64, P0-65 |
+| P0-68 | `memfit status` and `memfit clean` | J | open | P0-38, P0-72 |
 | P0-69 | Documents in step | K | open | — |
 | P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-69 |
 | P0-71 | K1 preparation on the Mac | owner | blocked-owner | P0-70 |
+| P0-72 | Read-only lookups for `memfit status` | H, I | open | P0-64, P0-65 |
 
 ### Not in this round
 
@@ -2327,11 +2328,12 @@ overview §8 promises `--offline` for every command. Only `pull` has it.
 
 ### P0-68 — `memfit status` and `memfit clean`
 
-**Feature:** F15, F19 · **Wave:** P0 · **Lane:** J · **Deps:** P0-38, P0-64, P0-65
+**Feature:** F15, F19 · **Wave:** P0 · **Lane:** J · **Deps:** P0-38, P0-72
 
 - **Owns:** `apps/cli/src/commands/{status,clean}*.ts`; `docs/privacy.md` §6.
 - **Reads:** the exports of `@memfit/bench` (lock, ballast sweep), `@memfit/models` (store,
-  pulls, garbage) and `@memfit/gateway` (token).
+  pulls, garbage) and `@memfit/gateway` (token). P0-72 adds the reads that were missing:
+  `findToken`, and the partial downloads with their pulls.
 - **Build:**
   - `status [--json]`, read-only: who holds `bench.lock` and since when, orphaned ballast,
     pulls in progress and partial downloads, whether a gateway token exists and where, and
@@ -2423,3 +2425,34 @@ could not.
 - **AC:** the report holds, per recipe, the installed version, the range and the result of
   the short run, and per check pass or fail with the command.
 - **Stop if:** a download or an install is not approved.
+
+### P0-72 — Read-only lookups for `memfit status`
+
+**Feature:** F15, F19 · **Wave:** P0 · **Lane:** H, I · **Deps:** P0-64, P0-65
+
+Added on 2026-12-26, after P0-64 was built: P0-68 needs two reads that no package exports, and
+would stop on them. The lock holder and the ballast orphans are exported by `@memfit/bench`
+already.
+
+- **Owns:** `packages/gateway/**`; `packages/models/**`.
+- **Reads:** `packages/gateway/src/token.ts`;
+  `packages/models/src/store/{partials,gc,index}.ts`; the P0-68 story.
+- **Build:**
+  - `@memfit/gateway` exports `findToken(options)`: where a gateway token exists. Keychain:
+    `present`, `missing` or `unusable`; file: `present` or `missing`, with its path. It
+    creates nothing and never returns the token value. Today the only lookup is
+    `loadOrCreateToken`, which creates one.
+  - `@memfit/models` exports what `status` needs about downloads: the partial downloads of a
+    model root (model, bytes, age) and, for each, the live process that holds the pull, if
+    there is one. `store/partials.ts` has the functions (`partialGroups`, `liveOwner`,
+    `pullerOf`), and the package index does not export them. The story exports them, or one
+    read-only summary built on them.
+  - `pull`, `models`, `import` and the gateway behave as before.
+- **AC:**
+  1. `findToken` with a fake `security` reports the three Keychain states and both file
+     states. No file and no Keychain item is created, and the result holds no token value.
+  2. In a temporary model root with one live pull and one abandoned partial download, the
+     exported read names both and tells them apart. Nothing on disk changes.
+  3. The existing tests of both packages pass unchanged.
+- **Out of scope:** the `status` and `clean` commands (P0-68).
+- **Stop if:** a lookup needs a field in a frozen contract (`GatewayConfig`, `catalogue`).
