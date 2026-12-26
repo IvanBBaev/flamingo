@@ -45,7 +45,7 @@ import {
   type RecordInput,
   type StoredFailure,
 } from '../record/index.ts';
-import { monitorThermal, severity, settle, waitForPoll } from './evidence.ts';
+import { monitorThermal, severity, settle, waitForPoll, type MemoryBaseline } from './evidence.ts';
 import { probeHost, probeThermal } from '@memfit/host-probe';
 import {
   DEFAULT_SAMPLE_INTERVAL_MS,
@@ -297,7 +297,8 @@ export async function runBench(
  * Runs every selected workload, one at a time. First the sizing pass (P0-32) for the sized
  * workloads, before any pre-flight. Then per workload: validity phase, cache phase, engine
  * launch, sampler start, warm-up and repetitions, sampler stop, parity phase, engine stop,
- * then one sealed record written to `flags.out`. A matrix passes `sizes` to reuse them.
+ * then one sealed record written to `flags.out`. A matrix passes `sizeCache` to reuse them
+ * and `memoryBaseline` so that every cell waits for the memory before the first one.
  * A workload whose engine ends gets a failure document instead, and the next one still runs.
  */
 export async function runLocked(
@@ -305,6 +306,7 @@ export async function runLocked(
   collaborators: BenchCollaborators,
   defer?: (record: BenchRecord, onSealed?: (id: string) => Promise<void>) => void,
   sizeCache?: SizeCache,
+  memoryBaseline: MemoryBaseline = {},
 ): Promise<BenchRun> {
   const { flags, signal } = options;
   const c = collaborators;
@@ -421,7 +423,7 @@ export async function runLocked(
     const { host, loadAvg1, settleMs } =
       c.sampler === fakeSampler && c.wait === waitForPoll
         ? { host: await c.probeHost(), loadAvg1: c.loadAvg1(), settleMs: 0 }
-        : await settle(c, signal);
+        : await settle(c, signal, memoryBaseline);
     const context: PhaseContext = {
       flags,
       workload: name,

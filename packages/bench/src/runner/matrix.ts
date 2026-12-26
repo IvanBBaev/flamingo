@@ -30,6 +30,7 @@ import {
   type SizeCache,
 } from './index.ts';
 import { preventSleep, type KeepAwake } from './awake.ts';
+import type { MemoryBaseline } from './evidence.ts';
 import { openMatrixJournal, type JournalEntry } from './journal.ts';
 import {
   drawSeed,
@@ -300,6 +301,7 @@ async function executeMatrix(
   const failures: string[] = [];
   // Cells with the same recipe, executable and model digests share one sizing pass (P0-32).
   const sizeCache: SizeCache = new Map();
+  const memoryBaseline: MemoryBaseline = {};
   const appendLog = (line: object) =>
     appendFile(
       join(out, 'matrix-log.jsonl'),
@@ -436,6 +438,7 @@ async function executeMatrix(
       },
       buffer ? hold : undefined,
       sizeCache,
+      memoryBaseline,
     );
     deaths.unshift(...result.failures);
     return { records: [...earlier, ...result.records], failures: result.failures, known };
