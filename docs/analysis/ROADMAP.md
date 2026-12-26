@@ -1472,7 +1472,7 @@ lose a result: take them first.
 | P0-51 | `hold`: a command under the cap, and a report | D | open | P0-50 |
 | P0-52 | Recipes: pinned reservations, required placeholders, engine output † | E | done | P0-38 |
 | P0-53 | Recipes for mlx-lm, Ollama and LM Studio | E | blocked-owner | P0-52 |
-| P0-54 | Compare memory and latency, not only speed † | F | open | P0-38 |
+| P0-54 | Compare memory and latency, not only speed † | F | done | P0-38 |
 | P0-55 | Report content | F | open | P0-54 |
 | P0-56 | Thresholds from a file, and the 4K prefill line | F | open | P0-55, P0-43 |
 | P0-57 | Compare across engines and quantisations; rows that did not fit | F | open | P0-56, P0-47, P0-58 |
