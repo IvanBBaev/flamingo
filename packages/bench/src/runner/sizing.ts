@@ -35,6 +35,8 @@ export type SizingOptions = {
   /** Replaced by `~` in the output of an engine that ended. */
   readonly home: string;
   readonly signal?: AbortSignal;
+  /** Called before the engine starts, and only when it has to; a rejection stops the pass. */
+  readonly beforeLaunch?: () => Promise<void>;
   /** Samples the engine's memory until `stop` aborts; only a death uses the series. */
   readonly observe?: (pid: number, stop: AbortSignal) => Promise<MemorySeries>;
 };
@@ -75,6 +77,7 @@ export async function sizingPass(options: SizingOptions): Promise<SizingResult> 
     else missing.push(name);
   }
   if (missing.length === 0) return { sizes, ms: null };
+  await options.beforeLaunch?.();
 
   const start = options.now();
   const stopSampling = new AbortController();

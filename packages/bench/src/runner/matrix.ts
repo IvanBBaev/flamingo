@@ -24,7 +24,12 @@ import {
 import { buildRecord, readFailures, redactHome, type StoredFailure } from '../record/index.ts';
 import { DEFAULT_WORKLOADS, WORKLOAD_NAMES, WORKLOADS, fitsContext } from '../workloads/index.ts';
 import { dryRun, readRecords, type DryRunPlan } from './dry-run.ts';
-import { runLocked, type BenchCollaborators, type SizeCache } from './index.ts';
+import {
+  EnforcementRequiredError,
+  runLocked,
+  type BenchCollaborators,
+  type SizeCache,
+} from './index.ts';
 import { openMatrixJournal, type JournalEntry } from './journal.ts';
 import {
   drawSeed,
@@ -58,6 +63,8 @@ const cellSchema = z
     cache: z.enum(CACHE_STATES).optional(),
     enforcedGb: z.number().positive().optional(),
     capMib: z.int().positive().optional(),
+    /** Starts no engine, and makes the cell INVALID, unless the `enforcedGb` cap is in force. */
+    requireEnforced: z.boolean().optional(),
     workloads: z
       .array(z.enum(WORKLOAD_NAMES))
       .min(1)
@@ -69,6 +76,10 @@ const cellSchema = z
     (cell) =>
       (cell.workloads ?? DEFAULT_WORKLOADS).some((name) => fitsContext(WORKLOADS[name], cell.ctx)),
     'no workload fits the context',
+  )
+  .refine(
+    (cell) => !cell.requireEnforced || cell.enforcedGb !== undefined,
+    'requireEnforced needs enforcedGb',
   );
 export const matrixSchema = z.strictObject({
   out: path,
@@ -111,6 +122,7 @@ function flagsOf(cell: Cell, out: string): BenchFlags {
     ...(cache ? { cache } : {}),
     ...(enforcedGb ? { enforcedGb } : {}),
     ...(capMib ? { capMib } : {}),
+    ...(cell.requireEnforced ? { requireEnforced: true } : {}),
     ...(workloads ? { workloads } : {}),
   };
 }
@@ -132,6 +144,7 @@ export function cellCommand(flags: BenchFlags): string[] {
   ];
   if (flags.cache) argv.push('--cache', flags.cache);
   if (flags.enforcedGb) argv.push('--enforced', String(flags.enforcedGb));
+  if (flags.requireEnforced) argv.push('--require-enforced');
   if (flags.capMib) argv.push('--cap-mib', String(flags.capMib));
   if (flags.parity) argv.push('--parity');
   for (const name of flags.workloads ?? []) argv.push('--workload', name);
@@ -520,7 +533,9 @@ async function executeMatrix(
       failures.push('A/A: ' + message);
       summaries.push({
         ...summary,
-        ...(died ? { status: 'INVALID' } : { status: 'error', error: message }),
+        ...(died || error instanceof EnforcementRequiredError
+          ? { status: 'INVALID', ...(died ? {} : { error: message }) }
+          : { status: 'error', error: message }),
         elapsedMs: c.now() - started,
       });
     }
@@ -553,7 +568,9 @@ async function executeMatrix(
       const complete = !ended.length && !known.length && valid === rows.length;
       return done(valid === 0 ? 'INVALID' : complete ? 'valid' : 'mixed', !earlier);
     } catch (error) {
-      return done('error', true, await log(index, error));
+      // A cap that is not in force is a refused measurement, not a broken cell.
+      const status = error instanceof EnforcementRequiredError ? 'INVALID' : 'error';
+      return done(status, true, await log(index, error));
     }
   }
   const reported = new Set<number>();

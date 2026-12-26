@@ -74,6 +74,7 @@ import {
   type EngineExit,
   type FailurePhase,
 } from './death.ts';
+import { EnforcementRequiredError, requireEnforcement } from './enforced.ts';
 import { openRecipeEngine } from './engine.ts';
 import { guardSession, lastOutput, withOutput } from './guarded.ts';
 import { jetsamReader, type JetsamReason } from './jetsam.ts';
@@ -87,6 +88,7 @@ export {
   recordedArgv,
   type RecipeEngineOptions,
 } from './engine.ts';
+export { EnforcementRequiredError };
 export { EngineDeathError, type EngineExit } from './death.ts';
 export { jetsamReader, parseJetsamReport, type JetsamReason } from './jetsam.ts';
 export { sizingPass, type SizeCache, type SizingDeath, type SizingResult } from './sizing.ts';
@@ -337,7 +339,25 @@ export async function runLocked(
     );
     failures.push({ document, path: await writeFailure(flags.out, document) });
   };
+  /** The sizing engine starts before any cache phase, so the cap is tried out for it. */
+  const tryEnforcement = async (): Promise<void> => {
+    const outcome = await c.cache({
+      flags,
+      workload: selected.find((name) => !skipped.includes(name)) ?? 'sustained',
+      cacheState: 'warm',
+      host: await c.probeHost(),
+      modelPath,
+      freeBytes: c.freeMemory(),
+      warn: c.warn,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (outcome.status === 'done') await outcome.report.release?.();
+    requireEnforcement(flags, outcome);
+  };
   const sizing = await sizingPass({
+    ...(flags.requireEnforced === true && flags.enforcedGb !== undefined
+      ? { beforeLaunch: tryEnforcement }
+      : {}),
     observe: sample,
     session,
     values: launchValues,
@@ -394,6 +414,12 @@ export async function runLocked(
       const cache = await c.cache({ ...context, freeBytes: available, warn: c.warn });
       // The `--enforced` ballast goes after the engine, however the launch or the run ends.
       const releaseBallast = cache.status === 'done' ? cache.report.release : undefined;
+      try {
+        requireEnforcement(flags, cache);
+      } catch (error) {
+        await releaseBallast?.();
+        throw error;
+      }
 
       const stopThermal = monitorThermal(c.probeThermal);
       let launchStart = c.now();

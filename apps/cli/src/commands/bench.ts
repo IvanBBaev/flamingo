@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import {
   BallastSweepError,
   BenchLockBusyError,
+  EnforcementRequiredError,
   DEFAULT_CONTEXT,
   PROFILES,
   CACHE_STATES,
@@ -37,11 +38,13 @@ export function measurementExit(
 }
 
 /**
- * A refusal, not a failed run: another bench holds bench.lock (ADR 0002 §6), or an orphaned
- * ballast process could not be ended (P0-31). Everything else is an execution error.
+ * A refusal, not a failed run: another bench holds bench.lock (ADR 0002 §6), an orphaned
+ * ballast process could not be ended (P0-31), or the cap of `--require-enforced` is not in force. Everything else is an execution error.
  */
 export function refusalExit(error: unknown): ExitCode {
-  return error instanceof BenchLockBusyError || error instanceof BallastSweepError
+  return error instanceof BenchLockBusyError ||
+    error instanceof BallastSweepError ||
+    error instanceof EnforcementRequiredError
     ? EXIT.usage
     : EXIT.failure;
 }
@@ -57,6 +60,7 @@ export const BENCH_USAGE = [
   `  --cache <state>    ${CACHE_STATES.join('|')} (default: per workload)`,
   '  --profile <name>   Fixed repetitions: quick 3, standard 9, scientific 100 (no early stop)',
   '  --enforced <GB>    Memory cap in GB (1 GB = 1024 MiB)',
+  '  --require-enforced Exit 2 without starting an engine when the --enforced cap is not in force',
   '  --cap-mib <MiB>    Engine cap, independent of --enforced',
   '  --workload <name>  Select a workload (repeatable)',
   '  --matrix <file>    Run a JSON matrix of cells in order, resuming valid results',
@@ -86,6 +90,8 @@ export const BENCH_USAGE = [
   '                           cell once per pass) or shuffled (each pass in a seeded order)',
   '    "seed": 7              Seed of the shuffled order; drawn and logged when missing',
   '    "maxCellMinutes": 45   Stop a cell that runs longer and log it as an error',
+  '  Optional key of a cell: "requireEnforced": true makes the cell INVALID without starting an',
+  '  engine when its "enforcedGb" cap is not in force.',
   '  A/A and the canary always run first. Order and errors go to matrix-log.jsonl in "out".',
   '  A cell in which an earlier run crashed is skipped and exits 1; see --retry-crashed.',
   '',
@@ -136,6 +142,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
         profile: { type: 'string' },
         cache: { type: 'string' },
         enforced: { type: 'string' },
+        'require-enforced': { type: 'boolean' },
         parity: { type: 'boolean' },
         out: { type: 'string' },
         'dry-run': { type: 'boolean' },
@@ -185,6 +192,8 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
   }
   const enforcedRaw = text('enforced');
   const enforcedGb = enforcedRaw === undefined ? undefined : parseEnforcedGb(enforcedRaw);
+  if (values['require-enforced'] && enforcedGb === undefined)
+    throw new BenchUsageError('--require-enforced requires --enforced');
   return {
     ...(values['dry-run'] ? { dryRun: true, json: values['json'] === true } : {}),
     recipe,
@@ -197,6 +206,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
       : { capMib: positiveInteger('cap-mib', text('cap-mib'), 0) }),
     ...(cache === undefined ? {} : { cache }),
     ...(enforcedGb === undefined ? {} : { enforcedGb }),
+    ...(values['require-enforced'] === true ? { requireEnforced: true } : {}),
     parity: values['parity'] === true,
     out: text('out') ?? BENCH_DEFAULTS.out,
     ...(values['wait'] === true ? { wait: true } : {}),

@@ -18,6 +18,8 @@ export type BenchFlags = {
   /** `--enforced <GB>`: memory cap in GB (1 GB = 1024 MiB). */
   readonly enforcedGb?: number;
   readonly capMib?: number;
+  /** `--require-enforced`: start no engine unless the `--enforced` cap is in force. */
+  readonly requireEnforced?: boolean;
   readonly parity: boolean;
   readonly out: string;
   /** Run only these workloads (all by default). */

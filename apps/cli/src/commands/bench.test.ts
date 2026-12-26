@@ -118,6 +118,7 @@ describe('parseBenchArgs', () => {
         'uncached',
         '--enforced',
         '10.5',
+        '--require-enforced',
         '--parity',
         '--out',
         'o',
@@ -130,6 +131,7 @@ describe('parseBenchArgs', () => {
       reps: 5,
       cache: 'uncached',
       enforcedGb: 10.5,
+      requireEnforced: true,
       parity: true,
       out: 'o',
       wait: true,
@@ -146,6 +148,7 @@ describe('parseBenchArgs', () => {
     [['--recipe', 'r', '--model', 'm', '--cache', 'hot'], '--cache must be one of'],
     [['--recipe', 'r', '--model', 'm', '--enforced', '0'], '--enforced must be a positive'],
     [['--recipe', 'r', '--model', 'm', '--enforced', '-1'], ''],
+    [['--recipe', 'r', '--model', 'm', '--require-enforced'], 'requires --enforced'],
     [['--recipe', 'r', '--model', 'm', '--nope'], "Unknown option '--nope'"],
     [['--recipe', 'r', '--model', 'm', 'extra'], 'extra'],
     [['--recipe', '', '--model', 'm'], '--recipe must not be empty'],
@@ -612,6 +615,14 @@ it('P0-50: an enforced run whose cap is not applied is INVALID and exits 4', asy
   expect(record.validity.reasons).toEqual([
     'enforcement: 8 GB requested, not applied: vm_stat is unreadable, so the baseline is unknown',
   ]);
+
+  // P0-60: with --require-enforced the same run stops before an engine starts.
+  const required = capture();
+  const stopped = join(dir, 'cap-required');
+  const more = ['--enforced', '8', '--require-enforced', '--out', stopped];
+  expect(await unenforced.run([...args, ...more], required)).toBe(EXIT.usage);
+  expect(required.err).toContain('no engine started. enforcement: 8 GB requested, not applied');
+  await expect(readdir(stopped)).rejects.toThrow('ENOENT');
 }, 60_000);
 
 describe('memfit bench --matrix (P0-59)', () => {
