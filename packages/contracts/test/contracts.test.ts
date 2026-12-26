@@ -8,7 +8,7 @@ describe('contracts index', () => {
     const markers = Object.entries(contracts).filter(([name]) =>
       name.endsWith('_CONTRACT_VERSION'),
     );
-    expect(markers).toHaveLength(15);
+    expect(markers).toHaveLength(16);
     for (const [name, version] of markers) {
       expect(Number.isInteger(version) && (version as number) >= 0, name).toBe(true);
     }

@@ -13,6 +13,7 @@ import type {
   ParityReport,
   VersionCheck,
 } from '@memfit/contracts';
+import { mergeSeries } from '@memfit/footprint';
 import { versionRangeReason } from '@memfit/recipes';
 import { defaultClock, joinUrl, type Clock } from '../client/index.ts';
 import { cachePhase, type CachePhase, type CacheReport } from '../phases/cache/index.ts';
@@ -56,7 +57,8 @@ import {
   promptSha256,
   workloadPrompts,
   summarize,
-  WORKLOAD_NAMES,
+  requestEvidence,
+  DEFAULT_WORKLOADS,
   WORKLOADS,
   type WorkloadName,
 } from '../workloads/index.ts';
@@ -231,7 +233,7 @@ export async function runLocked(
 
   const capMib = engineCap(flags);
 
-  const selected = flags.workloads ?? WORKLOAD_NAMES;
+  const selected = flags.workloads ?? DEFAULT_WORKLOADS;
   const skipped = selected.filter((name) => !fitsContext(WORKLOADS[name], flags.ctx));
   const records: BenchRecord[] = [];
   const paths: string[] = [];
@@ -389,37 +391,16 @@ export async function runLocked(
     for (let i = 1; i < count; i++) cycles.push(await runCycle(i));
     const { parity, engine } = cycles.at(-1) ?? first;
     const inRun = { ...first.inRun };
-    const memory: MemorySeries = { ...first.memory, samples: [] };
-    if (memory.quality) {
-      const combined = { ...memory.quality };
-      for (const cycle of cycles.slice(1)) {
-        const q = cycle.memory.quality;
-        if (!q) {
-          delete memory.quality;
-          break;
-        }
-        combined.maxGapMs = Math.max(combined.maxGapMs, q.maxGapMs);
-        combined.missingSamples += q.missingSamples;
-        combined.polls += q.polls;
-        combined.residentPolls += q.residentPolls;
-        if (combined.residentHz === undefined || q.residentHz === undefined)
-          delete combined.residentHz;
-        else combined.residentHz = Math.min(combined.residentHz, q.residentHz);
-        if (combined.residentMaxGapMs === undefined || q.residentMaxGapMs === undefined)
-          delete combined.residentMaxGapMs;
-        else combined.residentMaxGapMs = Math.max(combined.residentMaxGapMs, q.residentMaxGapMs);
-        if (q.ballastVerified === false) combined.ballastVerified = false;
-        else if (q.ballastVerified === null && combined.ballastVerified !== false)
-          combined.ballastVerified = null;
-      }
-      if (memory.quality) memory.quality = combined;
-    }
-    memory.treeChanges = cycles.reduce((n, t) => n + (t.memory.treeChanges ?? 0), 0);
-    memory.startupCovered = cycles.every((t) => t.memory.startupCovered);
+    const memory = mergeSeries(
+      cycles.map((trial) => ({
+        series: trial.memory,
+        offsetMs: trial.launchStart - first.launchStart,
+      })),
+    );
     const cacheReport = { ...first.cacheReport };
     const reasons: string[] = [];
     for (const trial of cycles) {
-      const { cache, cacheReport: report, memory: series } = trial;
+      const { cache, cacheReport: report } = trial;
       if (trial !== first) inRun.thermalSamples += trial.inRun.thermalSamples;
       if (severity(trial.inRun.thermalWorst) > severity(inRun.thermalWorst))
         inRun.thermalWorst = trial.inRun.thermalWorst;
@@ -428,16 +409,6 @@ export async function runLocked(
       if (cold && report.cache.state !== 'cold') cacheReport.cache = report.cache;
       if (report.enforcement.mode === 'unenforced' || !report.enforcement.wiredVerified)
         cacheReport.enforcement = report.enforcement;
-      if (series.source === 'rss-proxy' || memory.source === 'footprint')
-        memory.source = series.source;
-      if (series.residency === 'unknown') memory.residency = 'unknown';
-      memory.hz = Math.min(memory.hz, series.hz);
-      memory.peakCp6Bytes = Math.max(memory.peakCp6Bytes, series.peakCp6Bytes);
-      for (const sample of series.samples)
-        memory.samples.push({
-          ...sample,
-          tMs: sample.tMs + (trial.launchStart - first.launchStart),
-        });
     }
     if (inRun.thermalWorst !== 'nominal') reasons.unshift(`thermal in run: ${inRun.thermalWorst}`);
     if (session.versionCheck === 'out-of-range')
@@ -506,6 +477,11 @@ export async function runLocked(
     const parityReport: ParityReport | undefined =
       parity?.status === 'done' ? parity.report : undefined;
 
+    const requests = requestEvidence(
+      cycles.map((t) => t.run),
+      size,
+    );
+
     // Redacted here and not earlier: the phases above need the absolute tool paths.
     const input: RecordInput = {
       executionId: randomUUID(),
@@ -548,6 +524,7 @@ export async function runLocked(
         cycles.flatMap((t) => t.run.latencies),
         name === 'sustained',
       ),
+      ...(requests === undefined ? {} : { requests }),
       timing,
       validity: { ...validityReport, inRun },
       labels: deriveLabels(cacheReport.enforcement, memory),

@@ -15,15 +15,19 @@ describe('memfit cli', () => {
   it('registers every command once', () => {
     expect(commands.map((command) => command.name).sort()).toEqual([
       'bench',
+      'clean',
       'connect',
       'doctor',
       'hold',
       'import',
+      'inspect',
       'models',
+      'net',
       'plan',
       'pull',
       'run',
       'serve',
+      'status',
     ]);
   });
 

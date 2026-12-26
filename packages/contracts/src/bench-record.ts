@@ -6,21 +6,18 @@ import { memorySeriesSchema } from './memory.ts';
 import { parityReportSchema } from './parity.ts';
 import { versionCheckSchema } from './recipe.ts';
 import { validityReportSchema } from './validity.ts';
+import {
+  benchLatencySchema,
+  benchPromptSchema,
+  benchResultsSchema,
+  benchWorkloadNameSchema,
+  requestEvidenceSchema,
+} from './workload.ts';
 
 /** v0 marker: Phase 0 shape of a bench record (data-contracts §3.3). */
 export const BENCH_RECORD_CONTRACT_VERSION = 0;
 
 export const BENCH_RECORD_SCHEMA_ID = 'memfit.bench-record/0';
-
-/** The Phase 0 workloads (story P0-04). */
-export const benchWorkloadNameSchema = z.enum([
-  'decode-8k',
-  'decode-32k',
-  'prefill-cold-12k',
-  'ttft-warm-16k',
-  'sustained',
-]);
-export type BenchWorkloadName = z.infer<typeof benchWorkloadNameSchema>;
 
 /** Labels a record can carry; `phase0` marks every row written during Phase 0. */
 export const benchLabelSchema = z.enum([
@@ -36,16 +33,6 @@ export type BenchLabel = z.infer<typeof benchLabelSchema>;
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, 'lower-case hex sha256');
 const nonNegative = z.number().nonnegative();
-
-export const benchResultsSchema = z.strictObject({
-  median: nonNegative,
-  min: nonNegative,
-  max: nonNegative,
-  spreadPct: nonNegative,
-  unit: z.enum(['tok/s', 'ms']),
-  perRep: z.array(nonNegative).min(1),
-});
-export type BenchResults = z.infer<typeof benchResultsSchema>;
 
 /**
  * One workload on one engine, model and host. `id` covers everything but `id`, `hash` and
@@ -116,30 +103,14 @@ export const benchRecordSchema = z.strictObject({
      * `sustained`), and the smallest and largest prompt count the measured requests
      * reported (null without usage). Absent on rows before `bench/3`.
      */
-    prompt: z
-      .strictObject({
-        nominalCtx: z.int().positive().nullable(),
-        target: z.int().positive().nullable(),
-        tokensMin: z.int().nonnegative().nullable(),
-        tokensMax: z.int().nonnegative().nullable(),
-      })
-      .optional(),
+    prompt: benchPromptSchema.optional(),
   }),
   cache: cacheStateSchema,
   enforcement: enforcementReportSchema,
   results: benchResultsSchema,
-  latency: z
-    .strictObject({
-      ttftMs: z.strictObject({
-        p50: nonNegative.nullable(),
-        p90: nonNegative.nullable(),
-        p95: nonNegative.nullable(),
-      }),
-      interTokenMedianMs: nonNegative.nullable(),
-      sustainedDropPct: z.number().nullable(),
-      usableAnswerMedianMs: nonNegative,
-    })
-    .optional(),
+  latency: benchLatencySchema.optional(),
+  /** What each measured request saw. Reserved in P0-38; no row carries it yet. */
+  requests: requestEvidenceSchema.optional(),
   timing: z.strictObject({
     engineStartMs: nonNegative,
     workloadMs: nonNegative,

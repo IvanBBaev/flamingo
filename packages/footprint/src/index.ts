@@ -7,6 +7,7 @@ export {
   type SampleOptions,
   type SamplerTools,
 } from './sampler.ts';
+export { mergeSeries, type LaunchSeries } from './merge.ts';
 export {
   achievedHz,
   buildSeries,

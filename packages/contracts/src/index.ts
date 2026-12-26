@@ -9,6 +9,7 @@ export * from './memory.ts';
 export * from './host-report.ts';
 export * from './recipe.ts';
 export * from './bench-record.ts';
+export * from './workload.ts';
 export * from './validity.ts';
 export * from './cache-state.ts';
 export * from './parity.ts';

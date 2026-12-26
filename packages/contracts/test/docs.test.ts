@@ -7,7 +7,11 @@ const {
   BENCH_RECORD_ID_OMIT,
   HASH_EXCLUDED_FIELDS,
   ID_EXCLUDED_FIELDS,
+  benchLatencySchema,
+  benchPromptSchema,
   benchRecordSchema,
+  benchResultsSchema,
+  benchWorkloadNameSchema,
   cacheStateSchema,
   canonicalSha256,
   catalogueSchema,
@@ -20,6 +24,7 @@ const {
   netCallSchema,
   parityReportSchema,
   recipeSchema,
+  requestEvidenceSchema,
   sealRecord,
   validityReportSchema,
 } = contracts;
@@ -93,6 +98,14 @@ const EMBEDDED_IN_BENCH_RECORD = [
   validityReportSchema,
 ];
 
+/** The shapes of `workload.ts`, all in §3.12. Checked as one union: one of them has no key yet. */
+const WORKLOAD_PARTS = [
+  benchPromptSchema,
+  benchResultsSchema,
+  benchLatencySchema,
+  requestEvidenceSchema,
+] as const;
+
 const CONTRACTS: readonly {
   name: string;
   section: string;
@@ -105,7 +118,7 @@ const CONTRACTS: readonly {
     name: 'BenchRecord',
     section: '3.3',
     schema: benchRecordSchema,
-    elsewhere: EMBEDDED_IN_BENCH_RECORD,
+    elsewhere: [...EMBEDDED_IN_BENCH_RECORD, ...WORKLOAD_PARTS],
   },
   { name: 'ValidityReport', section: '3.4', schema: validityReportSchema },
   { name: 'CacheState', section: '3.4', schema: cacheStateSchema },
@@ -117,6 +130,7 @@ const CONTRACTS: readonly {
   { name: 'NetCall', section: '3.9', schema: netCallSchema },
   { name: 'Catalogue', section: '3.10', schema: catalogueSchema },
   { name: 'GatewayConfig', section: '3.11', schema: gatewayConfigSchema },
+  { name: 'the workload parts', section: '3.12', schema: z.union(WORKLOAD_PARTS) },
 ];
 
 describe('data-contracts.md §3', () => {
@@ -124,6 +138,11 @@ describe('data-contracts.md §3', () => {
     const keys = keysOf(schema, elsewhere);
     expect(keys.length).toBeGreaterThan(0);
     expect(undeclared(keys, shapes(DOC, section))).toEqual([]);
+  });
+
+  it('§3.12 names every workload', () => {
+    const text = shapes(DOC, '3.12');
+    for (const name of benchWorkloadNameSchema.options) expect(text).toContain(`"${name}"`);
   });
 
   it('walks nested objects, arrays, unions and records', () => {

@@ -1,6 +1,6 @@
 import { latency, type Latency } from './statistics.ts';
 export { PROFILES } from './statistics.ts';
-import { canonicalSha256 } from '@memfit/contracts';
+import { canonicalSha256, type RequestEvidence } from '@memfit/contracts';
 import { chatCompletion, defaultClock, type ChatResult, type Clock } from '../client/index.ts';
 
 /**
@@ -9,6 +9,7 @@ import { chatCompletion, defaultClock, type ChatResult, type Clock } from '../cl
  * tokens as the engine reports them (P0-32), found by the sizing pass in `sizing.ts`.
  */
 
+/** Every accepted name. `DEFAULT_WORKLOADS` is what runs when none is named. */
 export const WORKLOAD_NAMES = [
   'decode-8k',
   'decode-32k',
@@ -18,6 +19,15 @@ export const WORKLOAD_NAMES = [
 ] as const;
 
 export type WorkloadName = (typeof WORKLOAD_NAMES)[number];
+
+/** Selected by the runner, the matrix, the dry run and the CLI when no workload is named. */
+export const DEFAULT_WORKLOADS: readonly WorkloadName[] = [
+  'decode-8k',
+  'decode-32k',
+  'prefill-cold-12k',
+  'ttft-warm-16k',
+  'sustained',
+];
 
 export type Metric = 'decode' | 'prefill' | 'ttft';
 
@@ -318,6 +328,17 @@ export type WorkloadRun = {
   /** Smallest and largest prompt count the measured requests reported; null without usage. */
   readonly promptTokens: { readonly min: number; readonly max: number } | null;
 };
+
+/**
+ * The record's `requests` for the runs of one workload (one run per launch). Seam of P0-38:
+ * nothing is collected yet, so no record carries the field.
+ */
+export function requestEvidence(
+  _runs: readonly WorkloadRun[],
+  _size: PromptSize | undefined,
+): RequestEvidence | undefined {
+  return undefined;
+}
 
 /**
  * Rejects a measured request of a confirmed size whose reported prompt count lies outside

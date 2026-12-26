@@ -24,7 +24,7 @@ import { inspectBallast } from '../phases/cache/ballast.ts';
 import { realBallastTools } from '../phases/cache/tools.ts';
 import { ballastRunDir, findOrphans, realSweepTools, type Orphan } from '../phases/cache/sweep.ts';
 import { checkPreflight } from '../phases/validity/index.ts';
-import { fitsContext, promptTarget, WORKLOAD_NAMES, WORKLOADS } from '../workloads/index.ts';
+import { DEFAULT_WORKLOADS, fitsContext, promptTarget, WORKLOADS } from '../workloads/index.ts';
 import { freeLoopbackPort } from './engine.ts';
 import type { BenchCollaborators } from './index.ts';
 import { CACHE_STATES, type BenchFlags } from './types.ts';
@@ -153,7 +153,7 @@ export async function dryRun(
   });
   const vmtouch = await version(host.tools.vmtouch, ['-h'], 'vmtouch\\s+v?([0-9.]+)');
   const llamaServer = await version(host.tools.llamaServer, ['--version'], 'version: (\\S+)');
-  const names = flags.workloads ?? WORKLOAD_NAMES;
+  const names = flags.workloads ?? DEFAULT_WORKLOADS;
   const freeBytes = c.freeMemory();
   const preflight = checkPreflight({
     flags,

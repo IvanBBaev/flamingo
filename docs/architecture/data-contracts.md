@@ -31,6 +31,7 @@
 | `HostReport` | `host-report.ts` | inside BenchRecord, `doctor --json` | v0 | P0-02 | host-probe, bench, planner |
 | `Recipe` | `recipe.ts` | `recipes/*.json` | v0 | P0-03 | recipes, bench |
 | `BenchRecord` | `bench-record.ts` | `results/**.json` | v0 | P0-04 | bench, results, planner, site |
+| `WorkloadName`, `BenchResults`, `BenchPrompt`, `BenchLatency`, `RequestEvidence` | `workload.ts` | inside BenchRecord | v0 | P0-38 | bench |
 | `ValidityReport` | `validity.ts` | inside BenchRecord | v0 | P0-05 | bench |
 | `CacheState`, `EnforcementReport` | `cache-state.ts` | inside BenchRecord | v0 | P0-06 | bench |
 | `ParityReport` | `parity.ts` | inside BenchRecord | v0 | P0-07 | bench |
@@ -134,15 +135,12 @@ type BenchRecord = {
   engine: { recipeId: string; version: string; versionCheck?: VersionCheck; argv: string[] };
   model: { file: string; sha256: string; sizeBytes: number; quant: string; arch: string };
   workload: { name: WorkloadName; promptSha256: string; maxTokens: number; repetitions: number;
-              prompt?: { nominalCtx: number | null; target: number | null;
-                         tokensMin: number | null; tokensMax: number | null } };
+              prompt?: BenchPrompt };
   cache: CacheState;               // cold | warm | uncached | reference
   enforcement: EnforcementReport;  // enforced N GB | unenforced, N GB free
-  results: { median: number; min: number; max: number; spreadPct: number; unit: "tok/s" | "ms";
-             perRep: number[] };
-  latency?: { ttftMs: { p50: number | null; p90: number | null; p95: number | null };
-              interTokenMedianMs: number | null; sustainedDropPct: number | null;
-              usableAnswerMedianMs: number };
+  results: BenchResults;
+  latency?: BenchLatency;
+  requests?: RequestEvidence;      // reserved; no record carries it yet
   timing: { engineStartMs: number; workloadMs: number; sizingMs?: number;
             coldTrials?: { cache: CacheState; enforcement: EnforcementReport;
                            engineStartMs: number; loadMs: number | null;
@@ -154,8 +152,6 @@ type BenchRecord = {
                                    // | "simulated-16GB" | "community" | "phase0"
   hash: string;                    // see §4
 };
-type WorkloadName =
-  | "decode-8k" | "decode-32k" | "prefill-cold-12k" | "ttft-warm-16k" | "sustained";
 type Configuration = {
   id: string;                      // sha256 of the canonical configuration without `id`
   method: string;                  // "bench/3": the version of the measurement method
@@ -181,9 +177,7 @@ type Configuration = {
   there.
 - `engine.version` is `unknown` when the probe found none. An `out-of-range` `versionCheck`
   makes the record INVALID.
-- `workload.prompt`: a sized workload names a nominal context; its `target` is that context
-  minus `maxTokens` minus the template reserve. `tokensMin` and `tokensMax` are the smallest
-  and largest prompt count the measured requests reported. `sustained` has no target.
+- `WorkloadName`, `BenchPrompt`, `BenchResults`, `BenchLatency` and `RequestEvidence` are in §3.12.
 - `timing.sizingMs` is the sizing pass of the session: engine start, requests and stop.
   `timing.coldTrials` has one entry per request of a cold workload, each with the cache
   state and enforcement of its own engine start.
@@ -376,6 +370,34 @@ type GatewayConfig = {
   `null` are rejected.
 - The upstream engine address is not here. It changes with every run and is passed to the
   gateway by the process that starts it.
+
+### 3.12 Workload parts of `BenchRecord`
+
+`workload.ts` holds what a workload contributes to a record, apart from the record itself, so
+that a workload can change without touching `bench-record.ts`.
+
+```ts
+type WorkloadName =
+  | "decode-8k" | "decode-32k" | "prefill-cold-12k" | "ttft-warm-16k" | "sustained";
+type BenchPrompt = {               // BenchRecord.workload.prompt
+  nominalCtx: number | null; target: number | null;
+  tokensMin: number | null; tokensMax: number | null;
+};
+type BenchResults = {              // BenchRecord.results
+  median: number; min: number; max: number; spreadPct: number; unit: "tok/s" | "ms";
+  perRep: number[];
+};
+type BenchLatency = {              // BenchRecord.latency
+  ttftMs: { p50: number | null; p90: number | null; p95: number | null };
+  interTokenMedianMs: number | null; sustainedDropPct: number | null;
+  usableAnswerMedianMs: number;
+};
+type RequestEvidence = {};         // BenchRecord.requests: no field yet, unknown ones rejected
+```
+
+- `BenchPrompt`: a sized workload names a nominal context; its `target` is that context minus
+  `maxTokens` minus the template reserve. `tokensMin` and `tokensMax` are the smallest and
+  largest prompt count the measured requests reported. `sustained` has no target.
 
 ## 4. Canonical JSON and hashing
 

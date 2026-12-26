@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { ChatResult } from '../client/index.ts';
 import {
   buildPrompt,
+  DEFAULT_WORKLOADS,
   fitsContext,
   measure,
   promptSha256,
+  requestEvidence,
   summarize,
   WORKLOAD_NAMES,
   WORKLOADS,
@@ -35,6 +37,20 @@ describe('workloads', () => {
       'sustained',
     ]);
     for (const name of WORKLOAD_NAMES) expect(WORKLOADS[name].name).toBe(name);
+  });
+
+  it('runs the five Phase 0 workloads by default', () => {
+    expect(DEFAULT_WORKLOADS).toEqual([
+      'decode-8k',
+      'decode-32k',
+      'prefill-cold-12k',
+      'ttft-warm-16k',
+      'sustained',
+    ]);
+  });
+
+  it('collects no request evidence yet', () => {
+    expect(requestEvidence([], undefined)).toBeUndefined();
   });
 
   it('builds deterministic prompts of an exact length', () => {

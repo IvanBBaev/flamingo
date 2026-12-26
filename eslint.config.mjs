@@ -21,7 +21,7 @@ export const GRAPH = {
   footprint: ['contracts'],
   recipes: ['contracts'],
   'engine-fake': ['contracts'],
-  bench: ['contracts', 'footprint', 'host-probe', 'recipes'],
+  bench: ['contracts', 'footprint', 'gguf-meta', 'host-probe', 'recipes'],
   'gguf-meta': ['contracts'],
   results: ['contracts'],
   planner: ['contracts', 'gguf-meta', 'results'],

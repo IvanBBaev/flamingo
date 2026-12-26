@@ -15,8 +15,14 @@ pnpm -r typecheck
 step 3 'lint (package graph, network and spawn rules, native-file ban, format)'
 pnpm lint
 
-step 4 test
-pnpm -r test
+step 4 'test (temporary home directory)'
+# No test reads or writes the real ~/.memfit. Corepack keeps its cache, or it would download
+# pnpm again into the temporary home.
+test_home="$(mktemp -d "${TMPDIR:-/tmp}/memfit-gate-home.XXXXXX")"
+trap 'rm -rf "$test_home"' EXIT
+COREPACK_HOME="${COREPACK_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/node/corepack}" \
+  HOME="$test_home" pnpm -r test
+rm -rf "$test_home"
 
 step 5 'build and bundle smoke test'
 pnpm -r build

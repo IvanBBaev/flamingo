@@ -21,7 +21,7 @@ import {
   type Calibration,
 } from '../phases/validity/index.ts';
 import { buildRecord, redactHome } from '../record/index.ts';
-import { WORKLOAD_NAMES, WORKLOADS, fitsContext } from '../workloads/index.ts';
+import { DEFAULT_WORKLOADS, WORKLOAD_NAMES, WORKLOADS, fitsContext } from '../workloads/index.ts';
 import { dryRun, readRecords, type DryRunPlan } from './dry-run.ts';
 import { runLocked, type BenchCollaborators, type SizeCache } from './index.ts';
 import { CACHE_STATES, type BenchFlags } from './types.ts';
@@ -45,7 +45,7 @@ const cellSchema = z
   })
   .refine(
     (cell) =>
-      (cell.workloads ?? WORKLOAD_NAMES).some((name) => fitsContext(WORKLOADS[name], cell.ctx)),
+      (cell.workloads ?? DEFAULT_WORKLOADS).some((name) => fitsContext(WORKLOADS[name], cell.ctx)),
     'no workload fits the context',
   );
 export const matrixSchema = z.strictObject({
@@ -228,7 +228,7 @@ async function executeMatrix(
     const session = await c.openEngine(resolve(cell.recipe));
     const model = await c.describeModel(resolve(cell.model));
     signal.throwIfAborted();
-    const required = (flags.workloads ?? WORKLOAD_NAMES).filter((name) =>
+    const required = (flags.workloads ?? DEFAULT_WORKLOADS).filter((name) =>
       fitsContext(WORKLOADS[name], flags.ctx),
     );
     const expected = new Map<keyof typeof WORKLOADS, string>();

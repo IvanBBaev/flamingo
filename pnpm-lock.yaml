@@ -123,6 +123,9 @@ importers:
       '@memfit/footprint':
         specifier: workspace:*
         version: link:../footprint
+      '@memfit/gguf-meta':
+        specifier: workspace:*
+        version: link:../gguf-meta
       '@memfit/host-probe':
         specifier: workspace:*
         version: link:../host-probe

@@ -15,6 +15,7 @@
   "dependencies": {
     "@memfit/contracts": "workspace:*",
     "@memfit/footprint": "workspace:*",
+    "@memfit/gguf-meta": "workspace:*",
     "@memfit/host-probe": "workspace:*",
     "@memfit/recipes": "workspace:*",
     "zod": "4.6.7"
