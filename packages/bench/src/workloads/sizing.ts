@@ -1,4 +1,10 @@
-import { promptTarget, type PromptSize, type WorkloadName, type WorkloadSpec } from './index.ts';
+import {
+  promptTarget,
+  round3,
+  type PromptSize,
+  type WorkloadName,
+  type WorkloadSpec,
+} from './index.ts';
 
 /**
  * The sizing pass (P0-32): finds, per sized workload, the prompt word count whose reported
@@ -8,8 +14,11 @@ import { promptTarget, type PromptSize, type WorkloadName, type WorkloadSpec } f
  */
 
 export const SIZING = {
-  /** Word counts of the two calibration requests. */
-  calibrationWords: [256, 1024],
+  /**
+   * Word counts of the two calibration requests. The first is the label alone: with corpus
+   * text in both, their different shares of code and prose would show up as template tokens.
+   */
+  calibrationWords: [1, 1024],
   /** Confirmation and correction requests per workload. */
   maxRequests: 6,
   /** A confirmed count lies at most this far, in percent, below the target. */
@@ -105,7 +114,16 @@ async function sizeOne(
     } else {
       const point = { words, tokens: reported };
       if (reported >= lo && reported <= hi) {
-        return { nominalCtx, target, words, reason: null, requests: sent };
+        const templateTokens = Math.max(0, intercept);
+        return {
+          nominalCtx,
+          target,
+          words,
+          reason: null,
+          requests: sent,
+          tokensPerWord: round3((reported - templateTokens) / words),
+          templateTokens: round3(templateTokens),
+        };
       }
       if (reported <= hi) {
         if (!below || point.words > below.words) below = point;

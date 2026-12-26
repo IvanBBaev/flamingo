@@ -2,6 +2,7 @@ import { latency, median, type Latency } from './statistics.ts';
 export { PROFILES } from './statistics.ts';
 import { canonicalSha256, type RequestEvidence } from '@memfit/contracts';
 import { chatCompletion, defaultClock, type ChatResult, type Clock } from '../client/index.ts';
+import { CORPUS_SHA256, corpusText } from './corpus/index.ts';
 
 /**
  * The Phase 0 workloads (story P0-04). Each one is a prompt size and token budget, repeated
@@ -119,95 +120,24 @@ export type PromptSize = {
   readonly reason: string | null;
   /** Confirmation and correction requests the pass sent for this workload. */
   readonly requests: number;
+  /** Tokens per word of the confirmed prompt, without the template; absent when unconfirmed. */
+  readonly tokensPerWord?: number;
+  /** Prompt tokens the chat template adds, from the calibration; absent when unconfirmed. */
+  readonly templateTokens?: number;
 };
 
-const WORDS = [
-  'the',
-  'of',
-  'and',
-  'to',
-  'in',
-  'is',
-  'that',
-  'it',
-  'was',
-  'for',
-  'on',
-  'are',
-  'as',
-  'with',
-  'they',
-  'at',
-  'be',
-  'this',
-  'have',
-  'from',
-  'or',
-  'one',
-  'had',
-  'by',
-  'word',
-  'but',
-  'not',
-  'what',
-  'all',
-  'were',
-  'we',
-  'when',
-  'your',
-  'can',
-  'said',
-  'there',
-  'use',
-  'an',
-  'each',
-  'which',
-  'do',
-  'how',
-  'their',
-  'if',
-  'will',
-  'up',
-  'other',
-  'about',
-  'out',
-  'many',
-  'then',
-  'them',
-  'these',
-  'so',
-  'some',
-  'would',
-  'make',
-  'like',
-  'into',
-  'time',
-  'has',
-  'look',
-  'two',
-  'more',
-] as const;
+/** Follows the label on the first line of a prompt. */
+const LABEL_LINE_REST = ['names', 'this', 'request.'] as const;
 
 /**
- * Deterministic prompt of exactly `words` whitespace-separated words. The first word names the
- * workload and the request, so no two requests of a run share a prefix (no prompt-cache hit).
+ * Deterministic prompt of exactly `words` whitespace-separated words: a line that names the
+ * request, then corpus passages (P0-42). The label is the first word, so no two requests of a
+ * run share a prefix (no prompt-cache hit).
  */
 export function buildPrompt(label: string, words: number): string {
-  let state = 0x9e3779b9;
-  for (let i = 0; i < label.length; i += 1) {
-    state = Math.imul(state ^ label.charCodeAt(i), 0x01000193) >>> 0;
-  }
-  const out: string[] = [label];
-  for (let i = 1; i < words; i += 1) {
-    // xorshift32
-    state ^= state << 13;
-    state >>>= 0;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    state >>>= 0;
-    out.push(WORDS[state % WORDS.length] as string);
-  }
-  return out.join(' ');
+  const line = [label, ...LABEL_LINE_REST].slice(0, Math.max(1, words));
+  const text = corpusText(label, words - line.length);
+  return text === '' ? line.join(' ') : `${line.join(' ')}\n${text}`;
 }
 
 /** Short request that loads the weights before a warm workload; its result is discarded. */
@@ -398,7 +328,7 @@ function rateEvidence(rates: readonly (EngineRate | null)[]): RequestEvidence['e
  */
 export function requestEvidence(
   runs: readonly WorkloadRun[],
-  _size: PromptSize | undefined,
+  size: PromptSize | undefined,
 ): RequestEvidence | undefined {
   const answers = runs.flatMap((run) => run.answers);
   if (answers.length === 0) return undefined;
@@ -411,6 +341,9 @@ export function requestEvidence(
     cachedTokensMax: cached.length === 0 ? null : Math.max(...cached),
     engineDecode: rateEvidence(answers.map((answer) => answer.engineDecode)),
     enginePrefill: rateEvidence(answers.map((answer) => answer.enginePrefill)),
+    corpusSha256: CORPUS_SHA256,
+    tokensPerWord: size?.tokensPerWord ?? null,
+    templateTokens: size?.templateTokens ?? null,
   };
 }
 

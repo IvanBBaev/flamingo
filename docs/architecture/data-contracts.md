@@ -487,6 +487,8 @@ type RequestEvidence = {           // BenchRecord.requests: over all measured re
   cachedTokensMax?: number | null;
   engineDecode?: EngineRate | null;
   enginePrefill?: EngineRate | null;
+  corpusSha256?: string;
+  tokensPerWord?: number | null; templateTokens?: number | null;
 };
 type EngineRate = { medianTps: number; maxDiffPct: number | null };
 ```
@@ -515,6 +517,17 @@ type EngineRate = { medianTps: number; maxDiffPct: number | null };
     memfit's prefill rate here is the prompt tokens that were not cached over the time to the
     first token, so it includes the request overhead, which weighs most on short prompts.
     There is no limit yet.
+  - `corpusSha256`: sha256 of the canonical JSON of the passages the prompts are cut from:
+    original English prose and TypeScript source written for memfit. A prompt is a line that
+    names the workload and the request, then passages in an order seeded by that name. The
+    word count alone decides which passages are used, so prompts of one size have the same
+    token count up to their name. Records without this field used random common words, and
+    their numbers are not comparable with records that have it.
+  - `tokensPerWord`, `templateTokens`: from the sizing pass. `templateTokens` is what the chat
+    template adds, extrapolated from a request of one word, so it is off by the few tokens the
+    request's name takes beyond an average word. `tokensPerWord` is the rest of the confirmed
+    prompt's count over its whitespace-separated words. Both are null without a confirmed
+    size, as for `sustained`.
 - A measured request ends the workload with an error, and no record, when the engine reports
   the prompt as cut (`truncated: true`), when it reports more cached prompt tokens than the
   template reserve (64), or when the answer has no generated token.

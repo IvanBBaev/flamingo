@@ -60,7 +60,7 @@ describe('workloads', () => {
 
   it('builds deterministic prompts of an exact length', () => {
     const prompt = buildPrompt('decode-8k-r1', 8000);
-    expect(prompt.split(' ')).toHaveLength(8000);
+    expect(prompt.split(/\s+/)).toHaveLength(8000);
     expect(buildPrompt('decode-8k-r1', 8000)).toBe(prompt);
     expect(buildPrompt('decode-8k-r2', 8000)).not.toBe(prompt);
   });

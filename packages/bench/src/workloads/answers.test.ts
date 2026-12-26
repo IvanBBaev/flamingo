@@ -17,6 +17,7 @@ import { createParityPhase, PARITY_MAX_TOKENS } from '../phases/parity/index.ts'
 import type { ParityContext, ParityOutcome } from '../phases/parity/index.ts';
 import { defaultCollaborators, runBench } from '../runner/index.ts';
 import { fakeSampler } from '../sampling/index.ts';
+import { CORPUS_SHA256 } from './corpus/index.ts';
 import {
   promptTarget,
   requestEvidence,
@@ -140,6 +141,13 @@ describe('reasoning tokens and answer checks', () => {
         false,
       );
       expect(record.requests?.reasoningEvents).toEqual({ min: REASONING, max: REASONING });
+      // P0-42, AC3: the corpus digest and the sizing values survive the trip through JSON.
+      expect(benchRecordSchema.parse(JSON.parse(JSON.stringify(record)))).toEqual(record);
+      expect(record.requests?.corpusSha256).toBe(CORPUS_SHA256);
+      expect(record.requests?.tokensPerWord).toBeGreaterThan(0);
+      expect(record.requests?.templateTokens).toBeGreaterThanOrEqual(0);
+      const { requests: _requests, ...earlier } = record;
+      expect(benchRecordSchema.safeParse(earlier).success).toBe(true);
       // A lower bound only: the engine never sends early, a loaded host only delays. The first
       // content event follows the whole prefill and every reasoning token.
       const prefillMs = ((promptTarget(WORKLOADS['decode-8k']) ?? 0) / PREFILL) * 1000;
@@ -190,6 +198,22 @@ describe('reasoning tokens and answer checks', () => {
         undefined,
       ),
     ).toMatchObject({ reasoningEvents: { min: 3, max: 8 }, firstAnswerMedianMs: 40 });
+  });
+
+  it('records the corpus, and no sizing values without a confirmed size', async () => {
+    const run = await shortRun({});
+    const unsized = { tokensPerWord: null, templateTokens: null };
+    expect(requestEvidence([run], undefined)).toMatchObject({
+      corpusSha256: CORPUS_SHA256,
+      ...unsized,
+    });
+    const size = { nominalCtx: 8192, target: 7872, words: 7872, reason: 'no', requests: 0 };
+    expect(requestEvidence([run], size)).toMatchObject(unsized);
+    const confirmed = { ...size, reason: null, tokensPerWord: 1.6, templateTokens: 21 };
+    expect(requestEvidence([run], confirmed)).toMatchObject({
+      tokensPerWord: 1.6,
+      templateTokens: 21,
+    });
   });
 
   it('AC4: parity on a reasoning stream compares content only', async () => {

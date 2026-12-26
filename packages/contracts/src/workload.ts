@@ -70,5 +70,13 @@ export const requestEvidenceSchema = z.strictObject({
   /** Null when the engine reported no such rate. */
   engineDecode: engineRateSchema.nullable().optional(),
   enginePrefill: engineRateSchema.nullable().optional(),
+  /** Digest of the text corpus the prompts are cut from (P0-42). */
+  corpusSha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/, 'lower-case hex sha256')
+    .optional(),
+  /** From the sizing pass; null when it did not confirm a size, as for `sustained`. */
+  tokensPerWord: nonNegative.nullable().optional(),
+  templateTokens: nonNegative.nullable().optional(),
 });
 export type RequestEvidence = z.infer<typeof requestEvidenceSchema>;

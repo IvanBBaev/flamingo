@@ -98,6 +98,38 @@ describe('sizing pass', () => {
     }
   });
 
+  it('AC2: converges when code has about twice the tokens per word of prose', async () => {
+    // Closer to a real tokenizer than FakeEngine: every sign, digit and line break counts.
+    const tokensOf = (text: string): number =>
+      21 + (text.match(/[A-Za-z]{1,8}|\d|[^\sA-Za-z\d]|\n\s*/g) ?? []).length;
+    const sizes = await sizePrompts(SIZED, (label, words) =>
+      Promise.resolve(tokensOf(buildPrompt(label, words))),
+    );
+    for (const spec of SIZED) {
+      const size = sizes.get(spec.name)!;
+      expect(size.reason, spec.name).toBeNull();
+      expect(size.requests).toBeLessThanOrEqual(SIZING.maxRequests);
+      for (const rep of ['warmup', 'r1', 'r2', 'r3', 'r12']) {
+        const tokens = tokensOf(buildPrompt(`${spec.name}-${rep}`, size.words));
+        expect(() => checkPromptBand(spec, size, tokens)).not.toThrow();
+      }
+      // The template's 21 tokens and those of the label.
+      expect(size.templateTokens).toBeGreaterThanOrEqual(21);
+      expect(size.templateTokens).toBeLessThan(35);
+      expect(size.tokensPerWord).toBeGreaterThan(1.3);
+      expect(size.tokensPerWord).toBeLessThan(2.5);
+    }
+  });
+
+  it('keeps the tokens per word and the template tokens of a confirmed size', async () => {
+    const sizes = await sizePrompts(SIZED, counter(LINEAR));
+    for (const spec of SIZED) {
+      const size = sizes.get(spec.name)!;
+      expect(size.tokensPerWord).toBeCloseTo(1.3, 2);
+      expect(Math.abs(size.templateTokens! - 21)).toBeLessThan(1);
+    }
+  });
+
   it('recovers from a first guess beyond the context (the engine refuses it)', async () => {
     const spec = WORKLOADS['decode-8k'];
     const sizes = await sizePrompts([spec], counter(IRREGULAR, [], 8192));
