@@ -75,6 +75,8 @@ import {
   type FailurePhase,
 } from './death.ts';
 import { openRecipeEngine } from './engine.ts';
+import { guardSession, lastOutput, withOutput } from './guarded.ts';
+import { jetsamReader, type JetsamReason } from './jetsam.ts';
 import { sizingPass, type SizeCache } from './sizing.ts';
 import type { BenchFlags, CacheStateName, PhaseContext } from './types.ts';
 
@@ -86,6 +88,7 @@ export {
   type RecipeEngineOptions,
 } from './engine.ts';
 export { EngineDeathError, type EngineExit } from './death.ts';
+export { jetsamReader, parseJetsamReport, type JetsamReason } from './jetsam.ts';
 export { sizingPass, type SizeCache, type SizingDeath, type SizingResult } from './sizing.ts';
 
 /** Values the runner hands to an engine launch (the recipe placeholders it controls). */
@@ -103,6 +106,10 @@ export type LaunchedEngine = {
   readonly argv: readonly string[];
   /** Settles when the engine process ends; absent when its exit status cannot be seen. */
   readonly exited?: Promise<EngineExit>;
+  /** The last stderr output, unredacted; absent when it cannot be seen. */
+  readonly stderrTail?: () => string;
+  /** Refines the way the engine ended with what the system recorded about it. */
+  readonly classify?: (exit: EngineExit) => Promise<EngineExit>;
   stop(): Promise<void>;
 };
 
@@ -149,6 +156,8 @@ export type BenchCollaborators = {
   readonly cache: CachePhase;
   readonly parity: ParityPhase;
   readonly requestTimeoutMs: number;
+  /** Asked about an engine that was killed: did the system end it for memory? */
+  readonly jetsamReason: JetsamReason;
   /** `bench.lock` path (ADR 0002 §6); one bench run per machine. */
   readonly lockPath: string;
   /** Warnings that do not stop the run (stale lock taken over, waiting for the lock). */
@@ -185,6 +194,7 @@ type Death = {
   readonly launchStart: number;
   readonly cache: Pick<CacheReport, 'cache' | 'enforcement'>;
   readonly reasons: readonly string[];
+  readonly stderrTail: string;
 };
 
 /** Leaves a launch cycle whose engine ended, after the engine and the ballast are gone. */
@@ -222,6 +232,7 @@ export function defaultCollaborators(): BenchCollaborators {
     cache: cachePhase,
     parity: parityPhase,
     requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+    jetsamReason: jetsamReader(),
     lockPath: defaultLockPath(homedir()),
     warn: (message) => process.stderr.write(`memfit bench: ${message}\n`),
     sweepBallast: (runDir, warn) => sweepOrphanedBallast(runDir, realSweepTools({ warn })),
@@ -268,7 +279,7 @@ export async function runLocked(
   const c = collaborators;
   const modelPath = resolve(flags.model);
   const model = await c.describeModel(modelPath);
-  const session = await c.openEngine(resolve(flags.recipe));
+  const session = guardSession(await c.openEngine(resolve(flags.recipe)), c);
 
   const capMib = engineCap(flags);
 
@@ -309,6 +320,7 @@ export async function runLocked(
           phase: death.phase,
           exit: death.exit,
           memory: death.memory,
+          ...(death.stderrTail === '' ? {} : { stderrTail: death.stderrTail }),
           reasons: [
             ...new Set([
               `engine ended in ${death.phase}: ${describeExit(death.exit)}`,
@@ -328,6 +340,7 @@ export async function runLocked(
     names: selected.filter((name) => !skipped.includes(name)),
     modelSha256: model.sha256,
     now: c.now,
+    home: c.home,
     requestTimeoutMs: c.requestTimeoutMs,
     ...(sizeCache === undefined ? {} : { cache: sizeCache }),
     ...(signal === undefined ? {} : { signal }),
@@ -395,12 +408,14 @@ export async function runLocked(
         exit: EngineExit,
         argv: readonly string[],
         series: MemorySeries,
+        stderrTail: string,
       ) =>
         new CycleDeath({
           phase,
           exit,
           argv,
           memory: series,
+          stderrTail,
           launchStart,
           cache: cacheReport,
           reasons: [
@@ -422,10 +437,8 @@ export async function runLocked(
           await stopThermal();
           await releaseBallast?.();
           if (!(error instanceof EngineDeathError)) throw error;
-          throw died('launch', error.exit, error.argv, {
-            ...series,
-            startupCovered: series.samples.length > 0,
-          });
+          const memory = { ...series, startupCovered: series.samples.length > 0 };
+          throw died('launch', error.exit, error.argv, memory, error.stderrTail);
         });
       const engineStartMs = c.now() - launchStart;
 
@@ -465,10 +478,12 @@ export async function runLocked(
         if (run === undefined) {
           const error = failed?.error;
           const exit = signal?.aborted ? null : await engineDeath(engine, error);
-          if (exit === null) throw error;
+          if (exit === null) {
+            throw signal?.aborted ? error : await withOutput(error, engine, c.home);
+          }
           // The warm-up is the first request, and only a `warm` run sends one.
           const phase = cacheState === 'warm' && !requests.measuring() ? 'warm-up' : 'measure';
-          throw died(phase, exit, engine.argv, memory);
+          throw died(phase, exit, engine.argv, memory, await lastOutput(engine, c.home));
         }
         // Without --parity the comparison is not requested: no call, no reason, no parity field.
         if (flags.parity && index === count - 1) {
@@ -497,8 +512,13 @@ export async function runLocked(
           if (parity?.status !== 'done') {
             const error = parityError?.error;
             const exit = signal?.aborted ? null : await engineDeath(engine, error);
-            if (exit !== null) throw died('parity', exit, engine.argv, memory);
-            if (parity === undefined) throw error;
+            if (exit !== null) {
+              const output = await lastOutput(engine, c.home);
+              throw died('parity', exit, engine.argv, memory, output);
+            }
+            if (parity === undefined) {
+              throw signal?.aborted ? error : await withOutput(error, engine, c.home);
+            }
           }
         }
       } finally {

@@ -159,6 +159,8 @@ export const benchFailureExitSchema = z.discriminatedUnion('class', [
   z.strictObject({ class: z.literal('timeout') }),
   /** The server stopped answering and no exit status was seen. */
   z.strictObject({ class: z.literal('refused') }),
+  /** macOS ended the engine for memory; `reason` is the one of its jetsam report. */
+  z.strictObject({ class: z.literal('killed-by-jetsam'), reason: z.string().min(1) }),
 ]);
 
 /**
@@ -182,6 +184,8 @@ export const benchFailureSchema = z.strictObject({
   exit: benchFailureExitSchema,
   /** The samples up to the end of the engine; empty when there was no sampler. */
   memory: memorySeriesSchema,
+  /** The last lines the engine wrote to stderr, with the home directory replaced. */
+  stderrTail: z.string().min(1).optional(),
   reasons: z.array(z.string()).min(1),
   hash: sha256Schema,
 });

@@ -218,8 +218,10 @@ type BenchFailure = {
   enforcement: EnforcementReport;
   phase: "launch" | "sizing" | "warm-up" | "measure" | "parity";
   exit: { class: "exit-code"; code: number } | { class: "signal"; signal: string }
-      | { class: "timeout" } | { class: "refused" };
+      | { class: "timeout" } | { class: "refused" }
+      | { class: "killed-by-jetsam"; reason: string };
   memory: MemorySeries;            // the samples up to the end; may be empty
+  stderrTail?: string;             // the engine's last stderr lines, home directory replaced
   reasons: string[];               // at least one; the first names the phase and the exit
   hash: string;                    // see §4
 };
@@ -228,7 +230,9 @@ type BenchFailure = {
 - It is written to `<out>/failures/<id>.json`. It is not a measurement: it has no results and
   no validity, and nothing that reads records takes it as one.
 - `timeout`: the engine was not healthy in time, or a request hit its time limit. `refused`:
-  the server stopped answering and no exit status was seen.
+  the server stopped answering and no exit status was seen. `killed-by-jetsam`: a jetsam
+  report written during the run lists the engine's pid as killed, and `reason` is its reason.
+  The reports need an administrator account, not root; without access the class stays `signal`.
 - An engine that ends in the sizing pass leaves one document per workload that has no size
   because of it. The cache phase had not run, so `enforcement` is `unenforced` and the reasons
   name a requested cap.

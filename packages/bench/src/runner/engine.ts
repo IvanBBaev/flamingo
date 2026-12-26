@@ -107,12 +107,14 @@ export async function openRecipeEngine(
           pid: engine.pid,
           argv,
           exited: engine.exited.then(({ code, signal: by }) => exitOf(code, by)),
+          stderrTail: engine.stderrTail,
           stop: engine.stop,
         };
       } catch (error) {
         const exit = signal?.aborted ? null : launchExit(error, spawned);
         if (exit === null) throw error;
-        throw new EngineDeathError(error instanceof Error ? error.message : '', exit, argv);
+        const tail = error instanceof EngineExitError ? error.stderrTail : '';
+        throw new EngineDeathError(error instanceof Error ? error.message : '', exit, argv, tail);
       }
     },
   };

@@ -9,6 +9,7 @@ import {
 } from '../workloads/index.ts';
 import { sizePrompts, type CountPrompt } from '../workloads/sizing.ts';
 import { EngineDeathError, engineDeath, NO_SAMPLES, type EngineExit } from './death.ts';
+import { lastOutput } from './guarded.ts';
 import type { EngineSession, LaunchValues } from './index.ts';
 
 /** Sizes found earlier in a matrix, keyed by recipe, executable and model digests and name. */
@@ -31,6 +32,8 @@ export type SizingOptions = {
   readonly cache?: SizeCache;
   readonly now: Clock;
   readonly requestTimeoutMs: number;
+  /** Replaced by `~` in the output of an engine that ended. */
+  readonly home: string;
   readonly signal?: AbortSignal;
   /** Samples the engine's memory until `stop` aborts; only a death uses the series. */
   readonly observe?: (pid: number, stop: AbortSignal) => Promise<MemorySeries>;
@@ -43,6 +46,8 @@ export type SizingDeath = {
   readonly exit: EngineExit;
   readonly argv: readonly string[];
   readonly memory: MemorySeries;
+  /** The engine's last stderr lines, already redacted; empty without any. */
+  readonly stderrTail: string;
 };
 
 export type SizingResult = {
@@ -88,8 +93,8 @@ export async function sizingPass(options: SizingOptions): Promise<SizingResult> 
   } catch (error) {
     const memory = await series();
     if (!(error instanceof EngineDeathError)) throw error;
-    const { exit, argv } = error;
-    const death: SizingDeath = { names: missing, phase: 'launch', exit, argv, memory };
+    const { exit, argv, stderrTail } = error;
+    const death: SizingDeath = { names: missing, phase: 'launch', exit, argv, memory, stderrTail };
     return { sizes, ms: options.now() - start, death };
   }
   let death: SizingDeath | undefined;
@@ -121,7 +126,8 @@ export async function sizingPass(options: SizingOptions): Promise<SizingResult> 
     const exit = unsized.length > 0 ? await engineDeath(engine) : null;
     if (exit !== null) {
       const memory = await series();
-      death = { names: unsized, phase: 'sizing', exit, argv: engine.argv, memory };
+      const stderrTail = await lastOutput(engine, options.home);
+      death = { names: unsized, phase: 'sizing', exit, argv: engine.argv, memory, stderrTail };
     }
     for (const [name, size] of found) {
       if (death?.names.includes(name)) continue;

@@ -45,6 +45,7 @@ export function matrixFakes(out: string): BenchCollaborators {
     probeThermal: async () => 'nominal',
     freeMemory: () => 8 * 2 ** 30,
     loadAvg1: () => 0,
+    jetsamReason: async () => null,
     now: () => ++tick,
     openEngine: (recipe) =>
       openRecipeEngine(recipe, { cwd: join(FAKE_ENGINE_RECIPE, '../../../..') }),

@@ -12,12 +12,15 @@ export class EngineDeathError extends Error {
   readonly exit: EngineExit;
   /** The launch argv as a record stores it. */
   readonly argv: readonly string[];
+  /** The last stderr output as the launcher kept it; it can name the home directory. */
+  readonly stderrTail: string;
 
-  constructor(message: string, exit: EngineExit, argv: readonly string[]) {
+  constructor(message: string, exit: EngineExit, argv: readonly string[], stderrTail = '') {
     super(message);
     this.name = 'EngineDeathError';
     this.exit = exit;
     this.argv = argv;
+    this.stderrTail = stderrTail;
   }
 }
 
@@ -36,6 +39,8 @@ export function describeExit(exit: EngineExit): string {
       return 'no answer within the time limit';
     case 'refused':
       return 'the server no longer answers, exit status unknown';
+    case 'killed-by-jetsam':
+      return `killed by the system for memory (jetsam: ${exit.reason})`;
   }
 }
 
@@ -84,11 +89,12 @@ export async function engineDeath(
   error?: unknown,
 ): Promise<EngineExit | null> {
   const seen = engine.exited === undefined ? null : await within(engine.exited, 0);
-  if (seen !== null) return seen;
+  const classify = engine.classify ?? ((exit: EngineExit) => Promise.resolve(exit));
+  if (seen !== null) return classify(seen);
   if (isTimeout(error)) return { class: 'timeout' };
   if ((await getStatus(engine.baseUrl, { timeoutMs: PROBE_TIMEOUT_MS })) !== 0) return null;
   const late = engine.exited === undefined ? null : await within(engine.exited, EXIT_GRACE_MS);
-  return late ?? { class: 'refused' };
+  return classify(late ?? { class: 'refused' });
 }
 
 /**

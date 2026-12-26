@@ -329,6 +329,9 @@ export function createBenchCommand(
           io.stdout(
             `${document.configuration.workload}  no result  ${document.reasons[0] ?? ''}  ${path}\n`,
           );
+          if (document.stderrTail !== undefined) {
+            io.stderr(`memfit bench: last engine output:\n${document.stderrTail}\n`);
+          }
         }
         return measurementExit([
           ...run.records.map((r) => r.validity.status),
