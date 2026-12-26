@@ -1,9 +1,11 @@
-// Test fixture (AC5 of P0-37): holds a tiny ballast with the real hold loop, lock, sweep, signal
-// registry and filler file, and a real child process (the FakeEngine via its recipe). Only the
-// host report and `vm_stat` are faked. Never a real engine.
+// Test fixture (AC5 of P0-37, AC1 to AC3 of P0-51): holds a tiny ballast with the real hold loop,
+// lock, sweep, signal registry and filler file, and a real child process (the FakeEngine via its
+// recipe). Only the host report, `vm_stat`, the memory sample and `caffeinate` are faked. Never
+// a real engine.
 //
-// Usage: node hold-process.ts <fake-engine recipe> <repo root> <lock path>
-// Prints one JSON line `{"pid":…}` once the child runs and `held` once the cap is held.
+// Usage: node hold-process.ts <fake-engine recipe> <repo root> <lock path> [command...]
+// Prints one JSON line `{"pid":…}` as soon as the child is started, before it is healthy, so
+// that a test can always find it, and `held` once the cap is held.
 import { mkdir, rm } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { HostReport } from '@memfit/contracts';
@@ -13,12 +15,13 @@ import { pidIsAlive } from '../../lock/index.ts';
 import { GIB, MIB } from '../../phases/cache/ballast-size.ts';
 import { fakeBallastTools, vmStatText } from '../../phases/cache/fakes.ts';
 import { writeFillerFile } from '../../phases/cache/gguf-filler.ts';
-import { ballastRegistry } from '../../phases/cache/registry.ts';
 import { ballastRunDir, realSweepTools, sweepOrphanedBallast } from '../../phases/cache/sweep.ts';
 import { freeLoopbackPort } from '../../runner/engine.ts';
+import { startCommand } from '../command.ts';
 import { holdBallast, interruptSignal } from '../index.ts';
+import { holdGuard, holdRegistry } from '../tools.ts';
 
-const [recipePath, repoRoot, lockPath] = process.argv.slice(2);
+const [recipePath, repoRoot, lockPath, ...command] = process.argv.slice(2);
 if (recipePath === undefined || repoRoot === undefined || lockPath === undefined) {
   process.stderr.write('usage: hold-process.ts <recipe> <root> <lock path>\n');
   process.exit(2);
@@ -54,10 +57,13 @@ const run: RunCommand = (file, args) => {
 const warn = (message: string): void => void process.stderr.write(`${message}\n`);
 
 const interrupt = interruptSignal();
-const outcome = await holdBallast(
+const result = await holdBallast(
   {
     enforcedGb: 1,
     signal: interrupt.signal,
+    ...(command.length === 0
+      ? {}
+      : { command: { argv: command, onInterrupt: interrupt.onInterrupt } }),
     onHeld: () => process.stdout.write('held\n'),
     warn,
   },
@@ -70,6 +76,11 @@ const outcome = await holdBallast(
     timestamp: () => new Date().toISOString(),
     isAlive: pidIsAlive,
     checkMs: 50,
+    keepAwake: () => () => undefined,
+    sampleMemory: () => Promise.resolve({ swapUsedBytes: 0, pressure: 'normal' }),
+    startCommand,
+    hasTerminal: () => false,
+    commandGraceMs: 20_000,
     ballastTools: () =>
       fakeBallastTools({
         run,
@@ -84,10 +95,14 @@ const outcome = await holdBallast(
           const engine = await launchRecipe(
             await loadRecipe(recipePath),
             { model: filler, port: await freeLoopbackPort(), ctx: 256 },
-            { signal, cwd: repoRoot },
+            {
+              signal,
+              cwd: repoRoot,
+              guard: holdGuard,
+              onSpawn: (pid) => process.stdout.write(`${JSON.stringify({ pid })}\n`),
+            },
           );
           wired = true;
-          process.stdout.write(`${JSON.stringify({ pid: engine.pid })}\n`);
           return { pid: engine.pid, stop: engine.stop };
         },
         sleep: async (ms, signal) => {
@@ -95,11 +110,12 @@ const outcome = await holdBallast(
         },
         now: () => performance.now(),
         wireTimeoutMs: 60_000,
-        registry: ballastRegistry,
+        registry: holdRegistry,
         pid: process.pid,
         warn,
       }),
   },
 );
 interrupt.dispose();
-process.stdout.write(`${outcome}\n`);
+process.stdout.write(`${result.outcome}\n`);
+if (result.outcome === 'released') process.exitCode = result.status ?? 0;

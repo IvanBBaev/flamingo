@@ -13,6 +13,8 @@ import {
   holdBallast,
   HoldLostError,
   HoldRefusedError,
+  type HoldMemory,
+  type HoldReport,
   type HeldCap,
   type HoldCollaborators,
 } from './index.ts';
@@ -49,7 +51,14 @@ afterEach(async () => {
 type VmStat = 'ok' | 'dropped' | 'unreadable';
 
 /** A fake machine; `log` notes whether the lock was held at each step. */
-function machine(options: { host?: HostReport; swapGrows?: boolean; stopFails?: boolean } = {}) {
+function machine(
+  options: {
+    host?: HostReport;
+    swapGrows?: boolean;
+    stopFails?: boolean;
+    memory?: readonly HoldMemory[];
+  } = {},
+) {
   const log: string[] = [];
   const state = { running: false, alive: true, vmStat: 'ok' as VmStat, checks: 0 };
   const controller = new AbortController();
@@ -61,6 +70,15 @@ function machine(options: { host?: HostReport; swapGrows?: boolean; stopFails?: 
   /** Runs before each check of a held ballast; the number counts from 1. */
   const hooks: { onCheck?: (check: number) => void } = {};
   let held: HeldCap | undefined;
+  let report: HoldReport | undefined;
+  let samples = 0;
+  /** The fake command: ends on `finish`, on SIGKILL and, unless it is stubborn, on SIGTERM. */
+  const command = {
+    stubborn: false,
+    signals: [] as NodeJS.Signals[],
+    finish: (_status: number): void => undefined,
+    interrupt: (_name: NodeJS.Signals): void => undefined,
+  };
   const tools: BallastTools = fakeBallastTools({
     run: (file, args) => {
       if (file === '/fake/vm_stat') {
@@ -108,10 +126,50 @@ function machine(options: { host?: HostReport; swapGrows?: boolean; stopFails?: 
     ballastTools: () => tools,
     isAlive: (pid) => pid === 900 && state.alive,
     checkMs: 1,
+    keepAwake: () => {
+      note('awake');
+      return () => note('sleep allowed');
+    },
+    sampleMemory: () => {
+      const list = options.memory ?? [{ swapUsedBytes: 0, pressure: 'normal' }];
+      return Promise.resolve(list[Math.min(samples++, list.length - 1)] as HoldMemory);
+    },
+    startCommand: (argv) => {
+      note(`run ${argv.join(' ')}`);
+      const ended = new Promise<number>((resolve) => {
+        command.finish = (status) => {
+          note(`end ${status}`);
+          resolve(status);
+        };
+      });
+      const kill = (signal: NodeJS.Signals): void => {
+        command.signals.push(signal);
+        if (signal === 'SIGKILL') command.finish(137);
+        else if (signal === 'SIGTERM' && !command.stubborn) command.finish(143);
+      };
+      return { ended, kill };
+    },
+    hasTerminal: () => false,
+    commandGraceMs: 5,
   };
-  const hold = (overrides: Partial<HoldCollaborators> = {}) =>
+  const hold = (overrides: Partial<HoldCollaborators> = {}, argv?: readonly string[]) =>
     holdBallast(
       {
+        ...(argv === undefined
+          ? {}
+          : {
+              command: {
+                argv,
+                onInterrupt: (listener) => {
+                  command.interrupt = listener;
+                  return () => note('forwarding ended');
+                },
+              },
+            }),
+        onReleased: (seen) => {
+          note('report');
+          report = seen;
+        },
         enforcedGb: 1,
         signal: controller.signal,
         onHeld: (cap) => {
@@ -122,7 +180,7 @@ function machine(options: { host?: HostReport; swapGrows?: boolean; stopFails?: 
       },
       { ...collaborators, ...overrides },
     );
-  return { log, state, hooks, controller, hold, held: () => held };
+  return { log, state, hooks, controller, command, hold, held: () => held, report: () => report };
 }
 
 describe('holdBallast', () => {
@@ -131,15 +189,18 @@ describe('holdBallast', () => {
     m.hooks.onCheck = (check) => {
       if (check === 3) m.controller.abort();
     };
-    expect(await m.hold()).toBe('released');
+    expect(await m.hold()).toEqual({ outcome: 'released' });
     expect(m.held()).toMatchObject({ host: HOST, capBytes: GIB });
     expect(m.held()?.ballastBytes).toBeGreaterThan(0);
     expect(m.log).toEqual([
       'sweep (locked)',
+      'awake (locked)',
       'start (locked)',
       'held (locked)',
       'stop (locked)',
       'remove (locked)',
+      'report (locked)',
+      'sleep allowed (locked)',
     ]);
     expect(existsSync(lockPath)).toBe(false);
   });
@@ -155,10 +216,10 @@ describe('holdBallast', () => {
     [
       'not enforced',
       { host: { ...HOST, tools: { ...HOST.tools, llamaServer: null } } },
-      /not enforced/,
+      /not enforced.*: neither llama-server nor vmtouch is installed/,
       false,
     ],
-    ['not verified as wired', { swapGrows: true }, /not verified as wired/, true],
+    ['not verified', { swapGrows: true }, /not verified.*swap grew/, true],
     [
       'nothing to hold',
       { host: { ...HOST, memBytes: GIB + BASELINE } },
@@ -173,8 +234,15 @@ describe('holdBallast', () => {
     expect(m.held()).toBeUndefined();
     expect(m.log).toEqual(
       started
-        ? ['sweep (locked)', 'start (locked)', 'stop (locked)', 'remove (locked)']
-        : ['sweep (locked)'],
+        ? [
+            'sweep (locked)',
+            'awake (locked)',
+            'start (locked)',
+            'stop (locked)',
+            'remove (locked)',
+            'sleep allowed (locked)',
+          ]
+        : ['sweep (locked)', 'awake (locked)', 'sleep allowed (locked)'],
     );
     expect(existsSync(lockPath)).toBe(false);
   });
@@ -204,7 +272,13 @@ describe('holdBallast', () => {
     expect((error as HoldLostError).lastGoodAt).toBe(lastGoodAt);
     expect((error as Error).message).toMatch(reason);
     expect((error as Error).message).toContain(`last seen in place at ${lastGoodAt}`);
-    expect(m.log.slice(-2)).toEqual(['stop (locked)', 'remove (locked)']);
+    expect(m.log.slice(-4)).toEqual([
+      'stop (locked)',
+      'remove (locked)',
+      'report (locked)',
+      'sleep allowed (locked)',
+    ]);
+    expect(m.report()?.ballast).toBe('lost');
     expect(existsSync(lockPath)).toBe(false);
   });
 
@@ -214,7 +288,7 @@ describe('holdBallast', () => {
       m.state.vmStat = check % 3 === 0 ? 'ok' : 'unreadable';
       if (check === 9) m.controller.abort();
     };
-    expect(await m.hold()).toBe('released');
+    expect(await m.hold()).toEqual({ outcome: 'released' });
   });
 
   it('AC4: leaves a busy lock alone and passes a failed sweep on', async () => {
@@ -238,8 +312,145 @@ describe('holdBallast', () => {
       m.controller.abort(new Error('interrupted by SIGINT'));
       return Promise.resolve(HOST);
     };
-    expect(await m.hold({ probeHost })).toBe('interrupted');
-    expect(m.log).toEqual(['sweep (locked)']);
+    expect(await m.hold({ probeHost })).toEqual({ outcome: 'interrupted' });
+    expect(m.log).toEqual(['sweep (locked)', 'awake (locked)', 'sleep allowed (locked)']);
     expect(existsSync(lockPath)).toBe(false);
+  });
+});
+
+describe('a command under the cap', () => {
+  const ARGV = ['engine', '--name', 'a b; $HOME'];
+
+  it('AC1: passes its status on and releases the ballast after it and before the lock', async () => {
+    const m = machine();
+    m.hooks.onCheck = (check) => {
+      if (check === 2) m.command.finish(7);
+    };
+    expect(await m.hold({}, ARGV)).toEqual({ outcome: 'released', status: 7 });
+    expect(m.log).toEqual([
+      'sweep (locked)',
+      'awake (locked)',
+      'start (locked)',
+      'held (locked)',
+      'run engine --name a b; $HOME (locked)',
+      'end 7 (locked)',
+      'forwarding ended (locked)',
+      'stop (locked)',
+      'remove (locked)',
+      'report (locked)',
+      'sleep allowed (locked)',
+    ]);
+    expect(m.command.signals).toEqual([]);
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('passes every interrupt on and holds the cap until the command has ended', async () => {
+    const m = machine();
+    m.hooks.onCheck = (check) => {
+      if (check === 1) {
+        m.controller.abort(new Error('interrupted by SIGINT'));
+        m.command.interrupt('SIGINT');
+      }
+      if (check === 3) m.command.interrupt('SIGHUP');
+      if (check === 5) m.command.finish(0);
+      expect(m.state.running).toBe(true);
+    };
+    expect(await m.hold({}, ARGV)).toEqual({ outcome: 'released', status: 0 });
+    expect(m.command.signals).toEqual(['SIGINT', 'SIGHUP']);
+  });
+
+  it('leaves a Ctrl-C to the terminal, which already sent it to the command', async () => {
+    const m = machine();
+    m.hooks.onCheck = (check) => {
+      if (check !== 1) return;
+      m.command.interrupt('SIGINT');
+      m.command.interrupt('SIGTERM');
+    };
+    expect(await m.hold({ hasTerminal: () => true }, ARGV)).toEqual({
+      outcome: 'released',
+      status: 143,
+    });
+    expect(m.command.signals).toEqual(['SIGTERM']);
+  });
+
+  it.each([
+    [false, ['SIGTERM']],
+    [true, ['SIGTERM', 'SIGKILL']],
+  ])('AC2: a lost ballast ends the command (stubborn: %s)', async (stubborn, signals) => {
+    const m = machine();
+    m.command.stubborn = stubborn;
+    m.hooks.onCheck = (check) => {
+      if (check === 2) m.state.vmStat = 'dropped';
+    };
+    await expect(m.hold({}, ARGV)).rejects.toBeInstanceOf(HoldLostError);
+    expect(m.command.signals).toEqual(signals);
+    expect(m.log.indexOf(`end ${stubborn ? 137 : 143} (locked)`)).toBeLessThan(
+      m.log.indexOf('stop (locked)'),
+    );
+    expect(m.report()?.ballast).toBe('lost');
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('AC2: finds a ballast that was lost just before the command ended', async () => {
+    const m = machine();
+    m.hooks.onCheck = (check) => {
+      if (check !== 1) return;
+      m.state.alive = false;
+      m.command.finish(0);
+    };
+    await expect(m.hold({}, ARGV)).rejects.toThrow('its process ended');
+  });
+
+  it('does not start the command when the cap is refused or an interrupt came first', async () => {
+    const refused = machine({ swapGrows: true });
+    await expect(refused.hold({}, ARGV)).rejects.toBeInstanceOf(HoldRefusedError);
+    expect(refused.log.join()).not.toContain('run engine');
+
+    const early = machine();
+    const sampleMemory = () => {
+      early.controller.abort();
+      return Promise.resolve<HoldMemory>({ swapUsedBytes: 0, pressure: 'normal' });
+    };
+    expect(await early.hold({ sampleMemory }, ARGV)).toEqual({ outcome: 'interrupted' });
+    expect(early.log.join()).not.toContain('run engine');
+    expect(early.state.running).toBe(false);
+  });
+});
+
+describe('the report of a hold', () => {
+  it('AC4: has the swap at both ends and the worst pressure in between', async () => {
+    const m = machine({
+      memory: [
+        { swapUsedBytes: 512 * MIB, pressure: 'normal' },
+        { swapUsedBytes: 900 * MIB, pressure: 'critical' },
+        { swapUsedBytes: 768 * MIB, pressure: 'warn' },
+      ],
+    });
+    m.hooks.onCheck = (check) => {
+      if (check === 3) m.controller.abort();
+    };
+    await m.hold();
+    expect(m.report()).toEqual({
+      heldMs: 0,
+      swapStartBytes: 512 * MIB,
+      swapEndBytes: 768 * MIB,
+      worstPressure: 'critical',
+      ballast: 'wired',
+    });
+  });
+
+  it('says unknown and unconfirmed instead of guessing', async () => {
+    const m = machine();
+    m.hooks.onCheck = () => {
+      m.state.vmStat = 'unreadable';
+      m.controller.abort();
+    };
+    await m.hold({ sampleMemory: () => Promise.reject(new Error('no sysctl')) });
+    expect(m.report()).toMatchObject({
+      swapStartBytes: null,
+      swapEndBytes: null,
+      worstPressure: null,
+      ballast: 'unconfirmed',
+    });
   });
 });
