@@ -200,8 +200,12 @@ type ValidityReport = {
 type CacheState = { state: "cold" | "warm" | "uncached" | "reference";
                     residencyBeforePct: number | null; method: "vmtouch-e" | "purge" | "none" };
 type EnforcementReport =
-  | { mode: "enforced"; capBytes: number; ballastBytes: number; wiredVerified: boolean }
-  | { mode: "unenforced"; freeBytes: number };
+  | { mode: "enforced"; capBytes: number; ballastBytes: number; wiredVerified: boolean;
+      baselineBytes?: number;        // memory in use before the ballast, measured
+      starter?: "llama-server --mlock" | "vmtouch -l";   // what wired it; absent without ballast
+      userWireLimitBytes?: number }  // vm.user_wire_limit; absent when unreadable or not needed
+  | { mode: "unenforced"; freeBytes: number;
+      requestedBytes?: number; reason?: string };  // only when --enforced was not applied
 type ParityReport = {
   mode: "bit-exact" | "tolerance";
   referenceRecordId: string;       // the engine's own fully resident run; "self" in that run

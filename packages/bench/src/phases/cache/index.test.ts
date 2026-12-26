@@ -138,7 +138,7 @@ describe('cache phase', () => {
     expect(tools.registry.size).toBe(0);
   });
 
-  it('an unenforced fallback is reported, with a warning, and adds no reason', async () => {
+  it('an unenforced fallback is reported, with a warning and a reason', async () => {
     const warnings: string[] = [];
     const phase = createCachePhase({
       run: refusingRun,
@@ -151,8 +151,16 @@ describe('cache phase', () => {
       status: 'done',
       report: {
         cache: { state: 'warm', residencyBeforePct: null, method: 'none' },
-        enforcement: { mode: 'unenforced', freeBytes: 7 * GIB },
-        reasons: [],
+        enforcement: {
+          mode: 'unenforced',
+          freeBytes: 7 * GIB,
+          requestedBytes: GIB,
+          reason: 'vm_stat is unreadable, so the baseline is unknown',
+        },
+        reasons: [
+          'enforcement: 1 GB requested, not applied: ' +
+            'vm_stat is unreadable, so the baseline is unknown',
+        ],
       },
     });
     expect(warnings).toHaveLength(1);

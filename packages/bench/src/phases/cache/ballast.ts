@@ -1,9 +1,10 @@
 // The `--enforced N` ballast (ADR 0002 §4): wire RAM − N − baseline bytes so that only N GB
 // stay free for the engine. A filler GGUF is written and wired by `llama-server --mlock`, else
-// by `vmtouch -l`; if neither wires it, the run falls back to `unenforced`. memfit never raises
-// `vm.user_wire_limit` and never runs anything as root.
+// by `vmtouch -l`; if neither wires it, the run falls back to `unenforced` and says why, which
+// makes its record INVALID. memfit never raises `vm.user_wire_limit` and never runs anything as
+// root.
 import { join } from 'node:path';
-import type { EnforcementReport, HostReport } from '@memfit/contracts';
+import type { BallastStarter, EnforcementReport, HostReport } from '@memfit/contracts';
 import { parseSwapUsage, type RunCommand } from '@memfit/footprint';
 import { ballastBytes, capBytesOf, GIB, parseMemorySnapshot } from './ballast-size.ts';
 import type { MemorySnapshot } from './ballast-size.ts';
@@ -67,6 +68,8 @@ export type PlacedBallast = {
   readonly pid?: number;
   readonly minimumWiredBytes?: number;
   readonly enforcement: EnforcementReport;
+  /** Why the cap is not in force or not verified; absent only for a verified cap. */
+  readonly notApplied?: string;
   /** Stops the ballast and removes its filler; present only when a ballast is in place. */
   readonly release?: () => Promise<void>;
 };
@@ -141,21 +144,33 @@ export async function placeBallast(
 ): Promise<PlacedBallast> {
   const { enforcedGb, host, freeBytes } = request;
   request.signal?.throwIfAborted();
+  const { before, capBytes, plan, wireLimit, reason } = await inspectBallast(
+    enforcedGb,
+    host,
+    tools,
+  );
   const unenforced = (why: string): PlacedBallast => {
     tools.warn(`--enforced ${enforcedGb} GB not applied, the run is unenforced: ${why}`);
-    return { enforcement: { mode: 'unenforced', freeBytes } };
+    return {
+      enforcement: { mode: 'unenforced', freeBytes, requestedBytes: capBytes, reason: why },
+      notApplied: why,
+    };
   };
 
-  const { before, capBytes, plan, reason } = await inspectBallast(enforcedGb, host, tools);
   if (reason !== null || before === null) return unenforced(reason ?? 'baseline is unknown');
   if (plan === null) {
-    return { enforcement: { mode: 'enforced', capBytes, ballastBytes: 0, wiredVerified: true } };
+    return {
+      enforcement: {
+        mode: 'enforced',
+        capBytes,
+        ballastBytes: 0,
+        wiredVerified: true,
+        baselineBytes: before.baselineBytes,
+      },
+    };
   }
   const { llamaServer, vmtouch } = host.tools;
-  const starters: {
-    name: string;
-    start: (filler: string, signal: AbortSignal) => Promise<BallastProcess>;
-  }[] = [];
+  const starters: Starter[] = [];
   if (llamaServer !== null) {
     starters.push({
       name: 'llama-server --mlock',
@@ -177,7 +192,7 @@ export async function placeBallast(
   request.signal?.addEventListener('abort', forward, { once: true });
   const handle = tools.registry.register(filler, controller);
   const work = place(
-    { plan, filler, capBytes, before, swapBefore, starters, handle, unenforced },
+    { plan, filler, capBytes, before, swapBefore, wireLimit, starters, handle, unenforced },
     tools,
     controller.signal,
   );
@@ -189,16 +204,19 @@ export async function placeBallast(
   }
 }
 
+type Starter = {
+  readonly name: BallastStarter;
+  readonly start: (filler: string, signal: AbortSignal) => Promise<BallastProcess>;
+};
+
 type Placement = {
   readonly plan: FillerPlan;
   readonly filler: string;
   readonly capBytes: number;
   readonly before: MemorySnapshot;
   readonly swapBefore: number | null;
-  readonly starters: readonly {
-    name: string;
-    start: (filler: string, signal: AbortSignal) => Promise<BallastProcess>;
-  }[];
+  readonly wireLimit: number | null;
+  readonly starters: readonly Starter[];
   readonly handle: BallastHandle;
   readonly unenforced: (why: string) => PlacedBallast;
 };
@@ -241,12 +259,10 @@ async function place(
           const swapAfter = await swapUsed(tools);
           const notSwapped =
             p.swapBefore !== null && swapAfter !== null && swapAfter <= p.swapBefore;
-          if (!notSwapped) {
-            tools.warn(
-              `ballast is wired, but swap grew or is unreadable (${p.swapBefore ?? '?'} → ` +
-                `${swapAfter ?? '?'} bytes); wiredVerified is false`,
-            );
-          }
+          const unverified =
+            `ballast is wired, but swap grew or is unreadable (${p.swapBefore ?? '?'} → ` +
+            `${swapAfter ?? '?'} bytes)`;
+          if (!notSwapped) tools.warn(`${unverified}; wiredVerified is false`);
           const release = (): Promise<void> => {
             const done = cleanup();
             p.handle.track(done);
@@ -259,7 +275,13 @@ async function place(
               capBytes: p.capBytes,
               ballastBytes: p.plan.totalBytes,
               wiredVerified: notSwapped,
+              baselineBytes: p.before.baselineBytes,
+              starter: starter.name,
+              ...(p.wireLimit !== null && Number.isSafeInteger(p.wireLimit) && p.wireLimit >= 0
+                ? { userWireLimitBytes: p.wireLimit }
+                : {}),
             },
+            ...(notSwapped ? {} : { notApplied: unverified }),
             minimumWiredBytes: p.before.wiredBytes + WIRED_SHARE * p.plan.totalBytes,
             release,
           };

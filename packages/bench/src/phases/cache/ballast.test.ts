@@ -127,6 +127,9 @@ describe('placeBallast', () => {
       capBytes: GIB,
       ballastBytes: PLAN.totalBytes,
       wiredVerified: true,
+      baselineBytes: BASELINE,
+      starter: 'llama-server --mlock',
+      userWireLimitBytes: MEM,
     });
     const filler = log.find((line) => line.startsWith('write '))?.split(' ')[1] ?? '';
     expect(filler).toMatch(/^\/fake\/run\/ballast-1-\d+\.gguf$/);
@@ -145,7 +148,12 @@ describe('placeBallast', () => {
   it('falls back to vmtouch -l when llama-server does not wire in time', async () => {
     const { tools, log } = system({ wires: { llama: false } });
     const placed = await placeBallast(request, tools);
-    expect(placed.enforcement).toMatchObject({ mode: 'enforced', wiredVerified: true });
+    expect(placed.enforcement).toMatchObject({
+      mode: 'enforced',
+      wiredVerified: true,
+      starter: 'vmtouch -l',
+    });
+    expect(placed.notApplied).toBeUndefined();
     expect(log.filter((line) => /^(start|stop)/.test(line)).map((l) => l.split(' ')[1])).toEqual([
       '/fake/llama-server',
       'llama',
@@ -165,7 +173,18 @@ describe('placeBallast', () => {
   it('is unenforced, with the filler removed, when nothing wires it', async () => {
     const { tools, log } = system({ wires: { llama: false, vmtouch: false } });
     const placed = await placeBallast(request, tools);
-    expect(placed).toEqual({ enforcement: { mode: 'unenforced', freeBytes: 7 * GIB } });
+    const why =
+      'the ballast could not be wired (llama-server --mlock: not wired within 300 ms; ' +
+      'vmtouch -l: not wired within 300 ms)';
+    expect(placed).toEqual({
+      enforcement: {
+        mode: 'unenforced',
+        freeBytes: 7 * GIB,
+        requestedBytes: GIB,
+        reason: why,
+      },
+      notApplied: why,
+    });
     expect(log).toContain('stop llama');
     expect(log).toContain('stop vmtouch');
     expect(log.filter((line) => line.startsWith('remove '))).toHaveLength(1);
@@ -210,9 +229,21 @@ describe('placeBallast', () => {
     const { tools, log } = system();
     const placed = await placeBallast({ ...request, enforcedGb: 2 }, tools);
     expect(placed).toEqual({
-      enforcement: { mode: 'enforced', capBytes: 2 * GIB, ballastBytes: 0, wiredVerified: true },
+      enforcement: {
+        mode: 'enforced',
+        capBytes: 2 * GIB,
+        ballastBytes: 0,
+        wiredVerified: true,
+        baselineBytes: BASELINE,
+      },
     });
     expect(log).toEqual([]);
+  });
+
+  it.each(['unlimited', '-1', '1e30'])('leaves out a wire limit of %s', async (wireLimit) => {
+    const placed = await placeBallast(request, system({ wireLimit }).tools);
+    expect(placed.enforcement).not.toHaveProperty('userWireLimitBytes');
+    await placed.release?.();
   });
 
   it('reports wiredVerified false when swap grew while wiring', async () => {
@@ -222,6 +253,7 @@ describe('placeBallast', () => {
     const placed = await placeBallast(request, tools);
     expect(placed.enforcement).toMatchObject({ mode: 'enforced', wiredVerified: false });
     expect(log.some((line) => line.startsWith('warn ballast is wired, but swap grew'))).toBe(true);
+    expect(placed.notApplied).toMatch(/^ballast is wired, but swap grew or is unreadable \(\d+ → /);
     await placed.release?.();
   });
 

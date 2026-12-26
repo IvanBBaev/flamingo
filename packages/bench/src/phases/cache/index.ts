@@ -54,7 +54,8 @@ export type CachePhaseTools = {
 /**
  * Builds the cache phase. With `--enforced N` the ballast is placed first, so the cache state
  * is prepared and verified under the cap; then the model file is brought into the requested
- * state. If preparing fails, the ballast is released before the error propagates.
+ * state. A requested cap that is not applied, or not verified, is a reason: the run goes on, but
+ * its record is INVALID. If preparing fails, the ballast is released before the error propagates.
  */
 export function createCachePhase(tools: Partial<CachePhaseTools> = {}): CachePhase {
   const run = tools.run ?? runCommand;
@@ -90,7 +91,13 @@ export function createCachePhase(tools: Partial<CachePhaseTools> = {}): CachePha
         report: {
           cache: prepared.cache,
           enforcement: placed?.enforcement ?? { mode: 'unenforced', freeBytes: context.freeBytes },
-          reasons: prepared.reasons,
+          reasons:
+            placed?.notApplied === undefined
+              ? prepared.reasons
+              : [
+                  ...prepared.reasons,
+                  `enforcement: ${context.flags.enforcedGb} GB requested, not applied: ${placed.notApplied}`,
+                ],
           ...(placed?.minimumWiredBytes === undefined
             ? {}
             : { minimumWiredBytes: placed.minimumWiredBytes }),
