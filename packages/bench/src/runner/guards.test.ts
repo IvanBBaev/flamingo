@@ -6,6 +6,7 @@ import type { Recipe } from '@memfit/contracts';
 import { FAKE_ENGINE_RECIPE } from '@memfit/engine-fake';
 import { pidIsAlive } from '../lock/index.ts';
 import { matrixFakes } from './fixtures/matrix.ts';
+import { dryRun } from './dry-run.ts';
 import { runBench, type BenchCollaborators, type BenchFlags } from './index.ts';
 
 // Several engine starts in one test; wider on a loaded host, as in runner.test.ts.
@@ -49,24 +50,19 @@ function setup(overrides: Partial<BenchCollaborators> = {}) {
       return (overrides.sampler ?? fakes.sampler)(pid, options);
     },
   };
+  const flags = (extra: Partial<BenchFlags> = {}): BenchFlags => ({
+    recipe: FAKE_ENGINE_RECIPE,
+    model,
+    ctx: 32768,
+    reps: 1,
+    parity: false,
+    out,
+    workloads: ['sustained'],
+    ...extra,
+  });
   const bench = (extra: Partial<BenchFlags> = {}) =>
-    runBench(
-      {
-        flags: {
-          recipe: FAKE_ENGINE_RECIPE,
-          model,
-          ctx: 32768,
-          reps: 1,
-          parity: false,
-          out,
-          workloads: ['sustained'],
-          ...extra,
-        },
-        command: ['memfit', 'bench'],
-      },
-      c,
-    );
-  return { out, c, pids, warnings, bench };
+    runBench({ flags: flags(extra), command: ['memfit', 'bench'] }, c);
+  return { out, c, pids, warnings, flags, bench };
 }
 
 describe('engine output and jetsam (P0-60)', () => {
@@ -123,6 +119,38 @@ describe('engine output and jetsam (P0-60)', () => {
       const { failures } = await bench({ recipe });
       expect(failures[0]?.document.exit).toEqual({ class: 'exit-code', code: 3 });
       expect(jetsamReason).not.toHaveBeenCalled();
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe('--cap-mib without ${capMib} in the recipe (P0-60)', () => {
+  const reason = '--cap-mib 4096 has no effect: recipe fake-engine does not use ${capMib}';
+
+  it(
+    'AC5: the run warns and the dry run fails its pre-flight',
+    async () => {
+      const { bench, c, warnings, flags } = setup();
+      const { records } = await bench({ capMib: 4096 });
+      expect(records).toHaveLength(1);
+      expect(warnings).toEqual([reason]);
+      const plan = await dryRun(flags({ capMib: 4096 }), c);
+      expect(plan).toMatchObject({ status: 'INVALID' });
+      expect(plan.reasons).toContain(reason);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'a recipe that passes the cap on, and a run without --cap-mib, say nothing',
+    async () => {
+      const { c, flags } = setup();
+      const recipe = await recipeWith('capped', ['--seed', '${capMib}']);
+      const plans = [await dryRun(flags({ capMib: 4096, recipe }), c), await dryRun(flags(), c)];
+      expect(plans.flatMap((plan) => plan.reasons).filter((r) => r.includes('cap-mib'))).toEqual(
+        [],
+      );
+      expect((await c.openEngine(recipe)).usesCapMib).toBe(true);
     },
     TIMEOUT_MS,
   );

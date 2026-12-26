@@ -3,7 +3,7 @@ import { canonicalSha256 } from '@memfit/contracts';
 import { REFERENCE_MIN_PCT } from '../phases/cache/residency.ts';
 import { randomUUID } from 'node:crypto';
 import { configuration, type buildIdentity } from './identity.ts';
-import { engineCap } from './types.ts';
+import { engineCap, unusedCapReason } from './types.ts';
 import { homedir, freemem, loadavg } from 'node:os';
 import { resolve } from 'node:path';
 import type {
@@ -126,6 +126,8 @@ export type EngineSession = {
   /** Path prefix of the OpenAI routes, e.g. `/v1`. */
   readonly basePath: string;
   readonly logprobs: boolean;
+  /** Whether the recipe passes `${capMib}` to its engine; absent when not known. */
+  readonly usesCapMib?: boolean;
   launch(
     values: LaunchValues,
     signal?: AbortSignal,
@@ -282,6 +284,8 @@ export async function runLocked(
   const session = guardSession(await c.openEngine(resolve(flags.recipe)), c);
 
   const capMib = engineCap(flags);
+  if (flags.capMib !== undefined && session.usesCapMib === false)
+    c.warn(unusedCapReason(session.recipeId, flags.capMib));
 
   const selected = flags.workloads ?? DEFAULT_WORKLOADS;
   const skipped = selected.filter((name) => !fitsContext(WORKLOADS[name], flags.ctx));

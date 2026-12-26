@@ -42,6 +42,11 @@ export type PhaseContext = {
   readonly signal?: AbortSignal;
 };
 
+/** Why `--cap-mib` has no effect: the recipe does not pass the cap to its engine (P0-60). */
+export function unusedCapReason(recipeId: string, capMib: number): string {
+  return `--cap-mib ${capMib} has no effect: recipe ${recipeId} does not use \${capMib}`;
+}
+
 export function engineCap(flags: BenchFlags): number | undefined {
   return (
     flags.capMib ??

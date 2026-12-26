@@ -1,4 +1,3 @@
-import { engineCap } from './types.ts';
 import { constants } from 'node:fs';
 import { modelFiles } from '../record/index.ts';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
@@ -16,6 +15,7 @@ import {
   expandRecipe,
   loadRecipe,
   probeVersion,
+  usedPlaceholders,
   versionRangeReason,
 } from '@memfit/recipes';
 import { z } from 'zod';
@@ -27,7 +27,7 @@ import { checkPreflight } from '../phases/validity/index.ts';
 import { DEFAULT_WORKLOADS, fitsContext, promptTarget, WORKLOADS } from '../workloads/index.ts';
 import { freeLoopbackPort } from './engine.ts';
 import type { BenchCollaborators } from './index.ts';
-import { CACHE_STATES, type BenchFlags } from './types.ts';
+import { CACHE_STATES, engineCap, unusedCapReason, type BenchFlags } from './types.ts';
 
 const toolSchema = z.strictObject({ found: z.boolean(), version: z.string().nullable() });
 const bytes = z.number().nonnegative().nullable();
@@ -169,6 +169,8 @@ export async function dryRun(
   const versionCheck = checkVersion(engine.version, recipe.versions);
   if (versionCheck === 'out-of-range')
     reasons.push(versionRangeReason(engine.version ?? 'unknown', recipe.versions));
+  if (flags.capMib !== undefined && !usedPlaceholders(recipe).includes('capMib'))
+    reasons.push(unusedCapReason(recipe.id, flags.capMib));
   const history = (await tools.records(flags.out)).filter((r) => r.engine.recipeId === recipe.id);
   let sha: string | undefined;
   try {

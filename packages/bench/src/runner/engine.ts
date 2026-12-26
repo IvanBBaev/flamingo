@@ -8,6 +8,7 @@ import {
   loadRecipe,
   probeVersion,
   RecipeError,
+  usedPlaceholders,
 } from '@memfit/recipes';
 import type { Recipe } from '@memfit/contracts';
 import { EngineDeathError, exitOf, type EngineExit } from './death.ts';
@@ -83,6 +84,7 @@ export async function openRecipeEngine(
     versionCheck: checkVersion(version, recipe.versions),
     basePath: recipe.api.basePath,
     logprobs: recipe.api.logprobs,
+    usesCapMib: usedPlaceholders(recipe).includes('capMib'),
     async launch(
       values: LaunchValues,
       signal?: AbortSignal,
