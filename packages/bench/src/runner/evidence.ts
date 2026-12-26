@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { HostReport, ValidityReport } from '@memfit/contracts';
+import { THERMAL_STATES } from '@memfit/host-probe';
 import { VALIDITY_THRESHOLDS } from '../phases/validity/index.ts';
 import type { BenchCollaborators } from './index.ts';
 
@@ -29,10 +30,17 @@ export async function settle(
   return { host, loadAvg1, settleMs };
 }
 
+const STATES: readonly string[] = THERMAL_STATES;
+
+/**
+ * Rank of a thermal state: nominal, unknown, fair, serious, critical. A `pmset` warning level
+ * is throttling, so level 1 ranks with `serious` and higher ones from `critical` up.
+ */
 export function severity(state: string): number {
   if (state === 'nominal') return 0;
-  const level = /^warning-(\d+)$/.exec(state);
-  return level ? 2 + Number(level[1]) : 1;
+  const warning = /^warning-(\d+)$/.exec(state);
+  if (warning) return 2 + Number(warning[1]);
+  return 1 + Math.max(0, STATES.indexOf(state));
 }
 
 /** Start immediately, serialize probes and drain the final one during cleanup. */
