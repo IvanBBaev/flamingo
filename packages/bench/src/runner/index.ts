@@ -86,6 +86,7 @@ import { EnforcementRequiredError, requireEnforcement } from './enforced.ts';
 import { openRecipeEngine } from './engine.ts';
 import { guardSession, lastOutput, withOutput } from './guarded.ts';
 import { jetsamReader, type JetsamReason } from './jetsam.ts';
+import { sweepLeftoverEngines } from './leftover.ts';
 import { sizingPass, type SizeCache } from './sizing.ts';
 import type { BenchFlags, CacheStateName, PhaseContext } from './types.ts';
 
@@ -96,6 +97,7 @@ export {
   recordedArgv,
   type RecipeEngineOptions,
 } from './engine.ts';
+export { LeftoverEngineError } from './leftover.ts';
 export { preventSleep, type ClockPair, type KeepAwake, type ReadClocks };
 export { EnforcementRequiredError };
 export { EngineDeathError, type EngineExit } from './death.ts';
@@ -180,6 +182,11 @@ export type BenchCollaborators = {
    * before the first pre-flight; throws when an orphan cannot be ended.
    */
   readonly sweepBallast: (runDir: string, warn: (message: string) => void) => Promise<SweepResult>;
+  /**
+   * Ends the engines a killed bench left behind, by their notes in `runDir` (P0-60). Called right
+   * after `sweepBallast`; throws `LeftoverEngineError` when one cannot be ended.
+   */
+  readonly sweepEngines: (runDir: string, warn: (message: string) => void) => Promise<unknown>;
   /** Read before and after each workload, to see whether the system slept in between. */
   readonly clocks: ReadClocks;
   /**
@@ -256,6 +263,7 @@ export function defaultCollaborators(): BenchCollaborators {
     lockPath: defaultLockPath(homedir()),
     warn: (message) => process.stderr.write(`memfit bench: ${message}\n`),
     sweepBallast: (runDir, warn) => sweepOrphanedBallast(runDir, realSweepTools({ warn })),
+    sweepEngines: (runDir, warn) => sweepLeftoverEngines(runDir, warn),
     clocks: clockReader(),
   };
 }
@@ -281,7 +289,9 @@ export async function runBench(
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
   try {
-    await collaborators.sweepBallast(ballastRunDir(collaborators.lockPath), collaborators.warn);
+    const runDir = ballastRunDir(collaborators.lockPath);
+    await collaborators.sweepBallast(runDir, collaborators.warn);
+    await collaborators.sweepEngines(runDir, collaborators.warn);
     const letSleep = collaborators.keepAwake?.(collaborators.warn);
     try {
       return await runLocked(options, collaborators);

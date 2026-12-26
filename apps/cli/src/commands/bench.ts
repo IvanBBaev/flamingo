@@ -4,6 +4,7 @@ import {
   BallastSweepError,
   BenchLockBusyError,
   EnforcementRequiredError,
+  LeftoverEngineError,
   DEFAULT_CONTEXT,
   PROFILES,
   CACHE_STATES,
@@ -39,11 +40,13 @@ export function measurementExit(
 
 /**
  * A refusal, not a failed run: another bench holds bench.lock (ADR 0002 §6), an orphaned
- * ballast process could not be ended (P0-31), or the cap of `--require-enforced` is not in force. Everything else is an execution error.
+ * ballast process (P0-31) or an engine left by a killed bench (P0-60) could not be ended, or the
+ * cap of `--require-enforced` is not in force. Everything else is an execution error.
  */
 export function refusalExit(error: unknown): ExitCode {
   return error instanceof BenchLockBusyError ||
     error instanceof BallastSweepError ||
+    error instanceof LeftoverEngineError ||
     error instanceof EnforcementRequiredError
     ? EXIT.usage
     : EXIT.failure;

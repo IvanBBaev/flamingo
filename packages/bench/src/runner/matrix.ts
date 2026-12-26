@@ -257,6 +257,7 @@ export async function runMatrix(
     });
     try {
       await c.sweepBallast(ballastRunDir(c.lockPath), c.warn);
+      await c.sweepEngines(ballastRunDir(c.lockPath), c.warn);
       const stop = (options.keepAwake ?? c.keepAwake ?? preventSleep)(c.warn);
       try {
         return await executeMatrix(matrix, cells, c, signal, options);

@@ -1,7 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { redactHome } from '../record/index.ts';
+import { ballastRunDir } from '../phases/cache/sweep.ts';
 import { describeExit, EngineDeathError, type EngineExit } from './death.ts';
 import type { BenchCollaborators, EngineSession, LaunchedEngine } from './index.ts';
+import { engineNote, type EngineNoteFile } from './leftover.ts';
 
 /** A tail of this size or more may have lost its beginning (the launcher keeps 4 KiB). */
 const FULL_TAIL_BYTES = 4096 - 3;
@@ -41,17 +43,19 @@ export async function withOutput(
 
 /**
  * An engine session whose launches carry the run guards of P0-60: an engine the system killed
- * for memory ends as `killed-by-jetsam`, and no error of a launch names the home directory.
+ * for memory ends as `killed-by-jetsam`, no error of a launch names the home directory, and the
+ * engine is noted in the run directory for as long as it runs.
  */
 export function guardSession(
   session: EngineSession,
-  c: Pick<BenchCollaborators, 'jetsamReason' | 'home'>,
+  c: Pick<BenchCollaborators, 'jetsamReason' | 'home' | 'lockPath' | 'warn'>,
 ): EngineSession {
   return {
     ...session,
     async launch(values, signal, onStart) {
       const since = Date.now();
       let started: number | undefined;
+      let note: EngineNoteFile | undefined;
       const classify = async (exit: EngineExit): Promise<EngineExit> => {
         // Jetsam kills with SIGKILL; nothing else is worth waiting for a report.
         const killed = exit.class === 'signal' && exit.signal === 'SIGKILL';
@@ -62,11 +66,20 @@ export function guardSession(
       try {
         const engine = await session.launch(values, signal, (pid) => {
           started = pid;
+          note = engineNote(ballastRunDir(c.lockPath), pid, c.warn);
+          note.write();
           onStart?.(pid);
         });
         started = engine.pid;
-        return { ...engine, stop: () => engine.stop(), classify };
+        // A script engine (`#!/usr/bin/env`) has its final command line only now.
+        note?.write();
+        const stop = async () => {
+          await engine.stop();
+          await note?.remove();
+        };
+        return { ...engine, stop, classify };
       } catch (error) {
+        await note?.remove();
         if (error instanceof EngineDeathError) {
           const exit = await classify(error.exit);
           const tail = cleanOutput(error.stderrTail, c.home);

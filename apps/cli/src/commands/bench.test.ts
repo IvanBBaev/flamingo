@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   BallastSweepError,
+  LeftoverEngineError,
   createCachePhase,
   defaultCollaborators,
   fakeSampler,
@@ -268,6 +269,23 @@ describe('memfit bench', () => {
     // The refusal comes before any engine launch: nothing was written.
     await expect(readdir(join(dir, 'refused'))).rejects.toThrow();
   });
+
+  it('P0-60: exits 2 naming the PID when a leftover engine cannot be ended', async () => {
+    const note = join(dir, 'run', 'engine-4321.json');
+    const refusing = createBenchCommand((): BenchCollaborators => ({
+      ...defaultCollaborators(),
+      probeHost: () => Promise.resolve(HOST),
+      sampler: fakeSampler,
+      lockPath: join(dir, 'bench.lock'),
+      sweepEngines: () => Promise.reject(new LeftoverEngineError([4321], [note])),
+    }));
+    const io = capture();
+    const args = ['--recipe', recipe, '--model', model, '--out', join(dir, 'leftover')];
+    expect(await refusing.run(args, io)).toBe(EXIT.usage);
+    expect(io.err).toContain('PID 4321');
+    expect(io.err).toContain(note);
+    await expect(readdir(join(dir, 'leftover'))).rejects.toThrow();
+  });
 });
 
 /** Starts `memfit bench` in its own Node process with HOME redirected to a temp dir. */
@@ -370,8 +388,8 @@ describe('memfit bench: bench.lock across processes (ADR 0002 §6)', () => {
     expect(results[winner]?.stdout).toContain('sustained');
     expect(await readdir(join(home, winner === 0 ? 'a' : 'b'))).toHaveLength(1);
     await expect(readdir(join(home, loser === 0 ? 'a' : 'b'))).rejects.toThrow(/ENOENT/);
-    // The winner released the lock on its way out.
-    expect(await readdir(join(home, '.memfit'))).toEqual([]);
+    // The winner released the lock on its way out, and no note of its engine is left.
+    expect(await readdir(join(home, '.memfit'), { recursive: true })).toEqual(['run']);
   }, 60_000);
 
   it('AC1: with --wait the second bench waits and runs after the first', async () => {
@@ -399,7 +417,7 @@ describe('memfit bench: bench.lock across processes (ADR 0002 §6)', () => {
     }
     expect(await readdir(join(home, 'wait-a'))).toHaveLength(1);
     expect(await readdir(join(home, 'wait-b'))).toHaveLength(1);
-    expect(await readdir(join(home, '.memfit'))).toEqual([]);
+    expect(await readdir(join(home, '.memfit'), { recursive: true })).toEqual(['run']);
   }, 60_000);
 });
 
