@@ -11,20 +11,22 @@ import {
   type ImportSource,
 } from '@memfit/models';
 import { EXIT, type CliIo, type Command, type ExitCode } from '../command.ts';
-import { gib, printable, table } from './models.ts';
+import { gib, jsonListing, printable, table } from './models.ts';
 
 export const IMPORT_USAGE = [
-  `Usage: memfit import --from <${IMPORT_SOURCES.join('|')}> --list`,
+  `Usage: memfit import --from <${IMPORT_SOURCES.join('|')}> --list [--json]`,
   `       memfit import --from <${IMPORT_SOURCES.join('|')}> <name> [--dir <path>]`,
   `       memfit import --from <${IMPORT_SOURCES.join('|')}> --all [--dir <path>]`,
   '',
   'Adds GGUF models of another tool to the store as links. Nothing is copied, and nothing in',
-  "the other tool's directory changes. When that tool deletes a model, the link breaks;",
-  "'memfit models gc' removes it.",
+  "the other tool's directory changes. The file is read once to record its sha256 for",
+  "'memfit models verify'. When that tool deletes a model, the link breaks; 'memfit models gc'",
+  'removes it.',
   '',
   'Options:',
   '  --from <source>   The tool that has the models',
   '  --list            Show the models that can be imported and exit',
+  '  --json            With --list: print JSON',
   '  --all             Import all of them',
   '  --dir <path>      Models directory (default ~/.memfit/models)',
   '  -h, --help        Show this help',
@@ -56,6 +58,7 @@ function parseImportArgs(args: readonly string[]) {
         from: { type: 'string' },
         list: { type: 'boolean' },
         all: { type: 'boolean' },
+        json: { type: 'boolean' },
         dir: { type: 'string' },
       },
     });
@@ -73,13 +76,14 @@ function parseImportArgs(args: readonly string[]) {
     );
   }
   if (values.dir === '') throw new ImportUsageError('--dir must not be empty');
-  const { list = false, all = false } = values;
+  const { list = false, all = false, json = false } = values;
   if (Number(list) + Number(all) + positionals.length !== 1) {
     throw new ImportUsageError('give exactly one of --list, --all and a model name');
   }
+  if (json && !list) throw new ImportUsageError('--json is only for --list');
   const [name] = positionals;
   if (name === '') throw new ImportUsageError('the model name must not be empty');
-  return { source, list, all, name, dir: values.dir };
+  return { source, list, all, json, name, dir: values.dir };
 }
 
 /** The one candidate `name` stands for: its exact name first, then a part of one name. */
@@ -124,12 +128,17 @@ export async function runImport(
     throw error;
   };
   try {
-    const { source, list, all, name, dir } = parseImportArgs(args);
+    const { source, list, all, json, name, dir } = parseImportArgs(args);
     const candidates = await findImportable(source, deps);
     if (candidates.length === 0) {
       const nothing = `no GGUF models of ${source} in ${sourceRoot(source, deps)}`;
       if (name !== undefined) throw new ImportUsageError(nothing);
       io.stderr(`${nothing}\n`);
+      if (json) io.stdout(jsonListing([]));
+      return EXIT.ok;
+    }
+    if (json) {
+      io.stdout(jsonListing(candidates));
       return EXIT.ok;
     }
     if (list) {

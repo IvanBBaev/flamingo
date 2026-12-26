@@ -1,6 +1,7 @@
-import { realpath, stat, symlink } from 'node:fs/promises';
+import { lstat, realpath, stat, symlink } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
-import { ensureInside } from '../pull/files.ts';
+import { checkInside, ensureInside, hashFile } from '../pull/files.ts';
+import { readDigest, writeDigest } from '../store/digest.ts';
 import { isRealDirectory } from '../store/entries.ts';
 import { describeModel, type StoredModel } from '../store/store.ts';
 import { ImportError, inImport } from './errors.ts';
@@ -31,9 +32,25 @@ async function realpathOrNull(path: string): Promise<string | null> {
   }
 }
 
+/** True when `link` leads to `real`, false when nothing is there; anything else is refused. */
+async function isLinked(link: string, real: string, id: string): Promise<boolean> {
+  try {
+    await lstat(link);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  if ((await realpathOrNull(link)) === real) return true;
+  throw new ImportError(
+    'exists',
+    `${link} exists and is not a link to ${real}; remove the model '${id}' first`,
+  );
+}
+
 /**
  * Puts a model of another tool into the store as a symbolic link to its real file. Nothing is
- * copied, and nothing in the other tool's directory changes. The same file again returns the
+ * copied, and nothing in the other tool's directory changes. The whole file is read once: its
+ * digest is recorded next to the link, for `verifyModels`. The same file again returns the
  * entry it already has; an entry of that name that is something else is refused.
  */
 export function importModel(
@@ -61,23 +78,20 @@ export function importModel(
     // The source's own file name when it is one `pull` could have written.
     const file = SAFE_FILE_NAME.test(basename(path)) ? basename(path) : `${slug}.gguf`;
     const modelDir = join(root, id);
+    const link = join(modelDir, file);
+    await checkInside(root, modelDir);
+    // A recorded digest stays: a new one would hide that the file changed since then.
+    const linked = await isLinked(link, real, id);
+    const recorded = linked ? await readDigest(link) : null;
+    // Hashed before anything is created: that takes long, and an interrupted import leaves
+    // neither an empty directory nor a model without a digest.
+    const sha256 = recorded ?? (await hashFile(real));
     await ensureInside(root, modelDir);
     if (!(await isRealDirectory(modelDir))) {
       throw new ImportError('unsafe-path', `refused ${modelDir}: it is not a real directory`);
     }
-    const link = join(modelDir, file);
-    try {
-      await symlink(real, link);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if ((await realpathOrNull(link)) !== real) {
-        throw new ImportError(
-          'exists',
-          `${link} exists and is not a link to ${real}; remove the model '${id}' first`,
-          { cause: error },
-        );
-      }
-    }
+    if (!linked) await symlink(real, link);
+    if (recorded === null) await writeDigest(link, sha256);
     return describeModel(root, id, file);
   });
 }

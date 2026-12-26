@@ -163,7 +163,9 @@ describe('import', { timeout: 60_000 }, () => {
       expect((await lstat(link)).isSymbolicLink()).toBe(true);
       expect(await readlink(link)).toBe(real);
       const stored = await readdir(dir, { recursive: true, withFileTypes: true });
-      expect(stored.filter((entry) => entry.isFile())).toEqual([]);
+      // The only file is the record of the digest: no model is copied.
+      const files = stored.filter((entry) => entry.isFile()).map((entry) => entry.name);
+      expect(files).toEqual([`${file}.digest.json`]);
 
       // The same again changes nothing and returns the same entry.
       expect(await importModel(candidate, { dir })).toEqual(model);

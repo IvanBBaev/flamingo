@@ -60,6 +60,25 @@ describe('memfit import', { timeout: 60_000 }, () => {
     expect(await run('--help')).toEqual({ code: EXIT.ok, stdout: IMPORT_USAGE, stderr: '' });
   });
 
+  it('lists what can be imported as JSON', async () => {
+    const list = ['--from', 'lmstudio', '--list', '--json'];
+    const none = await run(...list);
+    expect(none).toMatchObject({ code: EXIT.ok, stdout: '{\n  "models": []\n}\n' });
+    expect(none.stderr).toContain('no GGUF models of lmstudio');
+    const { small, large } = await fill();
+    const { code, stdout, stderr } = await run(...list);
+    expect({ code, stderr }).toEqual({ code: EXIT.ok, stderr: '' });
+    const model = { source: 'lmstudio', bytes: 2 ** 20, summary: null };
+    expect(JSON.parse(stdout)).toEqual({
+      models: [
+        { ...model, name: 'acme/tiny/tiny-q4.gguf', path: small },
+        { ...model, name: 'acme/tiny/tiny-q8.gguf', path: large },
+      ],
+    });
+    expect((await run('--from', 'lmstudio', '--all', '--json')).code).toBe(EXIT.usage);
+    expect(existsSync(store)).toBe(false);
+  });
+
   it('lists what can be imported', async () => {
     const { small, large } = await fill();
     const { code, stdout } = await run('--from', 'lmstudio', '--list');

@@ -119,6 +119,23 @@ describe('memfit pull', { timeout: 60_000 }, () => {
     expect(requests).toEqual([]);
   });
 
+  it('lists the catalogue as JSON without a request', async () => {
+    const { code, stdout } = await run('--list', '--json');
+    expect(code).toBe(EXIT.ok);
+    expect(JSON.parse(stdout)).toMatchObject({
+      models: [
+        {
+          id: 'tiny-q4',
+          name: 'Tiny (Q4)',
+          quantisation: 'Q4_K_M',
+          sizeBytes: BODY.length,
+          licence: 'Apache-2.0',
+        },
+      ],
+    });
+    expect(requests).toEqual([]);
+  });
+
   it('downloads a catalogue model and names its licence first', async () => {
     const { code, stdout, stderr } = await run('tiny-q4');
     const path = join(home, '.memfit', 'models', 'tiny-q4', 'tiny.gguf');
@@ -211,6 +228,7 @@ describe('memfit pull', { timeout: 60_000 }, () => {
     ['a flag without its value', ['tiny-q4', '--dir']],
     ['an empty value', ['tiny-q4', '--dir=']],
     ['a model with --list', ['tiny-q4', '--list']],
+    ['--json without --list', ['tiny-q4', '--json']],
     ['a branch as the revision', ['hf:o/r@main/x.gguf', '--allow-unverified']],
     ['a malformed hf: spec', ['hf:o/r/x.gguf', '--allow-unverified']],
     ['a path traversal', [`hf:o/r@${REVISION}/../../x.gguf`, '--allow-unverified']],

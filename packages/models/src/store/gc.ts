@@ -1,7 +1,9 @@
+import type { Dirent } from 'node:fs';
 import { lstat, readlink, rmdir, stat, unlink } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { PullError } from '../pull/errors.ts';
 import { lockPartial } from '../pull/files.ts';
+import { recordedFile } from './digest.ts';
 import { entriesOf, fileBehind, isModelEntry, modelIds } from './entries.ts';
 import { inStore } from './errors.ts';
 import { PARTIAL_DIR, liveOwner, partialGroups, pullerOf, type PartialGroup } from './partials.ts';
@@ -15,6 +17,8 @@ const ORPHAN_AGE_MS = HOUR_MS;
 export type GarbageKind =
   /** An imported model whose file is gone. */
   | 'broken-link'
+  /** The recorded digest of an imported model that is gone. */
+  | 'stale-digest'
   /** A model directory with nothing in it. */
   | 'empty-model-dir'
   /** An unfinished download nobody continued, or its sidecar. */
@@ -149,21 +153,40 @@ async function onMissingVolume(sweep: Sweep, link: string): Promise<boolean> {
   }
 }
 
+/** The broken links of a model that can go, and the digest records left without a model. */
+async function modelGarbage(
+  sweep: Sweep,
+  modelDir: string,
+  entries: readonly Dirent[],
+): Promise<Garbage[]> {
+  const garbage: Garbage[] = [];
+  const kept = new Set<string>();
+  for (const entry of entries.filter(isModelEntry)) {
+    const path = join(modelDir, entry.name);
+    const gone = entry.isSymbolicLink() && (await fileBehind(path)) === 'gone';
+    if (gone && !(await onMissingVolume(sweep, path))) {
+      garbage.push({ path, kind: 'broken-link', bytes: 0 });
+    } else {
+      kept.add(entry.name);
+    }
+  }
+  for (const entry of entries) {
+    const file = entry.isFile() ? recordedFile(entry.name) : null;
+    if (file === null || kept.has(file)) continue;
+    const path = join(modelDir, entry.name);
+    garbage.push({ path, kind: 'stale-digest', bytes: (await lstat(path)).size });
+  }
+  return garbage;
+}
+
 async function sweepModel(sweep: Sweep, id: string): Promise<Garbage[]> {
   const { root, dryRun } = sweep;
   // A pull creates the directory of the model just before it moves the file there.
   if ((await pullerOf(root, id)) !== null) return [];
   const modelDir = join(root, id);
-  const garbage: Garbage[] = [];
   const entries = await entriesOf(modelDir);
-  for (const entry of entries) {
-    if (!entry.isSymbolicLink() || !isModelEntry(entry)) continue;
-    const path = join(modelDir, entry.name);
-    if ((await fileBehind(path)) !== 'gone') continue;
-    if (await onMissingVolume(sweep, path)) continue;
-    if (!dryRun) await unlink(path);
-    garbage.push({ path, kind: 'broken-link', bytes: 0 });
-  }
+  const garbage = await modelGarbage(sweep, modelDir, entries);
+  if (!dryRun) for (const { path } of garbage) await unlink(path);
   if (garbage.length < entries.length) return garbage;
   if (!dryRun) {
     try {
@@ -178,10 +201,10 @@ async function sweepModel(sweep: Sweep, id: string): Promise<Garbage[]> {
 }
 
 /**
- * Removes what no command needs any more and returns it: links whose file is gone, empty
- * model directories, old unfinished downloads and what interrupted pulls left behind. A model
- * file is never removed, a link is never followed, and what a running pull holds is kept. So
- * is a link into a volume that is not mounted.
+ * Removes what no command needs any more and returns it: links whose file is gone, digest
+ * records without a model, empty model directories, old unfinished downloads and what
+ * interrupted pulls left behind. A model file is never removed, a link is never followed, and
+ * what a running pull holds is kept. So is a link into a volume that is not mounted.
  */
 export function collectGarbage(
   dir: string,

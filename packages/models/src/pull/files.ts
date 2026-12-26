@@ -150,7 +150,7 @@ export function discardPartial(paths: PullPaths): Promise<void> {
 }
 
 /** Creates a file that must not exist yet, so nothing planted under the name is written to. */
-function createFile(path: string): Promise<FileHandle> {
+export function createFile(path: string): Promise<FileHandle> {
   const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = constants;
   return open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, FILE_MODE);
 }
@@ -252,7 +252,7 @@ export function continuePartial(paths: PullPaths, offset: number): Promise<FileH
 }
 
 /** The sidecar on disk, or `null` when it is missing or not one memfit wrote. */
-export async function readSidecar(paths: PullPaths): Promise<Sidecar | null> {
+export async function readSidecar(paths: Pick<PullPaths, 'sidecar'>): Promise<Sidecar | null> {
   if ((await regularFile(paths.sidecar)) === null) return null;
   const text = await onDisk(`read ${paths.sidecar}`, async () => {
     const handle = await open(paths.sidecar, constants.O_RDONLY | constants.O_NOFOLLOW);

@@ -9,16 +9,16 @@ import {
   PullError,
   checkFreeSpace,
   findCatalogue,
-  loadCatalogueFile,
   pullModel,
   type PullTarget,
 } from '@memfit/models';
 import { NetRefusedError, createNetClient, type NetClient } from '@memfit/net';
 import { EXIT, type CliIo, type Command, type ExitCode } from '../command.ts';
+import { jsonListing, shippedCatalogue } from './models.ts';
 
 export const PULL_USAGE = [
   'Usage: memfit pull <id> [options]',
-  '       memfit pull --list',
+  '       memfit pull --list [--json]',
   '       memfit pull hf:<owner>/<repo>@<revision>/<file.gguf> --allow-unverified [options]',
   '',
   'Downloads a model, verifies its sha256 and stores it as <dir>/<id>/<file>. An interrupted',
@@ -26,6 +26,7 @@ export const PULL_USAGE = [
   '',
   'Options:',
   '  --list               Show the catalogue and exit',
+  '  --json               With --list: print JSON',
   '  --dir <path>         Models directory (default ~/.memfit/models)',
   '  --offline            Refuse every network call',
   '  --allow-unverified   Allow a model that is not in the catalogue',
@@ -70,6 +71,7 @@ function parsePullArgs(args: readonly string[]) {
       allowPositionals: true,
       options: {
         list: { type: 'boolean' },
+        json: { type: 'boolean' },
         dir: { type: 'string' },
         offline: { type: 'boolean' },
         'allow-unverified': { type: 'boolean' },
@@ -83,6 +85,7 @@ function parsePullArgs(args: readonly string[]) {
   for (const name of ['dir', 'sha256'] as const) {
     if (values[name] === '') throw new PullUsageError(`--${name} must not be empty`);
   }
+  if (values.json && !values.list) throw new PullUsageError('--json is only for --list');
   const [spec] = positionals;
   if (values.list ? positionals.length > 0 : positionals.length !== 1) {
     throw new PullUsageError(values.list ? '--list takes no model' : 'name exactly one model');
@@ -178,14 +181,10 @@ export async function runPull(
   }
   try {
     const { values, spec = '' } = parsePullArgs(args);
-    const catalogue = (): Promise<readonly CatalogueEntry[]> => {
-      if (deps.catalogueFile === undefined) {
-        throw new CatalogueError('unreadable', 'the model catalogue is missing from this install');
-      }
-      return loadCatalogueFile(deps.catalogueFile);
-    };
+    const catalogue = () => shippedCatalogue(deps.catalogueFile);
     if (values.list) {
-      io.stdout(catalogueTable(await catalogue()));
+      const entries = await catalogue();
+      io.stdout(values.json ? jsonListing(entries) : catalogueTable(entries));
       return EXIT.ok;
     }
 
