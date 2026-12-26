@@ -7,11 +7,12 @@ import {
   type BenchRecord,
 } from '@memfit/contracts';
 import { distribution } from '../workloads/statistics.ts';
-import { assertComparable, comparisonKey, type Comparison } from '../phases/validity/index.ts';
+import { comparisonKey } from '../phases/validity/index.ts';
+import { byId, GIB, groups, short, table } from './report/shared.ts';
+
+export * from './report/compare.ts';
 
 export const DEFAULT_CONTEXT = 32768;
-const GIB = 2 ** 30;
-const byId = (a: BenchRecord, b: BenchRecord) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /** Reports fail closed on damaged inputs, unlike opportunistic timing estimates. */
 export async function reportInputs(inputs: readonly string[]): Promise<BenchRecord[]> {
@@ -49,7 +50,6 @@ function context(row: BenchRecord) {
   return value;
 }
 const cap = (r: BenchRecord) => (r.enforcement.mode === 'enforced' ? r.enforcement.capBytes : null);
-const short = (r: BenchRecord) => r.id.slice(0, 12);
 function fields(r: BenchRecord) {
   return {
     id: short(r),
@@ -84,17 +84,6 @@ function fields(r: BenchRecord) {
   };
 }
 type Row = ReturnType<typeof fields>;
-
-function groups(rows: readonly BenchRecord[], key: (r: BenchRecord) => unknown[]) {
-  const map = new Map<string, BenchRecord[]>();
-  for (const r of rows) {
-    const k = JSON.stringify(key(r));
-    const values = map.get(k) ?? [];
-    values.push(r);
-    map.set(k, values);
-  }
-  return map;
-}
 
 /**
  * K1 performance thresholds only. Never combine builds, models, host classes or budgets, and
@@ -211,21 +200,6 @@ export function makeReport(records: readonly BenchRecord[], k1 = false) {
   };
 }
 
-function table(headers: string[], rows: unknown[][]) {
-  const line = (values: unknown[]) =>
-    '| ' +
-    values
-      .map((v) =>
-        String(v)
-          .replaceAll('&', '&amp;')
-          .replaceAll('<', '&lt;')
-          .replaceAll('|', '&#124;')
-          .replace(/[\r\n]+/g, ' '),
-      )
-      .join(' | ') +
-    ' |';
-  return [line(headers), line(headers.map(() => '---')), ...rows.map(line)].join('\n');
-}
 const budget = (n: number | null) => (n === null ? 'unenforced' : n / GIB + ' GiB');
 export function reportMarkdown(report: ReturnType<typeof makeReport>) {
   const headers = [
@@ -376,95 +350,4 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
       ),
     );
   return parts.join('\n\n') + '\n';
-}
-
-export function compareRecords(
-  left: readonly BenchRecord[],
-  right: readonly BenchRecord[],
-  tolerance = 10,
-  mode: Comparison = 'strict',
-) {
-  if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('invalid tolerance');
-  const key = (r: BenchRecord) => [comparisonKey(r, mode)];
-  const valid = (rows: readonly BenchRecord[]) =>
-    groups(
-      rows
-        .filter((r) => r.validity.status === 'valid')
-        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || byId(a, b)),
-      key,
-    );
-  const a = valid(left),
-    b = valid(right);
-  const pairs = [];
-  for (const k of [...new Set([...a.keys(), ...b.keys()])].sort()) {
-    const before = a.get(k) ?? [],
-      after = b.get(k) ?? [];
-    for (let i = 0; i < Math.max(before.length, after.length); i++) {
-      const x = before[i],
-        y = after[i];
-      if (x && y) assertComparable(x, y, 'compare', mode);
-      const deltaPct =
-        !x || !y
-          ? null
-          : x.results.median === 0
-            ? y.results.median === 0
-              ? 0
-              : null
-            : (100 * (y.results.median - x.results.median)) / x.results.median;
-      const paired =
-        x && y && x.results.perRep.length === y.results.perRep.length
-          ? distribution(y.results.perRep.map((v, index) => v - x.results.perRep[index]!))
-          : null;
-      pairs.push({
-        pairedDelta: paired,
-        unit: x?.results.unit ?? y?.results.unit,
-        before: x ? short(x) : null,
-        after: y ? short(y) : null,
-        deltaPct,
-        pass: paired !== null && deltaPct !== null && Math.abs(deltaPct) <= tolerance,
-      });
-    }
-  }
-  const failureRate = (rows: readonly BenchRecord[]) =>
-    rows.length ? rows.filter((r) => r.validity.status !== 'valid').length / rows.length : null;
-  return {
-    mode,
-    failureRate: { before: failureRate(left), after: failureRate(right) },
-    tolerance,
-    pairs,
-    pass: pairs.length > 0 && pairs.every((p) => p.pass),
-  };
-}
-export function compareMarkdown(result: ReturnType<typeof compareRecords>) {
-  const pct = (v: number | null) => (v === null ? '?' : (100 * v).toFixed(1) + '%');
-  return (
-    'Comparison mode ' +
-    result.mode +
-    '. Invalid records before ' +
-    pct(result.failureRate.before) +
-    ', after ' +
-    pct(result.failureRate.after) +
-    '.\n\n' +
-    table(
-      [
-        'Before',
-        'After',
-        'Delta %',
-        'Paired median',
-        'Paired 95% CI',
-        'Within ' + result.tolerance + '%',
-      ],
-      result.pairs.map((p) => [
-        p.before ?? 'missing',
-        p.after ?? 'missing',
-        p.deltaPct?.toFixed(2) ?? 'unknown',
-        p.pairedDelta ? String(p.pairedDelta.median) + ' ' + p.unit : '?',
-        p.pairedDelta?.median95
-          ? [p.pairedDelta.median95.low, p.pairedDelta.median95.high].join('–')
-          : '?',
-        p.pass ? 'PASS' : 'FAIL',
-      ]),
-    ) +
-    '\n'
-  );
 }
