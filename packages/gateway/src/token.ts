@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, mkdir, open, rm, unlink, type FileHandle } from 'node:fs/promises';
+import { link, lstat, mkdir, open, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { errnoOf, GatewayError, messageOf } from './errors.ts';
@@ -79,6 +79,36 @@ export async function loadOrCreateToken(options: TokenStoreOptions = {}): Promis
   }
   if (found.state === 'found') return { token: found.token, source: 'keychain' };
   return { token: await createTokenFile(filePath), source: 'file' };
+}
+
+export type FoundToken = {
+  /** `unusable`: the Keychain could not be asked, so an item may still be in it. */
+  readonly keychain: 'present' | 'missing' | 'unusable';
+  readonly file: 'present' | 'missing';
+  /** Where the file is, or would be. */
+  readonly filePath: string;
+};
+
+/**
+ * Says where a gateway token is stored, and changes nothing. It never reads the token, so it
+ * does not say whether the token is usable; when both exist, the gateway takes the file.
+ */
+export async function findToken(options: TokenStoreOptions = {}): Promise<FoundToken> {
+  const filePath = options.filePath ?? defaultTokenPath();
+  const security = options.security ?? runSecurity;
+
+  // Without `-w`, `security` prints the attributes of the item and not its secret.
+  const { code } = await security(['find-generic-password', '-a', ACCOUNT, '-s', SERVICE]);
+  const keychain = code === 0 ? 'present' : code === NOT_FOUND ? 'missing' : 'unusable';
+  try {
+    await lstat(filePath);
+    return { keychain, file: 'present', filePath };
+  } catch (error) {
+    if (errnoOf(error) === 'ENOENT') return { keychain, file: 'missing', filePath };
+    throw new GatewayError('token-store', `cannot inspect ${filePath}: ${messageOf(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 export type RemovedToken = {

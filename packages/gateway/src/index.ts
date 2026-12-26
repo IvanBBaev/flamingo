@@ -15,8 +15,10 @@ export {
 export { createRunDir, defaultRunRoot, type RunDir } from './paths.ts';
 export {
   defaultTokenPath,
+  findToken,
   loadOrCreateToken,
   removeToken,
+  type FoundToken,
   type GatewayToken,
   type RemovedToken,
   type SecurityResult,

@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { readSidecar } from '../pull/files.ts';
@@ -46,9 +47,9 @@ function splitName(partial: string, url: string | null): { id: string; file: str
   return null;
 }
 
-async function sizeOf(path: string): Promise<number | null> {
+async function statsOf(path: string): Promise<Stats | null> {
   try {
-    return (await lstat(path)).size;
+    return await lstat(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
@@ -61,7 +62,7 @@ async function downloads(root: string): Promise<Download[]> {
   for (const group of await partialGroups(root)) {
     const path = join(root, PARTIAL_DIR, group.name);
     const pid = await liveOwner(root, group);
-    const bytes = await sizeOf(path);
+    const bytes = (await statsOf(path))?.size ?? null;
     if (bytes === null && pid === null) continue;
     const sidecar = await readSidecar({ sidecar: `${path}.json` });
     const name = splitName(group.name, sidecar?.url ?? null);
@@ -84,4 +85,37 @@ export async function pullsInProgress(
   return (await listDownloads(dir)).flatMap((download) =>
     download.pid === null ? [] : [{ ...download, pid: download.pid }],
   );
+}
+
+export type PartialDownload = Download & {
+  /**
+   * Milliseconds since the last byte was written, the age `collectGarbage` goes by; `null`
+   * while a pull starts and has no file yet.
+   */
+  readonly ageMs: number | null;
+};
+
+export type PartialDownloadsOptions = {
+  /** Milliseconds since the epoch; default now. */
+  readonly now?: number;
+};
+
+/** What `listDownloads` finds, with the age of each download. Read-only. */
+export async function partialDownloads(
+  dir: string,
+  options: PartialDownloadsOptions = {},
+): Promise<readonly PartialDownload[]> {
+  const found = await listDownloads(dir);
+  const now = options.now ?? Date.now();
+  return inStore(`inspect the downloads in ${resolve(dir)}`, async () => {
+    const partials: PartialDownload[] = [];
+    for (const download of found) {
+      const stats = await statsOf(download.path);
+      // Finished or removed since it was listed.
+      if (stats === null && download.pid === null) continue;
+      const ageMs = stats === null ? null : Math.max(0, Math.round(now - stats.mtimeMs));
+      partials.push({ ...download, ageMs });
+    }
+    return partials;
+  });
 }

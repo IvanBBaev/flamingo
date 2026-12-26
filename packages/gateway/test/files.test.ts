@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createRunDir,
   DEFAULT_GATEWAY_CONFIG,
+  findToken,
   loadGatewayConfig,
   loadOrCreateToken,
   removeToken,
@@ -175,6 +176,54 @@ describe('token store', () => {
         security: fakeKeychain({ item: 'x' }).security,
       }),
     ).rejects.toMatchObject({ code: 'token-invalid' });
+  });
+});
+
+describe('findToken', () => {
+  const inKeychain = 'cd'.repeat(32);
+  const inFile = 'ab'.repeat(32);
+
+  it.each([
+    ['present', { item: inKeychain }],
+    ['missing', {}],
+    ['unusable', { code: 36 }],
+    ['unusable', { code: null }],
+  ] as const)('reports a Keychain item as %s (%o), and the file', async (keychain, options) => {
+    const dir = await temporaryDir();
+    const { state, security } = fakeKeychain(options);
+    const home = join(dir, '.memfit');
+    const filePath = join(home, 'gateway-token');
+    // Exact results: a token value in any field would fail.
+    expect(await findToken({ filePath, security })).toEqual({
+      keychain,
+      file: 'missing',
+      filePath,
+    });
+    expect(await readdir(dir)).toEqual([]);
+
+    await mkdir(home, { mode: 0o700 });
+    await writeFile(filePath, inFile, { mode: 0o600 });
+    expect(await findToken({ filePath, security })).toEqual({
+      keychain,
+      file: 'present',
+      filePath,
+    });
+    expect(await readdir(home)).toEqual(['gateway-token']);
+    expect(await readFile(filePath, 'utf8')).toBe(inFile);
+
+    // It asks for the item only, never for its secret (`-w`), and adds none.
+    const lookup = ['find-generic-password', '-a', 'memfit', '-s', 'memfit-gateway'];
+    expect(state.args).toEqual([...lookup, ...lookup]);
+    expect(state.item).toBe('item' in options ? options.item : undefined);
+  });
+
+  it('reports a path it cannot inspect', async () => {
+    const parent = join(await temporaryDir(), 'file');
+    await writeFile(parent, '');
+    const { security } = fakeKeychain();
+    await expect(
+      findToken({ filePath: join(parent, 'gateway-token'), security }),
+    ).rejects.toMatchObject({ code: 'token-store' });
   });
 });
 

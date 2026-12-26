@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -8,6 +9,7 @@ import {
   realpath,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,6 +22,7 @@ import {
   listDownloads,
   listModels,
   modelInfo,
+  partialDownloads,
   pullsInProgress,
   removeModel,
   verifyModels,
@@ -261,6 +264,65 @@ describe('digests of the store', { timeout: 60_000 }, () => {
         },
       ]);
       expect(await pullsInProgress(dir)).toEqual([running, starting]);
+    });
+
+    it('gives no ages for a missing directory and does not create it', async () => {
+      expect(await partialDownloads(dir)).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
+    });
+
+    it('gives the age of a running and of an abandoned download, and changes nothing', async () => {
+      const now = Date.UTC(2026, 11, 26);
+      const live = await put(partial('live--l.gguf'), 'half');
+      await put(`${live}.lock`, `${process.pid}\n`);
+      const abandoned = await put(partial('old--x.gguf'), 'ha');
+      await put(`${abandoned}.json`, sidecar('x.gguf', 100));
+      await put(`${abandoned}.lock`, `${DEAD_PID}\n`);
+      await put(`${partial('new--n.gguf')}.lock`, `${process.pid}\n`);
+      // The clock of the disk may be ahead: that is no negative age.
+      await utimes(live, new Date(now + 5_000), new Date(now + 5_000));
+      await utimes(abandoned, new Date(now - 90_000), new Date(now - 90_000));
+
+      const snapshot = async () =>
+        Promise.all(
+          (await readdir(dir, { recursive: true })).sort().map(async (name) => {
+            const path = join(dir, name);
+            const { mtimeMs, ino, mode } = await lstat(path);
+            const body = name.endsWith('.partial') ? null : await readFile(path, 'utf8');
+            return { name, mtimeMs, ino, mode, body };
+          }),
+        );
+      const before = await snapshot();
+      expect(await partialDownloads(dir, { now })).toEqual([
+        {
+          id: 'live',
+          file: 'l.gguf',
+          path: live,
+          bytes: 4,
+          sizeBytes: null,
+          pid: process.pid,
+          ageMs: 0,
+        },
+        {
+          id: 'new',
+          file: 'n.gguf',
+          path: partial('new--n.gguf'),
+          bytes: 0,
+          sizeBytes: null,
+          pid: process.pid,
+          ageMs: null,
+        },
+        {
+          id: 'old',
+          file: 'x.gguf',
+          path: abandoned,
+          bytes: 2,
+          sizeBytes: 100,
+          pid: null,
+          ageMs: 90_000,
+        },
+      ]);
+      expect(await snapshot()).toEqual(before);
     });
 
     it('finds none in a missing directory', async () => {
