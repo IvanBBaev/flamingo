@@ -462,12 +462,26 @@ type BenchLatency = {              // BenchRecord.latency
   interTokenMedianMs: number | null; sustainedDropPct: number | null;
   usableAnswerMedianMs: number;
 };
-type RequestEvidence = {};         // BenchRecord.requests: no field yet, unknown ones rejected
+type RequestEvidence = {           // BenchRecord.requests: over all measured requests
+  reasoningEvents?: { min: number; max: number };
+  firstAnswerMedianMs?: number | null;
+};
 ```
 
 - `BenchPrompt`: a sized workload names a nominal context; its `target` is that context minus
   `maxTokens` minus the template reserve. `tokensMin` and `tokensMax` are the smallest and
   largest prompt count the measured requests reported. `sustained` has no target.
+- A generated token is a streamed event with content (`delta.content`) or reasoning
+  (`delta.reasoning_content` or `delta.reasoning`). `ttftMs`, `interTokenMedianMs` and the
+  decode rate use both kinds, as `completion_tokens` counts both.
+- `RequestEvidence`: every field is optional; a record written before a field existed lacks it.
+  - `reasoningEvents`: the fewest and the most reasoning events in one measured request; both
+    are 0 for an engine that streams none.
+  - `firstAnswerMedianMs`: the median time from sending the request to its first content
+    event, over the requests that have one; null when the token budget of every request ended
+    during the reasoning. Without reasoning it is the median time to first token.
+- A measured request ends the workload with an error, and no record, when the engine reports
+  the prompt as cut (`truncated: true`) or when the answer has no generated token.
 
 ## 4. Canonical JSON and hashing
 

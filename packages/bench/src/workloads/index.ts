@@ -1,4 +1,4 @@
-import { latency, type Latency } from './statistics.ts';
+import { latency, median, type Latency } from './statistics.ts';
 export { PROFILES } from './statistics.ts';
 import { canonicalSha256, type RequestEvidence } from '@memfit/contracts';
 import { chatCompletion, defaultClock, type ChatResult, type Clock } from '../client/index.ts';
@@ -259,7 +259,10 @@ export function measure(spec: WorkloadSpec, result: ChatResult): number {
     case 'decode': {
       const times = result.tokenTimesMs;
       if (times.length !== result.completionTokens) {
-        throw new Error(`${spec.name}: content event count differs from completion token usage`);
+        // Reasoning and content events both count, as both do in the usage.
+        throw new Error(
+          `${spec.name}: event count ${times.length} differs from completion token usage ${result.completionTokens}`,
+        );
       }
       const first = times[0];
       const last = times[times.length - 1];
@@ -318,10 +321,14 @@ export type WorkloadRunOptions = {
   readonly size?: PromptSize;
 };
 
+export type AnswerEvidence = Pick<ChatResult, 'reasoningEvents' | 'firstAnswerMs'>;
+
 export type WorkloadRun = {
   readonly workloadMs: number;
   readonly latencies: Latency[];
   readonly requests: { ttftMs: number; loadMs: number | null; prefillMs: number | null }[];
+  /** What each measured request's stream showed; `requestEvidence` summarises it. */
+  readonly answers: readonly AnswerEvidence[];
   readonly spec: WorkloadSpec;
   readonly promptSha256: string;
   readonly results: Summary;
@@ -330,14 +337,26 @@ export type WorkloadRun = {
 };
 
 /**
- * The record's `requests` for the runs of one workload (one run per launch). Seam of P0-38:
- * nothing is collected yet, so no record carries the field.
+ * The record's `requests` for the runs of one workload (one run per launch), over all their
+ * measured requests; undefined without any.
  */
 export function requestEvidence(
-  _runs: readonly WorkloadRun[],
+  runs: readonly WorkloadRun[],
   _size: PromptSize | undefined,
 ): RequestEvidence | undefined {
-  return undefined;
+  const answers = runs.flatMap((run) => run.answers);
+  if (answers.length === 0) return undefined;
+  const reasoning = answers.map((answer) => answer.reasoningEvents);
+  const firstAnswers = answers.flatMap((answer) => answer.firstAnswerMs ?? []);
+  return {
+    reasoningEvents: { min: Math.min(...reasoning), max: Math.max(...reasoning) },
+    firstAnswerMedianMs: firstAnswers.length === 0 ? null : round3(median(firstAnswers)),
+  };
+}
+
+/** Rejects a measured request whose prompt the engine cut: it measured another prompt. */
+export function checkNotTruncated(spec: WorkloadSpec, result: ChatResult): void {
+  if (result.truncated) throw new Error(`${spec.name}: the engine truncated the prompt`);
 }
 
 /**
@@ -396,6 +415,7 @@ export async function runWorkload(
     );
   }
   const latencies: Latency[] = [];
+  const answers: AnswerEvidence[] = [];
   const requests: WorkloadRun['requests'] = [];
   const perRep: number[] = [];
   const counts: number[] = [];
@@ -405,6 +425,7 @@ export async function runWorkload(
       { prompt, maxTokens: spec.maxTokens },
       client,
     );
+    checkNotTruncated(spec, result);
     checkPromptBand(spec, options.size, result.promptTokens);
     if (result.promptTokens !== null) counts.push(result.promptTokens);
     requests.push({
@@ -412,6 +433,7 @@ export async function runWorkload(
       loadMs: result.loadMs ?? null,
       prefillMs: result.prefillMs ?? null,
     });
+    answers.push({ reasoningEvents: result.reasoningEvents, firstAnswerMs: result.firstAnswerMs });
     perRep.push(measure(spec, result));
     latencies.push(latency(result.ttftMs, result.totalMs, result.tokenTimesMs));
   }
@@ -420,6 +442,7 @@ export async function runWorkload(
     spec,
     latencies,
     requests,
+    answers,
     workloadMs: lastResponse - firstRequest,
     promptSha256: promptSha256(prompts),
     results: summarize(perRep, spec.unit),

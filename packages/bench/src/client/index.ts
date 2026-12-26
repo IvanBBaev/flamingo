@@ -31,11 +31,25 @@ export type TokenLogprob = {
 export type ChatResult = {
   readonly loadMs?: number | null;
   readonly prefillMs?: number | null;
-  /** Time to the first content event; for a non-streamed request, the full response time. */
+  /**
+   * Time to the first generated-token event, reasoning or content; for a non-streamed
+   * request, the full response time.
+   */
   readonly ttftMs: number;
   readonly totalMs: number;
-  /** Arrival time of every content event, relative to the request start. */
+  /**
+   * Time to the first content event, or null if the answer has no content (the token budget
+   * ended during the reasoning). For a non-streamed request, the full response time.
+   */
+  readonly firstAnswerMs: number | null;
+  /**
+   * Arrival time of every generated-token event, reasoning and content, relative to the
+   * request start.
+   */
   readonly tokenTimesMs: readonly number[];
+  /** Streamed events that carried reasoning; 0 for a non-streamed request. */
+  readonly reasoningEvents: number;
+  /** Content only; reasoning is timed and counted, never kept. */
   readonly text: string;
   /**
    * Content of every content event, in order: one entry per streamed token for engines that
@@ -44,8 +58,10 @@ export type ChatResult = {
   readonly pieces?: readonly string[];
   /** Prompt tokens as the engine reports them in `usage`, or null without usage. */
   readonly promptTokens: number | null;
-  /** Reported by the engine. Content events may contain multiple tokens. */
+  /** Reported by the engine, reasoning included. An event may contain multiple tokens. */
   readonly completionTokens: number | null;
+  /** The engine reported that it cut the prompt (`truncated: true`). */
+  readonly truncated: boolean;
   readonly finishReason: string | null;
   readonly logprobs: readonly TokenLogprob[] | null;
 };
@@ -144,6 +160,9 @@ type Mutable = {
   text: string;
   pieces: string[];
   tokenTimesMs: number[];
+  firstAnswerMs: number | null;
+  reasoningEvents: number;
+  truncated: boolean;
   promptTokens: number | null;
   completionTokens: number | null;
   finishReason: string | null;
@@ -159,6 +178,9 @@ async function readStream(
     text: '',
     pieces: [],
     tokenTimesMs: [],
+    firstAnswerMs: null,
+    reasoningEvents: 0,
+    truncated: false,
     promptTokens: null,
     completionTokens: null,
     finishReason: null,
@@ -190,21 +212,27 @@ async function readStream(
     throw new Error(`chat completion: invalid finish reason: ${state.finishReason ?? 'missing'}`);
   }
   const first = state.tokenTimesMs[0];
-  if (first === undefined) throw new Error('chat completion: no streamed content');
+  if (first === undefined) throw new Error('chat completion: the answer has no generated token');
   return {
     ttftMs: first,
     loadMs: state.loadMs ?? null,
     prefillMs: state.prefillMs ?? null,
     totalMs,
+    firstAnswerMs: state.firstAnswerMs,
     tokenTimesMs: state.tokenTimesMs,
+    reasoningEvents: state.reasoningEvents,
     text: state.text,
     pieces: state.pieces,
     promptTokens: state.promptTokens,
     completionTokens: state.completionTokens,
+    truncated: state.truncated,
     finishReason: state.finishReason,
     logprobs: state.logprobs,
   };
 }
+
+/** Where engines put streamed reasoning; one that sends both sends the same text twice. */
+const REASONING_KEYS = ['reasoning_content', 'reasoning'] as const;
 
 /** Handles one SSE event; returns true on `[DONE]`. */
 function handleEvent(event: string, state: Mutable, now: Clock, t0: number): boolean {
@@ -224,16 +252,27 @@ function handleEvent(event: string, state: Mutable, now: Clock, t0: number): boo
   if (typeof prompt === 'number' && Number.isFinite(prompt) && prompt >= 0)
     state.prefillMs = prompt;
   readUsage(json, state);
+  if (asObject(json)?.['truncated'] === true) state.truncated = true;
   const choice = firstChoice(json);
   if (choice === undefined) return false;
   if (state.finishReason !== null) throw new Error('chat completion: choice after finish');
   const delta = asObject(choice['delta']);
   const content = delta?.['content'];
-  if (typeof content === 'string' && content !== '') {
-    // One clock reading per content event, so a step clock in tests is deterministic.
-    state.tokenTimesMs.push(now() - t0);
-    state.text += content;
-    state.pieces.push(content);
+  const hasContent = typeof content === 'string' && content !== '';
+  const hasReasoning = REASONING_KEYS.some((key) => {
+    const reasoning = delta?.[key];
+    return typeof reasoning === 'string' && reasoning !== '';
+  });
+  if (hasContent || hasReasoning) {
+    // One clock reading per event, so a step clock in tests is deterministic.
+    const at = now() - t0;
+    state.tokenTimesMs.push(at);
+    if (hasReasoning) state.reasoningEvents += 1;
+    if (hasContent) {
+      state.firstAnswerMs ??= at;
+      state.text += content;
+      state.pieces.push(content);
+    }
   }
   appendLogprobs(choice['logprobs'], state);
   if (typeof choice['finish_reason'] === 'string') state.finishReason = choice['finish_reason'];
@@ -245,12 +284,16 @@ function plainResult(json: unknown, totalMs: number): ChatResult {
     text: '',
     pieces: [],
     tokenTimesMs: [],
+    firstAnswerMs: null,
+    reasoningEvents: 0,
+    truncated: false,
     promptTokens: null,
     completionTokens: null,
     finishReason: null,
     logprobs: null,
   };
   readUsage(json, state);
+  if (asObject(json)?.['truncated'] === true) state.truncated = true;
   const choice = firstChoice(json);
   const message = asObject(choice?.['message']);
   const content = message?.['content'];
@@ -260,10 +303,13 @@ function plainResult(json: unknown, totalMs: number): ChatResult {
   return {
     ttftMs: totalMs,
     totalMs,
+    firstAnswerMs: state.text === '' ? null : totalMs,
     tokenTimesMs: [],
+    reasoningEvents: 0,
     text: state.text,
     promptTokens: state.promptTokens,
     completionTokens: state.completionTokens,
+    truncated: state.truncated,
     finishReason: state.finishReason,
     logprobs: state.logprobs,
   };

@@ -47,6 +47,16 @@ export const benchLatencySchema = z.strictObject({
 });
 export type BenchLatency = z.infer<typeof benchLatencySchema>;
 
-/** Evidence per measured request; the record's `requests`. Empty until lane A adds fields. */
-export const requestEvidenceSchema = z.strictObject({});
+/**
+ * Evidence from the measured requests; the record's `requests`. Every field is optional, so
+ * records written before it existed still validate.
+ */
+export const requestEvidenceSchema = z.strictObject({
+  /** Fewest and most streamed reasoning events in one request (P0-40). */
+  reasoningEvents: z
+    .strictObject({ min: z.int().nonnegative(), max: z.int().nonnegative() })
+    .optional(),
+  /** Median time to the first content event; null when no request reached its answer. */
+  firstAnswerMedianMs: nonNegative.nullable().optional(),
+});
 export type RequestEvidence = z.infer<typeof requestEvidenceSchema>;

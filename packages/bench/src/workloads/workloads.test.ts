@@ -17,10 +17,13 @@ function result(partial: Partial<ChatResult>): ChatResult {
   return {
     ttftMs: 100,
     totalMs: 200,
+    firstAnswerMs: 100,
     tokenTimesMs: [],
+    reasoningEvents: 0,
     text: '',
     promptTokens: null,
     completionTokens: 1,
+    truncated: false,
     finishReason: 'length',
     logprobs: null,
     ...partial,
@@ -49,7 +52,7 @@ describe('workloads', () => {
     ]);
   });
 
-  it('collects no request evidence yet', () => {
+  it('collects no request evidence without a measured request', () => {
     expect(requestEvidence([], undefined)).toBeUndefined();
   });
 
