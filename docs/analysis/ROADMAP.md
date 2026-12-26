@@ -1476,7 +1476,7 @@ lose a result: take them first.
 | P0-55 | Report content | F | open | P0-54 |
 | P0-56 | Thresholds from a file, and the 4K prefill line | F | open | P0-55, P0-43 |
 | P0-57 | Compare across engines and quantisations; rows that did not fit | F | open | P0-56, P0-47, P0-58 |
-| P0-58 | A record when the engine dies under the cap † | G | open | P0-38, P0-39 |
+| P0-58 | A record when the engine dies under the cap † | G | done | P0-38, P0-39 |
 | P0-59 | Matrix order, wall cap and crash journal † | G | open | P0-58 |
 | P0-60 | Run guards | G | open | P0-59, P0-46, P0-50, P0-52 |
 | P0-61 | Model facts and the served model in the record | G | open | P0-60 |
