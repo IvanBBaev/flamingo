@@ -20,9 +20,12 @@ export function fakeTools(options: {
   readonly answer: (file: string, args: readonly string[]) => RunResult;
   readonly executable?: (path: string) => boolean;
   readonly footprintJson?: string | null;
+  /** Output of the purgeable reader; without it, one sample with `0B` for every process. */
+  readonly topPurgeable?: (pids: readonly number[]) => RunResult;
 }) {
   let clock = options.startMs;
   const calls: Call[] = [];
+  const purgeableStarts: { pids: number[]; intervalMs: number }[] = [];
   const run: RunCommand = (file, args) => {
     calls.push({ file, args });
     return Promise.resolve(options.answer(file, args));
@@ -51,8 +54,15 @@ export function fakeTools(options: {
           ),
       });
     },
+    startTop: (_path, pids, intervalMs) => {
+      purgeableStarts.push({ pids: [...pids], intervalMs });
+      const table = `PID PURG\n${pids.map((pid) => `${pid} 0B\n`).join('')}`;
+      return Promise.resolve({
+        stop: () => Promise.resolve(options.topPurgeable?.(pids) ?? ok(table)),
+      });
+    },
   };
-  return { tools, calls };
+  return { tools, calls, purgeableStarts };
 }
 
 /** Answers the system polls from the recorded fixtures. */

@@ -1,4 +1,4 @@
-import type { MemorySample } from '@memfit/contracts';
+import type { MemorySample, PagingCounters } from '@memfit/contracts';
 
 export type Pressure = MemorySample['pressure'];
 
@@ -33,15 +33,44 @@ export type VmStat = {
   readonly pageSize: number;
   /** Physical memory held by the compressor ("Pages occupied by compressor" × page size). */
   readonly compressedBytes: number;
+  /** "Pages free" × page size: without speculative, inactive and purgeable pages. */
+  readonly freeBytes: number | null;
+  /** "Pages purgeable" × page size. */
+  readonly purgeableBytes: number | null;
+  /** Counters since boot; `null` when one of the four lines is missing. */
+  readonly counters: PagingCounters | null;
 };
 
-/** Parses `vm_stat`; `null` when the page size or the compressor line is missing. */
+/**
+ * Parses `vm_stat`; `null` when the page size or the compressor line is missing. Any other line
+ * that is missing leaves only its own value `null`.
+ */
 export function parseVmStat(text: string): VmStat | null {
   const pageSize = /page size of (\d+) bytes/.exec(text);
-  const occupied = /Pages occupied by compressor:\s*(\d+)/.exec(text);
+  const occupied = vmStatCount(text, 'Pages occupied by compressor');
   if (pageSize === null || occupied === null) return null;
   const size = Number(pageSize[1]);
-  return { pageSize: size, compressedBytes: Number(occupied[1]) * size };
+  const free = vmStatCount(text, 'Pages free');
+  const purgeable = vmStatCount(text, 'Pages purgeable');
+  const pageIns = vmStatCount(text, 'Pageins');
+  const pageOuts = vmStatCount(text, 'Pageouts');
+  const swapIns = vmStatCount(text, 'Swapins');
+  const swapOuts = vmStatCount(text, 'Swapouts');
+  return {
+    pageSize: size,
+    compressedBytes: occupied * size,
+    freeBytes: free === null ? null : free * size,
+    purgeableBytes: purgeable === null ? null : purgeable * size,
+    counters:
+      pageIns === null || pageOuts === null || swapIns === null || swapOuts === null
+        ? null
+        : { pageIns, pageOuts, swapIns, swapOuts },
+  };
+}
+
+function vmStatCount(text: string, name: string): number | null {
+  const match = new RegExp(`^${name}:\\s*(\\d+)`, 'm').exec(text);
+  return match === null ? null : Number(match[1]);
 }
 
 /**

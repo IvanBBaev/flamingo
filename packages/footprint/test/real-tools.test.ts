@@ -66,4 +66,21 @@ describe.skipIf(!real)('AC3: real tools (MEMFIT_REAL_TOOLS=1)', () => {
       child.kill('SIGKILL');
     }
   }, 30_000);
+
+  it('P0-49: top gives the purgeable memory of a process without root', async () => {
+    const child = spawn('/bin/sleep', ['120'], { stdio: 'ignore' });
+    try {
+      // Starting `top` takes many seconds on a busy Mac.
+      const series = await sampleFootprint(child.pid ?? 0, { intervalMs: 500, durationMs: 45_000 });
+      console.log(
+        `P0-49: paging=${JSON.stringify(series.paging)} minFree=${series.minFreeBytes} ` +
+          `purgeable=${series.treePurgeablePeakBytes} notes=${JSON.stringify(series.notes)}`,
+      );
+      expect(series.paging).toBeDefined();
+      expect(series.minFreeBytes).toBeGreaterThan(0);
+      expect(series.treePurgeablePeakBytes).toBe(0);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  }, 90_000);
 });

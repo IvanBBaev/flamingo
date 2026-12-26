@@ -166,6 +166,40 @@ describe('mergeSeries', () => {
     expect(merged.notes).toEqual([...many('a'), ...many('b')].slice(0, 20));
   });
 
+  it('P0-49: adds the paging, keeps the lowest free and the largest purgeable memory', () => {
+    const paging = { pageIns: 1, pageOuts: 2, swapIns: 3, swapOuts: 4 };
+    const first = launch({ paging, minFreeBytes: 50, treePurgeablePeakBytes: 7 });
+    const merged = mergeSeries([
+      first,
+      launch({
+        paging: { pageIns: 10, pageOuts: 20, swapIns: 30, swapOuts: 40 },
+        minFreeBytes: 40,
+        treePurgeablePeakBytes: 9,
+      }),
+      launch({ paging, minFreeBytes: 60, treePurgeablePeakBytes: 0 }),
+    ]);
+    expect(merged.paging).toEqual({ pageIns: 12, pageOuts: 24, swapIns: 36, swapOuts: 48 });
+    expect(merged.minFreeBytes).toBe(40);
+    expect(merged.treePurgeablePeakBytes).toBe(9);
+    expect(merged.peakCp6Bytes).toBe(100);
+    expect(first.series.paging).toEqual(paging);
+    expect(memorySeriesSchema.parse(merged)).toEqual(merged);
+  });
+
+  it('P0-49: has none of the three when one launch has none, whichever it is', () => {
+    const paging = { pageIns: 1, pageOuts: 2, swapIns: 3, swapOuts: 4 };
+    const full = launch({ paging, minFreeBytes: 50, treePurgeablePeakBytes: 7 });
+    for (const launches of [
+      [full, launch()],
+      [launch(), full],
+    ]) {
+      const merged = mergeSeries(launches);
+      expect(merged).not.toHaveProperty('paging');
+      expect(merged).not.toHaveProperty('minFreeBytes');
+      expect(merged).not.toHaveProperty('treePurgeablePeakBytes');
+    }
+  });
+
   it('refuses an empty list', () => {
     expect(() => mergeSeries([])).toThrow('at least one launch');
   });

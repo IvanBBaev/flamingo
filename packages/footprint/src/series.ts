@@ -1,4 +1,9 @@
-import { MEMORY_NOTES_MAX, type MemorySample, type MemorySeries } from '@memfit/contracts';
+import {
+  MEMORY_NOTES_MAX,
+  type MemorySample,
+  type MemorySeries,
+  type PagingCounters,
+} from '@memfit/contracts';
 
 /** System-wide values read at one poll (unknown readings stay null). */
 export type SystemTick = {
@@ -8,6 +13,8 @@ export type SystemTick = {
   readonly compressedBytes: number | null;
   readonly pressure: MemorySample['pressure'];
   readonly modelResidentBytes: number | null;
+  /** Purgeable memory of the whole system. */
+  readonly purgeableBytes?: number | null;
 };
 
 /** The engine tree's footprint at one instant. */
@@ -43,6 +50,7 @@ export function joinSamples(
       swapUsedBytes: tick.swapUsedBytes,
       compressedBytes: tick.compressedBytes,
       pressure: tick.pressure,
+      ...(tick.purgeableBytes == null ? {} : { systemPurgeableBytes: tick.purgeableBytes }),
     });
   }
   return samples;
@@ -77,6 +85,54 @@ export function kernelPeakBytes(peaks: ReadonlyMap<number, number | null>): numb
     sum += peak;
   }
   return sum;
+}
+
+/**
+ * What the system paged between the first and the last of `readings` (counters since boot, in
+ * time order). The counters only grow, so a reading that failed in between loses nothing.
+ * `null` with fewer than two readings, and `'backwards'` when a counter fell: then the
+ * readings do not belong together and no difference between them can be trusted.
+ */
+export function pagingDelta(
+  readings: readonly PagingCounters[],
+): PagingCounters | 'backwards' | null {
+  const first = readings[0];
+  const last = readings.at(-1);
+  if (first === undefined || last === undefined || readings.length < 2) return null;
+  let previous = first;
+  for (const next of readings) {
+    if (
+      next.pageIns < previous.pageIns ||
+      next.pageOuts < previous.pageOuts ||
+      next.swapIns < previous.swapIns ||
+      next.swapOuts < previous.swapOuts
+    )
+      return 'backwards';
+    previous = next;
+  }
+  return {
+    pageIns: last.pageIns - first.pageIns,
+    pageOuts: last.pageOuts - first.pageOuts,
+    swapIns: last.swapIns - first.swapIns,
+    swapOuts: last.swapOuts - first.swapOuts,
+  };
+}
+
+/**
+ * Largest sum over `pids` in one reading. A reading without one of them is left out, because
+ * its sum would be too low; `null` when no reading is left.
+ */
+export function treePurgeableBytes(
+  readings: readonly ReadonlyMap<number, number>[],
+  pids: readonly number[],
+): number | null {
+  let largest: number | null = null;
+  for (const reading of readings) {
+    if (!pids.every((pid) => reading.has(pid))) continue;
+    const sum = pids.reduce((total, pid) => total + (reading.get(pid) ?? 0), 0);
+    largest = Math.max(largest ?? 0, sum);
+  }
+  return largest;
 }
 
 /** The first `MEMORY_NOTES_MAX` different notes. */

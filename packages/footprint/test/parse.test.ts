@@ -6,6 +6,7 @@ import {
   parsePsRss,
   parseSwapUsage,
   parseTopMem,
+  parseTopPurgeable,
   parseVmStat,
   parseVmtouch,
   processTree,
@@ -127,6 +128,29 @@ describe('parseTopMem', () => {
   });
 });
 
+describe('P0-49: parseTopPurgeable', () => {
+  const header = 'Processes: 951 total\n2026/12/26 10:00:00\n\n';
+
+  it('keeps every sample of a running top apart', () => {
+    const text = `${header}PID    PURG\n12     0B\n13     16K+\n${header}PID    PURG\n12     3M\n`;
+    expect(parseTopPurgeable(text).map((table) => [...table])).toEqual([
+      [
+        [12, 0],
+        [13, 16 * 1024],
+      ],
+      [[12, 3 * 1024 ** 2]],
+    ]);
+  });
+
+  it('drops a last line that top did not finish, and reads no other column', () => {
+    expect(parseTopPurgeable('PID PURG\n12 3M\n13 20').map((table) => [...table])).toEqual([
+      [[12, 3 * 1024 ** 2]],
+    ]);
+    expect(parseTopPurgeable(fixture('top-3proc.txt'))).toEqual([]);
+    expect(parseTopPurgeable('')).toEqual([]);
+  });
+});
+
 describe('system parsers', () => {
   const sysctl = fixture('sysctl-swap-pressure.txt');
 
@@ -148,8 +172,23 @@ describe('system parsers', () => {
     expect(parseVmStat(fixture('vm_stat.txt'))).toEqual({
       pageSize: 16384,
       compressedBytes: 749829 * 16384,
+      freeBytes: 10661 * 16384,
+      purgeableBytes: 16 * 16384,
+      counters: { pageIns: 57785675, pageOuts: 41477, swapIns: 2146143, swapOuts: 2922514 },
     });
     expect(parseVmStat('Pages free: 1.')).toBeNull();
+  });
+
+  it('P0-49: a missing line costs only its own value', () => {
+    const text = fixture('vm_stat.txt');
+    const without = (line: string) => parseVmStat(text.replace(`\n${line}`, '\nRenamed'));
+    expect(without('Pages free')).toMatchObject({ freeBytes: null, purgeableBytes: 16 * 16384 });
+    expect(without('Pages purgeable')).toMatchObject({ purgeableBytes: null });
+    for (const line of ['Pageins', 'Pageouts', 'Swapins', 'Swapouts']) {
+      const vm = without(line);
+      expect(vm?.counters, line).toBeNull();
+      expect(vm?.compressedBytes, line).toBe(749829 * 16384);
+    }
   });
 
   it('reads resident pages from vmtouch (synthetic fixture)', () => {

@@ -62,6 +62,7 @@ type MemorySample = {
   swapUsedBytes: number | null;
   compressedBytes: number | null;
   pressure: "normal" | "warn" | "critical" | null;
+  systemPurgeableBytes?: number;     // purgeable memory of the whole system; absent if not read
 };
 type MemorySeries = {
   source: "footprint" | "top" | "rss-proxy";
@@ -71,6 +72,11 @@ type MemorySeries = {
   peakCp6Bytes: number;              // max over samples of footprint + modelResident
   sampledPeakBytes?: number;         // max over samples of footprintBytes; absent without a sample
   kernelPeakBytes?: number;          // sum of each process's lifetime peak, from the kernel
+  paging?: {                         // whole machine, over the run, in pages
+    pageIns: number; pageOuts: number; swapIns: number; swapOuts: number;
+  };
+  minFreeBytes?: number;             // lowest free memory of the machine seen
+  treePurgeablePeakBytes?: number;   // largest purgeable memory of the process tree, from top
   notes?: string[];                  // warnings of the sampler, at most 20; absent without one
   treeChanges?: number;              // changes of the process tree seen while polling
   startupCovered?: boolean;          // a sample before readiness on every launch
@@ -107,6 +113,24 @@ only the first. Both leave out the model's resident pages, and neither changes `
   read it is in neither value.
 - When a record joins several launches, each peak is the largest of the launches, and absent
   when one launch has none. `notes` keeps the first 20 different texts of all launches.
+
+`systemPurgeableBytes`, `paging`, `minFreeBytes` and `treePurgeablePeakBytes` are evidence of
+memory that `peakCp6Bytes` does not show: a purgeable cache is in neither half of the peak, and
+the swap in use can stay level while pages go out and come back. They change neither the peak
+nor the validity of the run (ADR 0002). None of them is ever `null`.
+
+- `paging` is the difference between the first and the last `vm_stat` reading of a launch.
+  Every program on the machine counts, so a number above 0 does not say that the engine
+  paged. A reading that failed in between loses nothing. `paging` is absent with fewer than
+  two readings, and when a counter went backwards, which `notes` then says.
+- `minFreeBytes` is "Pages free" of `vm_stat`. It leaves out speculative, inactive and
+  purgeable pages, so it is low on a healthy Mac too.
+- `treePurgeablePeakBytes` comes from one `top` that runs next to the sampler and reads at
+  most once a second, so a shorter peak can be missed. `top` rounds to its unit. A reading
+  that lacks a process of the tree is left out; without any complete one the field is absent
+  and `notes` says why.
+- When a record joins several launches, `paging` is the sum, `minFreeBytes` the lowest and
+  `treePurgeablePeakBytes` the largest value; each is absent when one launch has none.
 
 ### 3.2 `Recipe`
 

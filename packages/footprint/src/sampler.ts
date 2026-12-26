@@ -3,21 +3,31 @@ import { access } from 'node:fs/promises';
 import type { MemorySeries } from '@memfit/contracts';
 import { parseFootprintJson, treeFootprint } from './parse/footprint-json.ts';
 import { parsePsPairs, parsePsRss, processTree } from './parse/ps.ts';
-import { parsePressureLevel, parseSwapUsage, parseVmStat, parseVmtouch } from './parse/system.ts';
-import { parseTopMem } from './parse/top.ts';
+import {
+  parsePressureLevel,
+  parseSwapUsage,
+  parseVmStat,
+  parseVmtouch,
+  type VmStat,
+} from './parse/system.ts';
+import { parseTopMem, parseTopPurgeable } from './parse/top.ts';
 import {
   runCommand,
   startFootprint,
+  startTop,
   type RunCommand,
   type RunResult,
   type StartFootprint,
+  type StartTop,
 } from './run.ts';
 import {
   buildSeries,
   joinSamples,
   kernelPeakBytes,
   limitNotes,
+  pagingDelta,
   residencyRate,
+  treePurgeableBytes,
   type FootprintPoint,
   type SystemTick,
 } from './series.ts';
@@ -42,10 +52,14 @@ export const TOOL_PATHS = {
  */
 export const FOOTPRINT_INTERVAL_FACTOR = 0.95;
 
+/** Shortest time between two readings of the tree's purgeable memory. */
+export const PURGEABLE_INTERVAL_MS = 1000;
+
 /** Everything the sampler touches outside its own memory; tests inject fakes. */
 export type SamplerTools = {
   readonly run: RunCommand;
   readonly startFootprint: StartFootprint;
+  readonly startTop: StartTop;
   /** True when `path` exists and is executable. */
   readonly canExecute: (path: string) => Promise<boolean>;
   /** True while `pid` exists. */
@@ -77,6 +91,7 @@ export type SampleOptions = {
 export const defaultTools: SamplerTools = {
   run: runCommand,
   startFootprint,
+  startTop,
   canExecute: async (path) => {
     try {
       await access(path, constants.X_OK);
@@ -119,7 +134,10 @@ type PollSource = 'top' | 'rss-proxy';
  * - Model residency: `vmtouch -f <modelFile>`, which follows links; without the tool or
  *   without a model file, `unknown`.
  * - Swap (`sysctl vm.swapusage`), compressor (`vm_stat`) and pressure
- *   (`sysctl kern.memorystatus_vm_pressure_level`) are polled every `intervalMs`.
+ *   (`sysctl kern.memorystatus_vm_pressure_level`) are polled every `intervalMs`. The same
+ *   `vm_stat` output gives the paging counters, the free and the purgeable memory.
+ * - Purgeable memory of the tree: one `top` next to the recorder, which samples on its own at
+ *   most once a second. No poll waits for it.
  *
  * Never throws for a missing or failing tool; the series' `source` / `residency` say which
  * tools produced it, and `notes` and `onWarning` get the reason.
@@ -147,6 +165,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
   let recorder = footprintAvailable
     ? await tools.startFootprint(TOOL_PATHS.footprint, pids, intervalMs * FOOTPRINT_INTERVAL_FACTOR)
     : null;
+  let purgeableReader = await tools.startTop(TOOL_PATHS.top, pids, PURGEABLE_INTERVAL_MS);
   let pollSource: PollSource = 'top';
 
   const vmtouch = options.modelFile === undefined ? null : await findVmtouch(tools);
@@ -160,6 +179,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
   let missingIntervals = 0;
   const ticks: SystemTick[] = [];
   const polled: FootprintPoint[] = [];
+  const vmReadings: VmStat[] = [];
   let residencyOk = vmtouch !== null;
 
   const shouldStop = () =>
@@ -203,6 +223,16 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     );
     recorder = null;
   };
+  const purgeable: Promise<{ readonly bytes: number | null; readonly detail: string }>[] = [];
+  const finishPurgeable = () => {
+    const members = pids;
+    purgeable.push(
+      purgeableReader.stop().then(({ stdout, detail }) => ({
+        bytes: treePurgeableBytes(parseTopPurgeable(stdout), members),
+        detail,
+      })),
+    );
+  };
   try {
     for (;;) {
       const tickStart = tools.now();
@@ -211,6 +241,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
         if (current.length !== pids.length || current.some((member) => !pids.includes(member))) {
           treeChanges++;
           finishSegment();
+          finishPurgeable();
           pids = current;
           if (footprintAvailable)
             recorder = await tools.startFootprint(
@@ -218,6 +249,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
               pids,
               intervalMs * FOOTPRINT_INTERVAL_FACTOR,
             );
+          purgeableReader = await tools.startTop(TOOL_PATHS.top, pids, PURGEABLE_INTERVAL_MS);
         }
       }
       const currentSource: PollSource = pollSource;
@@ -239,6 +271,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
           : Promise.resolve<PollPoint | null>(null),
       ]);
       const vm = vmStat.status === 'ok' ? parseVmStat(vmStat.stdout) : null;
+      if (vm !== null) vmReadings.push(vm);
       if (options.minimumWiredBytes !== undefined) {
         const wired = /Pages wired down:\s*(\d+)/.exec(vmStat.stdout);
         if (!vm || !wired || Number(wired[1]) * vm.pageSize < options.minimumWiredBytes)
@@ -267,6 +300,7 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
         compressedBytes: vm?.compressedBytes ?? null,
         pressure: level,
         modelResidentBytes,
+        purgeableBytes: vm?.purgeableBytes ?? null,
       });
       if (point !== null) {
         pollSource = point.source;
@@ -279,10 +313,24 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
     }
   } finally {
     finishSegment();
+    finishPurgeable();
     for (const segment of await Promise.all(segments)) {
       for (const point of segment) polled.push(point);
     }
   }
+  const purgeableReadings = await Promise.all(purgeable);
+  const treePurgeable = purgeableReadings.reduce<number | null>(
+    (max, { bytes }) => (bytes === null ? max : Math.max(max ?? 0, bytes)),
+    null,
+  );
+  if (treePurgeable === null) {
+    const detail = purgeableReadings.find((reading) => reading.detail !== '')?.detail;
+    warn(`top gave no purgeable memory of the process tree (${detail ?? 'no complete reading'})`);
+  }
+  const paging = pagingDelta(vmReadings.flatMap(({ counters }) => counters ?? []));
+  if (paging === 'backwards') warn('a vm_stat counter went backwards; paging is unknown');
+  const free = vmReadings.flatMap(({ freeBytes }) => freeBytes ?? []);
+  const minFree = free.reduce<number | null>((min, b) => Math.min(min ?? b, b), null);
   const residency = residencyOk ? 'vmtouch' : 'unknown';
   const series = buildSeries(
     footprintAvailable ? 'footprint' : pollSource,
@@ -310,6 +358,9 @@ export async function sampleFootprint(pid: number, options: SampleOptions): Prom
   return {
     ...series,
     ...(kernelPeak === null ? {} : { kernelPeakBytes: kernelPeak }),
+    ...(paging === null || paging === 'backwards' ? {} : { paging }),
+    ...(minFree === null ? {} : { minFreeBytes: minFree }),
+    ...(treePurgeable === null ? {} : { treePurgeablePeakBytes: treePurgeable }),
     ...(notes.length === 0 ? {} : { notes }),
     treeChanges,
     quality: {

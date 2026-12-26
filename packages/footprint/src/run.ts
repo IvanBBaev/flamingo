@@ -60,7 +60,60 @@ export type StartFootprint = (
   intervalMs: number,
 ) => Promise<FootprintRecorder>;
 
+/** Starts the long-running `top` that reads the purgeable memory of `pids`. */
+export type StartTop = (
+  path: string,
+  pids: readonly number[],
+  intervalMs: number,
+) => Promise<FootprintRecorder>;
+
 const STOP_GRACE_MS = 5_000;
+
+/**
+ * Starts `path` and returns a function that ends it with `signal` and waits for the exit.
+ * Its standard output is kept only when `output` is `'pipe'`.
+ */
+function startTool(
+  path: string,
+  args: readonly string[],
+  signal: NodeJS.Signals,
+  output: 'pipe' | 'ignore',
+) {
+  let spawnError: NodeJS.ErrnoException | null = null;
+  let stdout = '';
+  let stderr = '';
+  const child = spawn(path, args, { stdio: ['ignore', output, 'pipe'] });
+  child.stdout?.setEncoding('utf8');
+  child.stdout?.on('data', (chunk: string) => {
+    stdout += chunk;
+  });
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', (chunk: string) => {
+    if (stderr.length < 64 * 1024) stderr += chunk;
+  });
+  const exited = new Promise<void>((resolve) => {
+    child.once('error', (error: NodeJS.ErrnoException) => {
+      spawnError = error;
+      resolve();
+    });
+    child.once('close', () => resolve());
+  });
+  return async () => {
+    if (child.exitCode === null && child.signalCode === null && spawnError === null) {
+      child.kill(signal);
+    }
+    const timer = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
+    await exited;
+    clearTimeout(timer);
+    const error = spawnError as NodeJS.ErrnoException | null;
+    let failure: RunResult | null = null;
+    if (error !== null) {
+      const status = error.code === 'ENOENT' || error.code === 'EACCES' ? 'missing' : 'failed';
+      failure = { status, stdout: '', detail: `${path}: ${error.message}` };
+    }
+    return { failure, stdout, lastError: stderr.trim().split('\n').at(-1) ?? '' };
+  };
+}
 
 /**
  * The real recorder: `footprint --sample <s> --noCategories -j <tmp file> <pids…>`. `footprint`
@@ -83,46 +136,46 @@ export const startFootprint: StartFootprint = async (path, pids, intervalMs) => 
     out,
     ...pids.map(String),
   ];
-  let spawnError: NodeJS.ErrnoException | null = null;
-  let stderr = '';
-  const child = spawn(path, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk: string) => {
-    if (stderr.length < 64 * 1024) stderr += chunk;
-  });
-  const exited = new Promise<void>((resolve) => {
-    child.once('error', (error: NodeJS.ErrnoException) => {
-      spawnError = error;
-      resolve();
-    });
-    child.once('close', () => resolve());
-  });
-
-  const cleanup = () => rm(dir, { recursive: true, force: true }).catch(() => undefined);
-
+  const end = startTool(path, args, 'SIGINT', 'ignore');
   return {
     async stop() {
-      if (child.exitCode === null && child.signalCode === null && spawnError === null) {
-        child.kill('SIGINT');
-      }
-      const timer = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
-      await exited;
-      clearTimeout(timer);
-      const error = spawnError as NodeJS.ErrnoException | null;
-      if (error !== null) {
-        await cleanup();
-        const status = error.code === 'ENOENT' || error.code === 'EACCES' ? 'missing' : 'failed';
-        return { status, stdout: '', detail: `${path}: ${error.message}` };
-      }
+      const { failure, lastError } = await end();
       try {
+        if (failure !== null) return failure;
         return { status: 'ok', stdout: await readFile(out, 'utf8'), detail: '' };
       } catch {
-        return failed(`${path}: no JSON output (${stderr.trim().split('\n').at(-1) ?? ''})`);
+        return failed(`${path}: no JSON output (${lastError})`);
       } finally {
-        await cleanup();
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
       }
     },
   };
+};
+
+/**
+ * The real reader: one `top -l 0` for the whole run. Starting `top` costs about ten times as
+ * much processor time as one more sample of a running one. It writes each sample when it is
+ * taken, so SIGTERM, which ends it at once, loses at most the sample in progress.
+ */
+export const startTop: StartTop = (path, pids, intervalMs) => {
+  const args = [
+    '-l',
+    '0',
+    '-s',
+    String(Math.max(1, Math.ceil(intervalMs / 1000))),
+    '-stats',
+    'pid,purg',
+    ...pids.flatMap((pid) => ['-pid', String(pid)]),
+  ];
+  const end = startTool(path, args, 'SIGTERM', 'pipe');
+  return Promise.resolve({
+    async stop() {
+      const { failure, stdout, lastError } = await end();
+      if (failure !== null) return failure;
+      if (stdout === '') return failed(`${path}: no output (${lastError})`);
+      return { status: 'ok', stdout, detail: '' };
+    },
+  });
 };
 
 function failed(detail: string): RunResult {

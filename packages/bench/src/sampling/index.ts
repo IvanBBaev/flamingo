@@ -49,6 +49,6 @@ export function seriesSampler(series: MemorySeries | ((pid: number) => MemorySer
 
 /**
  * The real CP6 sampler from `@memfit/footprint` (`/usr/bin/footprint`, `sysctl`, `vm_stat`,
- * `vmtouch`); it never throws for a missing tool. The runner's default.
+ * `vmtouch`, `top`); it never throws for a missing tool. The runner's default.
  */
 export const footprintSampler: Sampler = (pid, options) => sampleFootprint(pid, options);

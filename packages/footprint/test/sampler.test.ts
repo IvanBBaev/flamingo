@@ -6,9 +6,12 @@ import {
   buildSeries,
   joinSamples,
   limitNotes,
+  pagingDelta,
   residencyRate,
   sampleFootprint,
   seriesLabels,
+  startTop,
+  treePurgeableBytes,
 } from '../src/index.ts';
 import { fakeTools, fixture, missing, ok, systemAnswer } from './helpers.ts';
 
@@ -669,5 +672,243 @@ describe('P0-48: the kernel peak next to the sampled one', () => {
     expect(memorySeriesSchema.safeParse({ ...series, notes: texts }).success).toBe(false);
     // A series written before the fields existed.
     expect(memorySeriesSchema.safeParse(series).success).toBe(true);
+  });
+});
+
+describe('P0-49: paging evidence', () => {
+  type Reading = {
+    free?: number;
+    purgeable?: number;
+    counters?: readonly [number, number, number, number];
+  };
+
+  const vmStat = ({ free = 100, purgeable = 5, counters = [0, 0, 0, 0] }: Reading) =>
+    ok(
+      [
+        'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
+        `Pages free: ${free}.`,
+        `Pages purgeable: ${purgeable}.`,
+        'Pages occupied by compressor: 1.',
+        `Pageins: ${counters[0]}.`,
+        `Pageouts: ${counters[1]}.`,
+        `Swapins: ${counters[2]}.`,
+        `Swapouts: ${counters[3]}.`,
+      ].join('\n'),
+    );
+
+  /** One tick per entry of `readings`; `null` is a `vm_stat` that failed. */
+  const sample = async (options: {
+    readonly readings: readonly (Reading | null)[];
+    readonly trees?: readonly string[];
+    readonly topPurgeable?: (pids: readonly number[]) => ReturnType<typeof ok>;
+  }) => {
+    let tick = 0;
+    let poll = 0;
+    const { tools, calls, purgeableStarts } = fakeTools({
+      startMs: 0,
+      ...(options.topPurgeable === undefined ? {} : { topPurgeable: options.topPurgeable }),
+      answer: (file, args) => {
+        if (file === '/bin/ps')
+          return ok(options.trees?.[poll++] ?? options.trees?.at(-1) ?? '1 0');
+        if (file === '/usr/bin/top') return ok('PID MEM\n1 10K\n2 10K\n');
+        if (file !== '/usr/bin/vm_stat') return systemAnswer(file, args) ?? missing(file);
+        const reading = options.readings[tick++];
+        return reading == null ? missing(file) : vmStat(reading);
+      },
+    });
+    const series = await sampleFootprint(1, {
+      intervalMs: 100,
+      durationMs: (options.readings.length - 1) * 100,
+      tools,
+    });
+    expect(series.samples).toHaveLength(options.readings.length);
+    expect(memorySeriesSchema.parse(JSON.parse(JSON.stringify(series)))).toEqual(series);
+    return { series, calls, purgeableStarts };
+  };
+
+  it('AC1, AC3: gives the deltas, the lowest free memory and the purgeable pages', async () => {
+    const { series, calls } = await sample({
+      readings: [
+        { free: 90, purgeable: 5, counters: [1000, 200, 30, 4] },
+        { free: 20, purgeable: 0, counters: [1005, 200, 31, 4] },
+        { free: 70, purgeable: 9, counters: [1100, 207, 33, 10] },
+      ],
+    });
+    expect(series.paging).toEqual({ pageIns: 100, pageOuts: 7, swapIns: 3, swapOuts: 6 });
+    expect(series.minFreeBytes).toBe(20 * 16384);
+    expect(series.samples.map((s) => s.systemPurgeableBytes)).toEqual([5 * 16384, 0, 9 * 16384]);
+    expect(series.treePurgeablePeakBytes).toBe(0);
+    // The peak does not count any of it, and no extra `vm_stat` ran.
+    expect(series.peakCp6Bytes).toBe(10 * 1024);
+    expect(calls.filter(({ file }) => file === '/usr/bin/vm_stat')).toHaveLength(3);
+  });
+
+  it.each([0, 1, 2])('AC1: a failed reading at tick %i gives no negative delta', async (failed) => {
+    const readings: (Reading | null)[] = [
+      { counters: [10, 10, 10, 10] },
+      { counters: [20, 20, 20, 20] },
+      { counters: [40, 40, 40, 40] },
+    ];
+    readings[failed] = null;
+    const { series } = await sample({ readings });
+    const delta = [20, 30, 10][failed];
+    expect(series.paging).toEqual({
+      pageIns: delta,
+      pageOuts: delta,
+      swapIns: delta,
+      swapOuts: delta,
+    });
+    expect(series.samples[failed]).not.toHaveProperty('systemPurgeableBytes');
+  });
+
+  it('AC1: fewer than two readings give no paging, and none gives no free memory', async () => {
+    const one = await sample({ readings: [null, { counters: [5, 5, 5, 5] }, null] });
+    expect(one.series).not.toHaveProperty('paging');
+    expect(one.series.minFreeBytes).toBe(100 * 16384);
+    const none = await sample({ readings: [null, null] });
+    expect(none.series).not.toHaveProperty('paging');
+    expect(none.series).not.toHaveProperty('minFreeBytes');
+  });
+
+  it('AC1: a counter that went backwards makes the paging unknown, with a note', async () => {
+    // The last reading is above the first again: only the step in between shows it.
+    const { series } = await sample({
+      readings: [
+        { counters: [10, 10, 10, 10] },
+        { counters: [20, 20, 20, 3] },
+        { counters: [30, 30, 30, 30] },
+      ],
+    });
+    expect(series).not.toHaveProperty('paging');
+    expect(series.notes).toContain('a vm_stat counter went backwards; paging is unknown');
+  });
+
+  it('AC1: pagingDelta notices each counter', () => {
+    const start = { pageIns: 5, pageOuts: 5, swapIns: 5, swapOuts: 5 };
+    expect(pagingDelta([])).toBeNull();
+    expect(pagingDelta([start])).toBeNull();
+    expect(pagingDelta([start, start])).toEqual({
+      pageIns: 0,
+      pageOuts: 0,
+      swapIns: 0,
+      swapOuts: 0,
+    });
+    for (const name of ['pageIns', 'pageOuts', 'swapIns', 'swapOuts'] as const)
+      expect(pagingDelta([start, { ...start, [name]: 4 }]), name).toBe('backwards');
+  });
+
+  it('keeps the largest purgeable sum of a complete reading, over every tree', async () => {
+    const { series, purgeableStarts } = await sample({
+      readings: [{}, {}, {}],
+      trees: ['1 0', '1 0\n2 1', '1 0'],
+      topPurgeable: (pids) =>
+        pids.length === 1
+          ? ok('PID PURG\n1 8K\n')
+          : ok('PID PURG\n1 900K\nPID PURG\n1 16K\n2 4K\nPID PURG\n1 8K\n2 4K\n'),
+    });
+    expect(purgeableStarts.map(({ pids }) => pids)).toEqual([[1], [1, 2], [1]]);
+    expect(series.treePurgeablePeakBytes).toBe(20 * 1024);
+    expect(series.notes?.some((note) => note.includes('purgeable'))).toBe(false);
+    expect(treePurgeableBytes([], [1])).toBeNull();
+  });
+
+  it('says why the purgeable memory of the tree is unknown', async () => {
+    const gone = await sample({ readings: [{}, {}], topPurgeable: () => missing('/usr/bin/top') });
+    expect(gone.series).not.toHaveProperty('treePurgeablePeakBytes');
+    expect(gone.series.notes).toContain(
+      'top gave no purgeable memory of the process tree (/usr/bin/top: spawn /usr/bin/top ENOENT)',
+    );
+    const partial = await sample({
+      readings: [{}, {}],
+      trees: ['1 0\n2 1'],
+      topPurgeable: () => ok('PID PURG\n1 8K\n'),
+    });
+    expect(partial.series).not.toHaveProperty('treePurgeablePeakBytes');
+    expect(partial.series.notes).toContain(
+      'top gave no purgeable memory of the process tree (no complete reading)',
+    );
+  });
+
+  it.each(['footprint', 'top'] as const)(
+    'AC2: the %s rate stays at or above the requested one, with one reading a second',
+    async (source) => {
+      let clock = 0;
+      const { tools, calls, purgeableStarts } = fakeTools({
+        startMs: 0,
+        executable: (path) => source === 'footprint' && path === '/usr/bin/footprint',
+        answer: (file, args) => {
+          if (file === '/bin/ps') return ok('1 0');
+          if (file === '/usr/bin/top') return ok('PID MEM\n1 10K\n');
+          return systemAnswer(file, args) ?? missing(file);
+        },
+      });
+      const { run } = tools;
+      const series = await sampleFootprint(1, {
+        intervalMs: 100,
+        durationMs: 5000,
+        tools: {
+          ...tools,
+          now: () => clock,
+          sleep: (ms) => {
+            clock += ms;
+            return Promise.resolve();
+          },
+          run: (file, args) => {
+            // Starting `top` for the purgeable column takes seconds: a poll must never do it.
+            clock += args.includes('pid,purg') ? 3000 : 5;
+            return run!(file, args);
+          },
+          startFootprint: (_path, _pids, intervalMs) =>
+            Promise.resolve({
+              stop: () =>
+                Promise.resolve(
+                  ok(
+                    JSON.stringify({
+                      samples: Array.from(
+                        { length: Math.floor(clock / intervalMs) + 1 },
+                        (_, i) => ({
+                          start_time: { wall_time_s: (i * intervalMs) / 1000 - CF_EPOCH_OFFSET_S },
+                          processes: [{ pid: 1, auxiliary: { phys_footprint: 10 } }],
+                        }),
+                      ),
+                    }),
+                  ),
+                ),
+            }),
+        },
+      });
+      expect(series.source).toBe(source);
+      expect(series.hz).toBeGreaterThanOrEqual(10);
+      expect(series.quality?.polls).toBeGreaterThanOrEqual(50);
+      expect(series.treePurgeablePeakBytes).toBe(0);
+      expect(purgeableStarts).toEqual([{ pids: [1], intervalMs: 1000 }]);
+      expect(calls.some(({ args }) => args.includes('pid,purg'))).toBe(false);
+    },
+  );
+
+  it('the real reader reports a tool that is not there', async () => {
+    const reader = await startTop('/nonexistent/memfit-top', [1], 1000);
+    expect(await reader.stop()).toMatchObject({ status: 'missing', stdout: '' });
+  });
+
+  it('AC3: a series written before the fields existed still validates', () => {
+    const series = buildSeries('footprint', 'unknown', [
+      {
+        tMs: 0,
+        footprintBytes: 1,
+        modelResidentBytes: null,
+        swapUsedBytes: 0,
+        compressedBytes: 0,
+        pressure: 'normal',
+      },
+    ]);
+    expect(memorySeriesSchema.parse(series)).toEqual(series);
+    for (const part of [
+      { minFreeBytes: -1 },
+      { treePurgeablePeakBytes: null },
+      { paging: { pageIns: 1, pageOuts: 1, swapIns: 1 } },
+      { paging: { pageIns: -1, pageOuts: 1, swapIns: 1, swapOuts: 1 } },
+    ])
+      expect(memorySeriesSchema.safeParse({ ...series, ...part }).success).toBe(false);
   });
 });

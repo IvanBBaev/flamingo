@@ -2,6 +2,7 @@
 export {
   defaultTools,
   FOOTPRINT_INTERVAL_FACTOR,
+  PURGEABLE_INTERVAL_MS,
   sampleFootprint,
   TOOL_PATHS,
   type SampleOptions,
@@ -14,17 +15,19 @@ export {
   joinSamples,
   kernelPeakBytes,
   limitNotes,
+  pagingDelta,
   peakCp6Bytes,
   residencyRate,
   sampledPeakBytes,
   seriesLabels,
+  treePurgeableBytes,
   type FootprintPoint,
   type SeriesLabel,
   type SystemTick,
 } from './series.ts';
 export { parseFootprintJson, treeFootprint, type FootprintTick } from './parse/footprint-json.ts';
 export { parsePsPairs, parsePsRss, processTree } from './parse/ps.ts';
-export { parseTopMem } from './parse/top.ts';
+export { parseTopMem, parseTopPurgeable } from './parse/top.ts';
 export {
   parsePressureLevel,
   parseSwapUsage,
@@ -36,8 +39,10 @@ export {
 export {
   runCommand,
   startFootprint,
+  startTop,
   type FootprintRecorder,
   type RunCommand,
   type RunResult,
   type StartFootprint,
+  type StartTop,
 } from './run.ts';

@@ -17,8 +17,22 @@ export const memorySampleSchema = z.strictObject({
   compressedBytes: bytes.nullable(),
   /** Kernel memory pressure level. */
   pressure: z.enum(['normal', 'warn', 'critical']).nullable(),
+  /** Volatile purgeable memory of the whole system (`vm_stat`); absent when it was not read. */
+  systemPurgeableBytes: bytes.optional(),
 });
 export type MemorySample = z.infer<typeof memorySampleSchema>;
+
+/**
+ * Paging of the whole machine between the first and the last `vm_stat` reading of a run, in
+ * the units `vm_stat` prints (pages). Other programs count too, so it is evidence, not proof.
+ */
+export const pagingCountersSchema = z.strictObject({
+  pageIns: z.number().int().nonnegative(),
+  pageOuts: z.number().int().nonnegative(),
+  swapIns: z.number().int().nonnegative(),
+  swapOuts: z.number().int().nonnegative(),
+});
+export type PagingCounters = z.infer<typeof pagingCountersSchema>;
 
 /** Most notes one series keeps. */
 export const MEMORY_NOTES_MAX = 20;
@@ -58,6 +72,15 @@ export const memorySeriesSchema = z.strictObject({
    * Absent when a process has no peak, and for every source but `footprint`.
    */
   kernelPeakBytes: bytes.optional(),
+  /** Absent with fewer than two readings, or when a counter went backwards between two. */
+  paging: pagingCountersSchema.optional(),
+  /** Lowest "Pages free" of the readings, in bytes; absent when it was never read. */
+  minFreeBytes: bytes.optional(),
+  /**
+   * Largest purgeable memory of the process tree, read from `top` at most once a second.
+   * `peakCp6Bytes` does not count it. Absent when no reading covered the whole tree.
+   */
+  treePurgeablePeakBytes: bytes.optional(),
   /** Warnings the sampler raised, each text once; absent when there was none. */
   notes: z.array(z.string()).max(MEMORY_NOTES_MAX).optional(),
 });
