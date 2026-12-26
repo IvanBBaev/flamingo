@@ -123,7 +123,7 @@ At most **four** sessions at once. Measurement stories run one at a time, under
 | 3a | P0-18 → P0-19 → P0-20 → P0-21 · W0-03 | The four P0 stories share one lane and run in this order: each edits `packages/bench`. Agent-only; not while a measurement runs on the Mac. |
 | 3b | W0-01a → W1-04 · W1-07 · W1-12 | Before K1 by owner decision of 2026-12-23: contracts and stories that no measurement can change. W1-08 and W1-09 follow W1-07. Agent-only. |
 | 3c | W0-01c → W1-06 | Before K1 by owner decision of 2026-12-26: the gateway rests on ADR 0004 only. Agent-only. |
-| 3d | Round 4: P0-38 · P0-39, then up to four of its lanes at once | Before K1, asked for by the owner on 2026-12-26: 35 rows outside the release table, cut into lanes with separate files (see "Round 4: parallel lanes before K1"). Sessions start with an ID. Agent-only; not while a measurement runs on the Mac. |
+| 3d | Round 4: P0-38 · P0-39, then up to four of its lanes at once | Before K1, asked for by the owner on 2026-12-26: 36 rows outside the release table, cut into lanes with separate files (see "Round 4: parallel lanes before K1"). Sessions start with an ID. Agent-only; not while a measurement runs on the Mac. |
 | 4 | Owner: P0-08 → P0-09 (W0-02 at any time) | Serial on the Mac; needs D4. P0-09 waits for P0-21. |
 | 5 | P0-15 · P0-16 | Short; can share a step. |
 | 6 | W0-01b | Alone (edits the contracts index, a hot file). |
@@ -1491,6 +1491,7 @@ lose a result: take them first.
 | P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-66, P0-67, P0-68, P0-69 |
 | P0-71 | K1 preparation on the Mac | owner | blocked-owner | P0-70 |
 | P0-72 | Read-only lookups for `memfit status` | H, I | done | P0-64, P0-65 |
+| P0-73 | Gateway tests on a loaded host | H | open | P0-64, P0-72 |
 
 ### Not in this round
 
@@ -2471,3 +2472,24 @@ already.
   3. The existing tests of both packages pass unchanged.
 - **Out of scope:** the `status` and `clean` commands (P0-68).
 - **Stop if:** a lookup needs a field in a frozen contract (`GatewayConfig`, `catalogue`).
+
+### P0-73 — Gateway tests on a loaded host
+
+**Feature:** F19 · **Wave:** P0 · **Lane:** H · **Deps:** P0-64, P0-72
+
+Added on 2026-12-26, while the round was built: two merge gates failed in
+`packages/gateway/test/proxy.test.ts` ("is not blamed for a client that does not read") on the
+default 5 s test timeout, at a load average above 100, and passed on the second attempt with
+no change. The packages whose tests start processes or sockets have a vitest configuration
+that knows about load; `packages/gateway` has none.
+
+- **Owns:** `packages/gateway/vitest.config.ts` (new).
+- **Reads:** `packages/recipes/vitest.config.ts`.
+- **Build:** the configuration of the other packages. On a host whose load average is above
+  its core count the test and hook timeouts are 60 s and a failed test runs up to two more
+  times. On a quiet host nothing changes.
+- **AC:**
+  1. The gateway tests pass with the configuration on a loaded host.
+  2. On a quiet host the timeouts and the retry count are the defaults, as in the other
+     packages.
+- **Out of scope:** the tests and the gateway itself.
