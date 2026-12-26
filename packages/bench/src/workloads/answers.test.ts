@@ -44,6 +44,8 @@ const FAST = { decodeRate: 50_000, prefillRate: 1_000_000 } as const;
 const DECODE = 1000;
 const PREFILL = 50_000;
 const REASONING = 100;
+/** An engine that reports no counters of its own. */
+const SILENT = { cachedTokens: null, engineDecode: null, enginePrefill: null } as const;
 
 let dir = '';
 let model = '';
@@ -151,7 +153,7 @@ describe('reasoning tokens and answer checks', () => {
   it('AC2: without reasoning events every answer starts at the first token', async () => {
     const run = await shortRun({});
     expect(run.answers).toEqual(
-      run.requests.map(({ ttftMs }) => ({ reasoningEvents: 0, firstAnswerMs: ttftMs })),
+      run.requests.map(({ ttftMs }) => ({ ...SILENT, reasoningEvents: 0, firstAnswerMs: ttftMs })),
     );
     expect(requestEvidence([run], undefined)?.reasoningEvents).toEqual({ min: 0, max: 0 });
   });
@@ -170,14 +172,14 @@ describe('reasoning tokens and answer checks', () => {
 
   it('summarises all runs, and has no first answer when none was reached', async () => {
     const run = await shortRun({ reasoningTokens: 8 });
-    expect(requestEvidence([run], undefined)).toEqual({
+    expect(requestEvidence([run], undefined)).toMatchObject({
       reasoningEvents: { min: 8, max: 8 },
       firstAnswerMedianMs: null,
     });
     const answers = [
-      { reasoningEvents: 3, firstAnswerMs: 30 },
-      { reasoningEvents: 8, firstAnswerMs: null },
-      { reasoningEvents: 5, firstAnswerMs: 50 },
+      { ...SILENT, reasoningEvents: 3, firstAnswerMs: 30 },
+      { ...SILENT, reasoningEvents: 8, firstAnswerMs: null },
+      { ...SILENT, reasoningEvents: 5, firstAnswerMs: 50 },
     ];
     expect(
       requestEvidence(
@@ -187,7 +189,7 @@ describe('reasoning tokens and answer checks', () => {
         ],
         undefined,
       ),
-    ).toEqual({ reasoningEvents: { min: 3, max: 8 }, firstAnswerMedianMs: 40 });
+    ).toMatchObject({ reasoningEvents: { min: 3, max: 8 }, firstAnswerMedianMs: 40 });
   });
 
   it('AC4: parity on a reasoning stream compares content only', async () => {

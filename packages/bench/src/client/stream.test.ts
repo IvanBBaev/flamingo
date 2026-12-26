@@ -49,6 +49,34 @@ describe('stream evidence', () => {
     expect(result).toMatchObject({ loadMs: 38, prefillMs: 9.5 });
   });
 
+  it('reads cached tokens from usage or timings, and the counters of the engine', async () => {
+    const ask = async (timings: object, details?: object) => {
+      const counts = { prompt_tokens: 12, completion_tokens: 2, prompt_tokens_details: details };
+      const last = { choices: [], usage: counts, timings };
+      reply(content + finish + `data: ${JSON.stringify(last)}\n\n` + done);
+      return chatCompletion(apiBase, { prompt: 'test', maxTokens: 2 });
+    };
+    const none = {
+      promptN: null,
+      predictedN: null,
+      promptPerSecond: null,
+      predictedPerSecond: null,
+    };
+    expect(await ask({})).toMatchObject({ cachedTokens: null, engine: none });
+    expect(await ask({}, { cached_tokens: 0 })).toMatchObject({ cachedTokens: 0 });
+    expect(await ask({ cache_n: 7 })).toMatchObject({ cachedTokens: 7 });
+    expect(await ask({ cache_n: 7 }, { cached_tokens: 5 })).toMatchObject({ cachedTokens: 7 });
+    expect(await ask({ cache_n: -1, prompt_n: 1.5, prompt_per_second: 'x' })).toMatchObject({
+      cachedTokens: null,
+      engine: none,
+    });
+    expect(
+      await ask({ prompt_n: 5, predicted_n: 2, prompt_per_second: 9.5, predicted_per_second: 4 }),
+    ).toMatchObject({
+      engine: { promptN: 5, predictedN: 2, promptPerSecond: 9.5, predictedPerSecond: 4 },
+    });
+  });
+
   const delta = (fields: object): string =>
     `data: ${JSON.stringify({ choices: [{ delta: fields }] })}\n\n`;
   /** 0 at the request start, then one more per reading: one reading per timed event. */

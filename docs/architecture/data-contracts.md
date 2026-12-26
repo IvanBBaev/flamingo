@@ -480,7 +480,11 @@ type BenchLatency = {              // BenchRecord.latency
 type RequestEvidence = {           // BenchRecord.requests: over all measured requests
   reasoningEvents?: { min: number; max: number };
   firstAnswerMedianMs?: number | null;
+  cachedTokensMax?: number | null;
+  engineDecode?: EngineRate | null;
+  enginePrefill?: EngineRate | null;
 };
+type EngineRate = { medianTps: number; maxDiffPct: number | null };
 ```
 
 - `BenchPrompt`: a sized workload names a nominal context; its `target` is that context minus
@@ -495,8 +499,21 @@ type RequestEvidence = {           // BenchRecord.requests: over all measured re
   - `firstAnswerMedianMs`: the median time from sending the request to its first content
     event, over the requests that have one; null when the token budget of every request ended
     during the reasoning. Without reasoning it is the median time to first token.
+  - `cachedTokensMax`: the most prompt tokens the engine took from its prompt cache for one
+    measured request (`usage.prompt_tokens_details.cached_tokens` or `timings.cache_n`, the
+    larger one); null when it reported no count, so reuse was not checked.
+  - `engineDecode`, `enginePrefill`: the engine's own rates (`timings.predicted_per_second`,
+    `timings.prompt_per_second`) as evidence next to `results`, never in place of it; null when
+    it reported none. A decode rate for a single token is not kept.
+  - `medianTps` is the median over the requests. `maxDiffPct` is the difference of largest size
+    between the engine's rate and memfit's for the same request, in percent of memfit's;
+    positive when the engine claims to be faster, null when memfit has no rate to compare.
+    memfit's prefill rate here is the prompt tokens that were not cached over the time to the
+    first token, so it includes the request overhead, which weighs most on short prompts.
+    There is no limit yet.
 - A measured request ends the workload with an error, and no record, when the engine reports
-  the prompt as cut (`truncated: true`) or when the answer has no generated token.
+  the prompt as cut (`truncated: true`), when it reports more cached prompt tokens than the
+  template reserve (64), or when the answer has no generated token.
 
 ## 4. Canonical JSON and hashing
 

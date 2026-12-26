@@ -22,6 +22,8 @@ function result(partial: Partial<ChatResult>): ChatResult {
     reasoningEvents: 0,
     text: '',
     promptTokens: null,
+    cachedTokens: null,
+    engine: { promptN: null, predictedN: null, promptPerSecond: null, predictedPerSecond: null },
     completionTokens: 1,
     truncated: false,
     finishReason: 'length',

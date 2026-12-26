@@ -2,7 +2,8 @@ import { performance } from 'node:perf_hooks';
 
 /**
  * OpenAI-compatible chat client for `bench`. It keeps its own clock: our clock is
- * authoritative for headline numbers (engine-contract §5), engine timings are not read here.
+ * authoritative for headline numbers (engine-contract §5); the engine's own counters are read
+ * as evidence next to them.
  * It only talks to loopback (overview §3 rule 3).
  */
 
@@ -26,6 +27,15 @@ export type TokenLogprob = {
   readonly token: string;
   readonly logprob: number;
   readonly top: readonly { readonly token: string; readonly logprob: number }[];
+};
+
+/** The engine's own counts and rates from `timings`; null where it reports none. */
+export type EngineCounters = {
+  /** Prompt tokens the engine evaluated; llama.cpp leaves cached ones out. */
+  readonly promptN: number | null;
+  readonly predictedN: number | null;
+  readonly promptPerSecond: number | null;
+  readonly predictedPerSecond: number | null;
 };
 
 export type ChatResult = {
@@ -58,6 +68,12 @@ export type ChatResult = {
   readonly pieces?: readonly string[];
   /** Prompt tokens as the engine reports them in `usage`, or null without usage. */
   readonly promptTokens: number | null;
+  /**
+   * Prompt tokens the engine took from its prompt cache, or null when it reports none. The
+   * larger one if `usage` and `timings` disagree.
+   */
+  readonly cachedTokens: number | null;
+  readonly engine: EngineCounters;
   /** Reported by the engine, reasoning included. An event may contain multiple tokens. */
   readonly completionTokens: number | null;
   /** The engine reported that it cut the prompt (`truncated: true`). */
@@ -155,8 +171,11 @@ function requestSignal(options: ClientOptions): AbortSignal | undefined {
 }
 
 type Mutable = {
-  loadMs?: number;
-  prefillMs?: number;
+  usageCached: number | null;
+  timingsCached: number | null;
+  engine: EngineCounters;
+  loadMs: number | null;
+  prefillMs: number | null;
   text: string;
   pieces: string[];
   tokenTimesMs: number[];
@@ -169,12 +188,13 @@ type Mutable = {
   logprobs: TokenLogprob[] | null;
 };
 
-async function readStream(
-  body: ReadableStream<Uint8Array>,
-  now: Clock,
-  t0: number,
-): Promise<ChatResult> {
-  const state: Mutable = {
+function emptyState(): Mutable {
+  return {
+    loadMs: null,
+    prefillMs: null,
+    usageCached: null,
+    timingsCached: null,
+    engine: { promptN: null, predictedN: null, promptPerSecond: null, predictedPerSecond: null },
     text: '',
     pieces: [],
     tokenTimesMs: [],
@@ -186,6 +206,14 @@ async function readStream(
     finishReason: null,
     logprobs: null,
   };
+}
+
+async function readStream(
+  body: ReadableStream<Uint8Array>,
+  now: Clock,
+  t0: number,
+): Promise<ChatResult> {
+  const state = emptyState();
   const decoder = new TextDecoder();
   let buffered = '';
   let done = false;
@@ -215,8 +243,8 @@ async function readStream(
   if (first === undefined) throw new Error('chat completion: the answer has no generated token');
   return {
     ttftMs: first,
-    loadMs: state.loadMs ?? null,
-    prefillMs: state.prefillMs ?? null,
+    loadMs: state.loadMs,
+    prefillMs: state.prefillMs,
     totalMs,
     firstAnswerMs: state.firstAnswerMs,
     tokenTimesMs: state.tokenTimesMs,
@@ -224,6 +252,8 @@ async function readStream(
     text: state.text,
     pieces: state.pieces,
     promptTokens: state.promptTokens,
+    cachedTokens: cachedTokens(state),
+    engine: state.engine,
     completionTokens: state.completionTokens,
     truncated: state.truncated,
     finishReason: state.finishReason,
@@ -245,12 +275,7 @@ function handleEvent(event: string, state: Mutable, now: Clock, t0: number): boo
   if (data === '[DONE]') return true;
   const json = JSON.parse(data) as unknown;
   if (asObject(json)?.['error'] != null) throw new Error('chat completion: stream error');
-  const timings = asObject(asObject(json)?.['timings']);
-  const load = timings?.['load_ms'];
-  const prompt = timings?.['prompt_ms'];
-  if (typeof load === 'number' && Number.isFinite(load) && load >= 0) state.loadMs = load;
-  if (typeof prompt === 'number' && Number.isFinite(prompt) && prompt >= 0)
-    state.prefillMs = prompt;
+  readTimings(json, state);
   readUsage(json, state);
   if (asObject(json)?.['truncated'] === true) state.truncated = true;
   const choice = firstChoice(json);
@@ -280,18 +305,8 @@ function handleEvent(event: string, state: Mutable, now: Clock, t0: number): boo
 }
 
 function plainResult(json: unknown, totalMs: number): ChatResult {
-  const state: Mutable = {
-    text: '',
-    pieces: [],
-    tokenTimesMs: [],
-    firstAnswerMs: null,
-    reasoningEvents: 0,
-    truncated: false,
-    promptTokens: null,
-    completionTokens: null,
-    finishReason: null,
-    logprobs: null,
-  };
+  const state = emptyState();
+  readTimings(json, state);
   readUsage(json, state);
   if (asObject(json)?.['truncated'] === true) state.truncated = true;
   const choice = firstChoice(json);
@@ -308,6 +323,8 @@ function plainResult(json: unknown, totalMs: number): ChatResult {
     reasoningEvents: 0,
     text: state.text,
     promptTokens: state.promptTokens,
+    cachedTokens: cachedTokens(state),
+    engine: state.engine,
     completionTokens: state.completionTokens,
     truncated: state.truncated,
     finishReason: state.finishReason,
@@ -326,6 +343,35 @@ function firstChoice(json: unknown): Record<string, unknown> | undefined {
   return Array.isArray(choices) ? asObject(choices[0]) : undefined;
 }
 
+function reported(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function reportedCount(value: unknown): number | null {
+  return Number.isSafeInteger(value) ? reported(value) : null;
+}
+
+/** With per-token timings every event carries them; the last ones count. */
+function readTimings(json: unknown, state: Mutable): void {
+  const timings = asObject(asObject(json)?.['timings']);
+  if (timings === undefined) return;
+  state.loadMs = reported(timings['load_ms']) ?? state.loadMs;
+  state.prefillMs = reported(timings['prompt_ms']) ?? state.prefillMs;
+  state.timingsCached = reportedCount(timings['cache_n']) ?? state.timingsCached;
+  state.engine = {
+    promptN: reportedCount(timings['prompt_n']) ?? state.engine.promptN,
+    predictedN: reportedCount(timings['predicted_n']) ?? state.engine.predictedN,
+    promptPerSecond: reported(timings['prompt_per_second']) ?? state.engine.promptPerSecond,
+    predictedPerSecond:
+      reported(timings['predicted_per_second']) ?? state.engine.predictedPerSecond,
+  };
+}
+
+function cachedTokens({ usageCached, timingsCached }: Mutable): number | null {
+  if (usageCached === null) return timingsCached;
+  return Math.max(usageCached, timingsCached ?? 0);
+}
+
 function readUsage(json: unknown, state: Mutable): void {
   const usage = asObject(asObject(json)?.['usage']);
   if (usage === undefined) return;
@@ -333,6 +379,8 @@ function readUsage(json: unknown, state: Mutable): void {
   if (typeof usage['completion_tokens'] === 'number') {
     state.completionTokens = usage['completion_tokens'];
   }
+  const details = asObject(usage['prompt_tokens_details']);
+  state.usageCached = reportedCount(details?.['cached_tokens']) ?? state.usageCached;
 }
 
 function appendLogprobs(value: unknown, state: Mutable): void {

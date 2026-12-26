@@ -228,9 +228,14 @@ export function workloadPrompts(
   return {
     warmup: cache === 'warm' ? buildPrompt(`${spec.name}-warmup`, WARMUP.words) : null,
     reps: Array.from({ length: reps }, (_, rep) =>
-      buildPrompt(`${spec.name}-r${offset + rep + 1}`, words),
+      buildPrompt(requestLabel(spec, offset + rep), words),
     ),
   };
+}
+
+/** First word of the measured request with this zero-based index; errors name it too. */
+function requestLabel(spec: WorkloadSpec, index: number): string {
+  return `${spec.name}-r${index + 1}`;
 }
 
 /** sha256 of the canonical JSON of every prompt the workload sends. */
@@ -321,7 +326,45 @@ export type WorkloadRunOptions = {
   readonly size?: PromptSize;
 };
 
-export type AnswerEvidence = Pick<ChatResult, 'reasoningEvents' | 'firstAnswerMs'>;
+/** A rate the engine reported for one request, next to memfit's own for the same request. */
+export type EngineRate = {
+  readonly tps: number;
+  /** Engine against memfit in percent, positive when the engine claims more; null without ours. */
+  readonly diffPct: number | null;
+};
+
+export type AnswerEvidence = Pick<
+  ChatResult,
+  'reasoningEvents' | 'firstAnswerMs' | 'cachedTokens'
+> & {
+  readonly engineDecode: EngineRate | null;
+  readonly enginePrefill: EngineRate | null;
+};
+
+function engineRate(tps: number | null, tokens: number, ms: number): EngineRate | null {
+  if (tps === null || tps <= 0) return null;
+  const own = tokens > 0 && ms > 0 ? (tokens * 1000) / ms : null;
+  return { tps, diffPct: own === null ? null : (tps / own - 1) * 100 };
+}
+
+/** What one measured request's stream and the engine's counters showed. */
+export function answerEvidence(result: ChatResult): AnswerEvidence {
+  const { engine, tokenTimesMs: times } = result;
+  // One token has no decode time: an engine's rate for it is a division by almost zero.
+  const decoded = (engine.predictedN ?? times.length) > 1 ? engine.predictedPerSecond : null;
+  return {
+    reasoningEvents: result.reasoningEvents,
+    firstAnswerMs: result.firstAnswerMs,
+    cachedTokens: result.cachedTokens,
+    engineDecode: engineRate(decoded, times.length - 1, (times.at(-1) ?? 0) - (times[0] ?? 0)),
+    // The engine's rate covers the tokens it evaluated, so ours leaves cached ones out too.
+    enginePrefill: engineRate(
+      engine.promptPerSecond,
+      (result.promptTokens ?? 0) - (result.cachedTokens ?? 0),
+      result.ttftMs,
+    ),
+  };
+}
 
 export type WorkloadRun = {
   readonly workloadMs: number;
@@ -336,6 +379,19 @@ export type WorkloadRun = {
   readonly promptTokens: { readonly min: number; readonly max: number } | null;
 };
 
+function rateEvidence(rates: readonly (EngineRate | null)[]): RequestEvidence['engineDecode'] {
+  const reported = rates.filter((rate) => rate !== null);
+  if (reported.length === 0) return null;
+  const diffs = reported.flatMap((rate) => rate.diffPct ?? []);
+  return {
+    medianTps: round3(median(reported.map((rate) => rate.tps))),
+    maxDiffPct:
+      diffs.length === 0
+        ? null
+        : round3(diffs.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a))),
+  };
+}
+
 /**
  * The record's `requests` for the runs of one workload (one run per launch), over all their
  * measured requests; undefined without any.
@@ -348,15 +404,32 @@ export function requestEvidence(
   if (answers.length === 0) return undefined;
   const reasoning = answers.map((answer) => answer.reasoningEvents);
   const firstAnswers = answers.flatMap((answer) => answer.firstAnswerMs ?? []);
+  const cached = answers.flatMap((answer) => answer.cachedTokens ?? []);
   return {
     reasoningEvents: { min: Math.min(...reasoning), max: Math.max(...reasoning) },
     firstAnswerMedianMs: firstAnswers.length === 0 ? null : round3(median(firstAnswers)),
+    cachedTokensMax: cached.length === 0 ? null : Math.max(...cached),
+    engineDecode: rateEvidence(answers.map((answer) => answer.engineDecode)),
+    enginePrefill: rateEvidence(answers.map((answer) => answer.enginePrefill)),
   };
 }
 
 /** Rejects a measured request whose prompt the engine cut: it measured another prompt. */
 export function checkNotTruncated(spec: WorkloadSpec, result: ChatResult): void {
   if (result.truncated) throw new Error(`${spec.name}: the engine truncated the prompt`);
+}
+
+/**
+ * Rejects a measured request that reused a cached prefix: its prefill and first token are
+ * faster than the prompt size says. The chat template before the label may be reused.
+ */
+export function checkNotCached(spec: WorkloadSpec, request: string, cached: number | null): void {
+  if (cached !== null && cached > TEMPLATE_RESERVE_TOKENS) {
+    throw new Error(
+      `${spec.name}: request ${request} reused ${cached} cached prompt tokens, ` +
+        `at most ${TEMPLATE_RESERVE_TOKENS} allowed; turn off the engine's prompt cache`,
+    );
+  }
 }
 
 /**
@@ -419,13 +492,14 @@ export async function runWorkload(
   const requests: WorkloadRun['requests'] = [];
   const perRep: number[] = [];
   const counts: number[] = [];
-  for (const prompt of prompts.reps) {
+  for (const [rep, prompt] of prompts.reps.entries()) {
     const result = await chatCompletion(
       options.apiBase,
       { prompt, maxTokens: spec.maxTokens },
       client,
     );
     checkNotTruncated(spec, result);
+    checkNotCached(spec, requestLabel(spec, (options.offset ?? 0) + rep), result.cachedTokens);
     checkPromptBand(spec, options.size, result.promptTokens);
     if (result.promptTokens !== null) counts.push(result.promptTokens);
     requests.push({
@@ -433,7 +507,7 @@ export async function runWorkload(
       loadMs: result.loadMs ?? null,
       prefillMs: result.prefillMs ?? null,
     });
-    answers.push({ reasoningEvents: result.reasoningEvents, firstAnswerMs: result.firstAnswerMs });
+    answers.push(answerEvidence(result));
     perRep.push(measure(spec, result));
     latencies.push(latency(result.ttftMs, result.totalMs, result.tokenTimesMs));
   }
