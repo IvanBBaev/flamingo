@@ -1,15 +1,18 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { recipeSchema, type Recipe } from '@memfit/contracts';
-import { PLACEHOLDERS, RecipeError, placeholderNames } from './expand.ts';
+import { PLACEHOLDERS, RecipeError, placeholderNames, usedPlaceholders } from './expand.ts';
 import { isVersionRange, parseVersionRange } from './versions.ts';
 
 function issuePath(path: readonly PropertyKey[]): string {
   return path.length === 0 ? '(root)' : path.map(String).join('.');
 }
 
+/** Without these an engine would load another model or answer on a port memfit does not ask. */
+const REQUIRED_PLACEHOLDERS = ['model', 'port'] as const;
+
 /**
- * Problems zod cannot see: unknown placeholders, a version pattern without one group and a
+ * Problems zod cannot see: unknown or missing placeholders, a version pattern without one group and a
  * `versions` value that starts with a comparator but does not parse as a range.
  */
 function semanticErrors(recipe: Recipe): string[] {
@@ -27,6 +30,10 @@ function semanticErrors(recipe: Recipe): string[] {
         errors.push(`${where}: unknown placeholder \${${name}}`);
       }
     }
+  }
+  const used = usedPlaceholders(recipe);
+  for (const name of REQUIRED_PLACEHOLDERS) {
+    if (!used.includes(name)) errors.push(`launch: must use the placeholder \${${name}}`);
   }
   recipe.versionProbe.argv.forEach((text, index) => {
     if (placeholderNames(text).length > 0) {

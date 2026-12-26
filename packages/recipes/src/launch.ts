@@ -17,15 +17,65 @@ export type LaunchOptions = {
   guard?: EngineGuard;
 };
 
+/** How an engine process ended: one of the two is null, as Node reports them. */
+export type ProcessExit = { code: number | null; signal: NodeJS.Signals | null };
+
+/** The engine process ended by itself before it was healthy. */
+export class EngineExitError extends RecipeError {
+  readonly exit: ProcessExit;
+  /** The last 4 KiB of stderr; like `LaunchedEngine.stderrTail()`, to be redacted by the reader. */
+  readonly stderrTail: string;
+
+  constructor(message: string, exit: ProcessExit, stderrTail: string) {
+    super(message);
+    this.exit = exit;
+    this.stderrTail = stderrTail;
+  }
+}
+
 /** A running, healthy engine. `stop()` is idempotent and resolves once the process is gone. */
-export type LaunchedEngine = { url: string; pid: number; stop(): Promise<void> };
+export type LaunchedEngine = {
+  url: string;
+  pid: number;
+  stop(): Promise<void>;
+  /**
+   * Resolves when the engine process ends, by itself or through `stop()`; never rejects. The
+   * last stderr output can arrive shortly after.
+   */
+  exited: Promise<ProcessExit>;
+  /**
+   * The last 4 KiB the engine wrote to stderr so far, also after it exited. The text can hold a
+   * home or model path: whoever shows or stores it must redact it first.
+   */
+  stderrTail(): string;
+};
 
 const POLL_MS = 100;
 const REQUEST_MS = 1_000;
 const STOP_GRACE_MS = 5_000;
 const OUTPUT_TAIL = 4_096;
+/** How long a failed launch waits for the output of an engine that is already gone. */
+const DRAIN_MS = 500;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Keeps the last `OUTPUT_TAIL` bytes; `text` never starts inside a UTF-8 character. */
+function byteTail(): { keep(chunk: Buffer): void; text(): string } {
+  let tail: Buffer = Buffer.alloc(0);
+  let cut = false;
+  return {
+    keep(chunk) {
+      const all = Buffer.concat([tail, chunk]);
+      cut ||= all.length > OUTPUT_TAIL;
+      tail = Buffer.from(all.subarray(-OUTPUT_TAIL));
+    },
+    text() {
+      let start = 0;
+      while (cut && start < 3 && ((tail[start] ?? 0) & 0xc0) === 0x80) start += 1;
+      return tail.toString('utf8', start);
+    },
+  };
+}
 
 /** Sends a signal to the engine's process group, so helpers it started go too. */
 function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
@@ -37,7 +87,7 @@ function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   }
 }
 
-function makeStop(child: ChildProcess, exited: Promise<void>): () => Promise<void> {
+function makeStop(child: ChildProcess, exited: Promise<unknown>): () => Promise<void> {
   let stopping: Promise<void> | undefined;
   return () => {
     stopping ??= (async () => {
@@ -60,7 +110,8 @@ function makeStop(child: ChildProcess, exited: Promise<void>): () => Promise<voi
 /**
  * Spawns a recipe's launch argv (no shell) and waits until `health.path` answers
  * `health.readyStatus` on 127.0.0.1 within `health.timeoutMs`. On timeout, early exit or abort
- * the engine is stopped and the promise rejects with a `RecipeError`.
+ * the engine is stopped and the promise rejects with a `RecipeError`; for an early exit it is an
+ * `EngineExitError`, which says how the process ended.
  *
  * From the spawn until the engine exits it is guarded: SIGINT, SIGTERM or the exit of this
  * process ends it too, also while it is still loading the model.
@@ -90,30 +141,36 @@ export async function launchRecipe(
   };
   child.stdout?.on('data', keep);
   child.stderr?.on('data', keep);
+  const stderr = byteTail();
+  child.stderr?.on('data', stderr.keep);
 
-  let exitInfo: string | undefined;
+  let exit: ProcessExit | undefined;
   let spawnError: Error | undefined;
-  const exited = new Promise<void>((resolve) => {
+  const exited = new Promise<ProcessExit>((resolve) => {
     child.once('exit', (code, signal) => {
       unguard?.();
-      exitInfo = signal === null ? `exit code ${code}` : `signal ${signal}`;
-      resolve();
+      exit = { code, signal };
+      resolve(exit);
     });
     child.once('error', (error) => {
       spawnError = error;
       // A process that never started emits no 'exit'.
-      if (child.pid === undefined) resolve();
+      if (child.pid === undefined) resolve({ code: null, signal: null });
     });
   });
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
   const stop = makeStop(child, exited);
   const url = `http://127.0.0.1:${values.port}`;
   const healthUrl = `${url}${recipe.health.path}`;
   const deadline = Date.now() + recipe.health.timeoutMs;
 
-  const fail = async (reason: string): Promise<never> => {
+  const fail = async (reason: string, ended?: ProcessExit): Promise<never> => {
     await stop();
+    // A helper of the engine can hold the pipes open, so the wait has a bound.
+    if (ended) await Promise.race([closed, sleep(DRAIN_MS)]);
     const tail = output.trim() === '' ? '' : `\n--- engine output (tail) ---\n${output.trim()}`;
-    throw new RecipeError(`${recipe.id}: ${reason}${tail}`);
+    const message = `${recipe.id}: ${reason}${tail}`;
+    throw ended ? new EngineExitError(message, ended, stderr.text()) : new RecipeError(message);
   };
 
   try {
@@ -127,7 +184,10 @@ export async function launchRecipe(
     if (spawnError !== undefined && child.pid === undefined) {
       return fail(`cannot start ${command} (${spawnError.message})`);
     }
-    if (exitInfo !== undefined) return fail(`engine exited before it was healthy (${exitInfo})`);
+    if (exit !== undefined) {
+      const how = exit.signal === null ? `exit code ${exit.code}` : `signal ${exit.signal}`;
+      return fail(`engine exited before it was healthy (${how})`, exit);
+    }
     if (options.signal?.aborted) return fail('launch aborted');
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -140,7 +200,7 @@ export async function launchRecipe(
       await response.body?.cancel();
       if (response.status === recipe.health.readyStatus) {
         if (child.pid === undefined) return fail(`cannot start ${command}`);
-        return { url, pid: child.pid, stop };
+        return { url, pid: child.pid, stop, exited, stderrTail: stderr.text };
       }
       lastStatus = `HTTP ${response.status}`;
     } catch {

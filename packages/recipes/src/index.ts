@@ -10,7 +10,13 @@ export {
 } from './expand.ts';
 export { loadRecipe, validateRecipe } from './load.ts';
 export { createEngineGuard, engineGuard, type EngineGuard, type GuardHost } from './guard.ts';
-export { launchRecipe, type LaunchOptions, type LaunchedEngine } from './launch.ts';
+export {
+  EngineExitError,
+  launchRecipe,
+  type LaunchOptions,
+  type LaunchedEngine,
+  type ProcessExit,
+} from './launch.ts';
 export { probeVersion, type ProbeOptions } from './probe.ts';
 export { checkAll } from './check.ts';
 export {

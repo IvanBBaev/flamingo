@@ -2,7 +2,21 @@ import { availableParallelism, loadavg } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Recipe } from '@memfit/contracts';
-import { createEngineGuard, launchRecipe, loadRecipe, probeVersion } from '../src/index.ts';
+import {
+  FAKE_ENGINE_BIN,
+  FAKE_ENGINE_NODE_ARGS,
+  FAKE_ENGINE_RECIPE,
+  fakeEngineArgs,
+  type FakeEngineOptions,
+} from '@memfit/engine-fake';
+import {
+  createEngineGuard,
+  EngineExitError,
+  launchRecipe,
+  RecipeError,
+  loadRecipe,
+  probeVersion,
+} from '../src/index.ts';
 import { fakeGuardHost, FIXTURES, freePort, isAlive } from './helpers.ts';
 
 // AC3 uses this package's own fixture server (test/fixtures/health-server.mjs), launched as a
@@ -22,6 +36,9 @@ function withLaunch(recipe: Recipe, argv: string[], timeoutMs?: number): Recipe 
     health: { ...recipe.health, timeoutMs: timeoutMs ?? recipe.health.timeoutMs },
   };
 }
+
+/** Stderr arrives after the request fails; the bound is wide for a loaded host. */
+const POLL = { timeout: 20_000, interval: 20 };
 
 async function waitUntilGone(pid: number): Promise<boolean> {
   for (let i = 0; i < 50 && isAlive(pid); i += 1) await new Promise((r) => setTimeout(r, 20));
@@ -107,6 +124,109 @@ describe('launchRecipe (AC3)', () => {
       ),
     ).rejects.toThrow(/launch aborted/);
     await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+  });
+});
+
+/** The FakeEngine recipe with other options; launched as a child process like a real engine. */
+async function fakeEngine(options: FakeEngineOptions): Promise<Recipe> {
+  return withLaunch(await loadRecipe(FAKE_ENGINE_RECIPE), [
+    'node',
+    ...FAKE_ENGINE_NODE_ARGS,
+    FAKE_ENGINE_BIN,
+    ...fakeEngineArgs(options),
+    '--port',
+    '${port}',
+  ]);
+}
+
+const complete = (url: string): Promise<string> =>
+  fetch(`${url}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], max_tokens: 8 }),
+  }).then((response) => response.text());
+
+describe('how the engine ended (P0-52)', () => {
+  it.each([
+    [7, { code: 7, signal: null }, 'exit code 7'],
+    ['SIGKILL', { code: null, signal: 'SIGKILL' }, 'signal SIGKILL'],
+  ] as const)('a death at launch with %s carries it as fields', async (dieWith, exit, how) => {
+    const recipe = await fakeEngine({ dieLaunchMs: 0, dieWith, dieStderr: 'no Metal device' });
+    const error: unknown = await launchRecipe(recipe, {
+      model: 'none',
+      port: await freePort(),
+      ctx: 4096,
+    }).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(RecipeError);
+    expect(error).toBeInstanceOf(EngineExitError);
+    expect(error).toMatchObject({
+      name: 'RecipeError',
+      message:
+        `fake-engine: engine exited before it was healthy (${how})\n` +
+        '--- engine output (tail) ---\nno Metal device',
+      exit,
+      stderrTail: 'no Metal device\n',
+    });
+  });
+
+  it('a death by signal in the middle of a run resolves exited', async () => {
+    const recipe = await fakeEngine({ dieAfterTokens: 3, dieWith: 'SIGKILL' });
+    const port = await freePort();
+    const engine = await launchRecipe(recipe, { model: 'none', port, ctx: 4096 });
+    try {
+      await expect(complete(engine.url)).rejects.toThrow();
+      expect(await engine.exited).toEqual({ code: null, signal: 'SIGKILL' });
+    } finally {
+      await engine.stop();
+    }
+  }, 60_000);
+
+  it('stop() resolves exited too', async () => {
+    const port = await freePort();
+    const engine = await launchRecipe(
+      await fixture(),
+      { model: 'none', port, ctx: 1 },
+      { cwd: FIXTURES },
+    );
+    await engine.stop();
+    expect(await engine.exited).toEqual({ code: 0, signal: null });
+  });
+});
+
+describe('stderrTail (P0-52 AC3)', () => {
+  it('gives the last lines of an engine that dies in the middle of a run', async () => {
+    const port = await freePort();
+    const recipe = await fakeEngine({
+      dieAfterTokens: 3,
+      dieWith: 9,
+      dieStderr: 'loading\nout of memory',
+    });
+    const engine = await launchRecipe(recipe, { model: 'none', port, ctx: 4096 });
+    try {
+      expect(engine.stderrTail()).toBe('');
+      await expect(complete(engine.url)).rejects.toThrow();
+      expect(await engine.exited).toEqual({ code: 9, signal: null });
+      await expect.poll(engine.stderrTail, POLL).toBe('loading\nout of memory\n');
+    } finally {
+      await engine.stop();
+    }
+    expect(engine.stderrTail()).toBe('loading\nout of memory\n');
+  }, 60_000);
+
+  it('keeps 4 KiB of stderr only, and no broken character at the cut', async () => {
+    const port = await freePort();
+    const base = await fixture();
+    const recipe = withLaunch(base, [...base.launch.argv, '--noise']);
+    const engine = await launchRecipe(recipe, { model: 'none', port, ctx: 1 }, { cwd: FIXTURES });
+    try {
+      await expect.poll(engine.stderrTail, POLL).toMatch(/last line\.$/);
+      const tail = engine.stderrTail();
+      expect(tail).not.toMatch(/first line|stdout line|\ufffd/);
+      // 4096 bytes less the 11 of "\nlast line." leave 4085: 2042 whole letters and half a one.
+      expect(Buffer.byteLength(tail)).toBe(4_095);
+    } finally {
+      await engine.stop();
+    }
   });
 });
 

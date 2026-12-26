@@ -1,7 +1,9 @@
 // Test fixture for launchRecipe: a tiny loopback server whose /health answers 503 until it is
 // ready and 200 afterwards, like an engine that is still loading its model.
 //
-//   node health-server.mjs --port N [--ready-after-ms MS] [--never-ready] [--exit-code N]
+//   node health-server.mjs --port N [--model PATH] [--ready-after-ms MS] [--never-ready]
+//     [--exit-code N] [--noise]
+// `--model` is ignored. `--noise` writes to stdout and more than 4 KiB to stderr once healthy.
 //   node health-server.mjs --version
 import { createServer } from 'node:http';
 import { parseArgs } from 'node:util';
@@ -9,6 +11,8 @@ import { parseArgs } from 'node:util';
 const { values } = parseArgs({
   options: {
     port: { type: 'string' },
+    model: { type: 'string' },
+    noise: { type: 'boolean', default: false },
     'ready-after-ms': { type: 'string', default: '300' },
     'never-ready': { type: 'boolean', default: false },
     'exit-code': { type: 'string' },
@@ -46,6 +50,11 @@ const server = createServer((request, response) => {
 });
 
 server.listen(Number(values.port), '127.0.0.1');
+if (values.noise) {
+  process.stdout.write('stdout line\n');
+  // 2 bytes per letter and an ending of 11 bytes, so a 4 KiB cut falls inside a character.
+  process.stderr.write(`first line\n${'\u00e9'.repeat(4_000)}\nlast line.`);
+}
 
 process.on('SIGTERM', () => {
   server.close(() => process.exit(0));

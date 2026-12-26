@@ -95,6 +95,27 @@ describe('checkAll rejections (AC1)', () => {
     expect(report.errors.join('\n')).toMatch(/unknown placeholder \$\{home\}/);
   });
 
+  it.each(['model', 'port'])('P0-52 AC2: rejects a launch without ${%s}', async (name) => {
+    const report = await checkOne((recipe) => {
+      const launch = launchOf(recipe);
+      launch.argv = launch.argv.map((arg) => (arg === `\${${name}}` ? '1' : arg));
+    });
+    expect(report).toEqual({
+      ok: false,
+      checked: 1,
+      errors: [`recipes/llama-cpp-brew.json: launch: must use the placeholder \${${name}}`],
+    });
+  });
+
+  it('P0-52: accepts a required placeholder that only the launch env uses', async () => {
+    const report = await checkOne((recipe) => {
+      const launch = launchOf(recipe);
+      launch.argv = launch.argv.map((arg) => (arg === '${port}' ? '1' : arg));
+      launch.env = { ENGINE_PORT: '${port}' };
+    });
+    expect(report.errors).toEqual([]);
+  });
+
   it('rejects a version pattern without exactly one capture group', async () => {
     const report = await checkOne((recipe) => {
       (recipe.versionProbe as { pattern: string }).pattern = 'version: \\S+';

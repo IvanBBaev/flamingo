@@ -22,6 +22,10 @@
       "${port}",
       "--ctx-size",
       "${ctx}",
+      "--cache-ram",
+      "0",
+      "--ctx-checkpoints",
+      "0",
       "--moe-cache-mib",
       "${capMib}",
       "--moe-cache-host-mib",
@@ -37,6 +41,9 @@
     "https://github.com/ggml-org/llama.cpp/pull/33248",
     "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md",
     "https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md",
+    "https://github.com/kisasexypantera94/llama.cpp/blob/moe-disk-offload/tools/server/README.md",
+    "https://github.com/ggml-org/llama.cpp/pull/16391",
+    "https://github.com/ggml-org/llama.cpp/pull/15293",
     "https://github.com/ggml-org/llama.cpp/blob/master/LICENSE"
   ]
 }

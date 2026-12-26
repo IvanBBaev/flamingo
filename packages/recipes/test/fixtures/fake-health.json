@@ -10,7 +10,16 @@
     "pattern": "fake-health version (\\S+)"
   },
   "launch": {
-    "argv": ["node", "health-server.mjs", "--port", "${port}", "--ready-after-ms", "300"],
+    "argv": [
+      "node",
+      "health-server.mjs",
+      "--model",
+      "${model}",
+      "--port",
+      "${port}",
+      "--ready-after-ms",
+      "300"
+    ],
     "env": { "FIXTURE_CTX": "${ctx}" }
   },
   "health": { "path": "/health", "readyStatus": 200, "timeoutMs": 15000 },

@@ -31,6 +31,17 @@ describe('expandRecipe (AC2)', () => {
     }).toMatchSnapshot();
   });
 
+  it.each(RECIPE_IDS.filter((id) => id.startsWith('llama-cpp-')))(
+    'P0-52 AC1: %s reserves no prompt cache and no context checkpoints',
+    async (id) => {
+      const { argv } = expandRecipe(await load(id), VALUES);
+      for (const flag of ['--cache-ram', '--ctx-checkpoints']) {
+        expect(argv.filter((arg) => arg === flag)).toHaveLength(1);
+        expect(argv[argv.indexOf(flag) + 1]).toBe('0');
+      }
+    },
+  );
+
   it('is pure: same output for the same input, input untouched, environment ignored', async () => {
     const recipe = deepFreeze(await load('colibri-metal'));
     const before = structuredClone(recipe);

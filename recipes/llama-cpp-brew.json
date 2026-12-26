@@ -22,6 +22,10 @@
       "${port}",
       "--ctx-size",
       "${ctx}",
+      "--cache-ram",
+      "0",
+      "--ctx-checkpoints",
+      "0",
       "--metrics"
     ]
   },
@@ -33,6 +37,9 @@
     "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md",
     "https://github.com/ggml-org/llama.cpp/releases",
     "https://formulae.brew.sh/formula/llama.cpp",
+    "https://github.com/ggml-org/llama.cpp/blob/v1.1.0/tools/server/README.md",
+    "https://github.com/ggml-org/llama.cpp/pull/16391",
+    "https://github.com/ggml-org/llama.cpp/pull/15293",
     "https://github.com/ggml-org/llama.cpp/blob/master/LICENSE"
   ]
 }
