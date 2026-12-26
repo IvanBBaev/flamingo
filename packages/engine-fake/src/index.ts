@@ -4,12 +4,16 @@ import { fakeEngineArgs, type FakeEngineOptions } from './options.ts';
 import { createFakeEngine, FAKE_ENGINE_HOST } from './server.ts';
 
 export {
+  FAKE_DEATH_SIGNALS,
   FAKE_ENGINE_DEFAULTS,
+  FAKE_ENGINE_VERSION,
   FAKE_TOKENIZERS,
   FAKE_USAGES,
   fakeEngineArgs,
   parseFakeEngineArgs,
   resolveOptions,
+  type FakeCachedTokens,
+  type FakeDeathSignal,
   type FakeEngineOptions,
   type FakeTokenizer,
   type FakeUsage,
@@ -25,7 +29,7 @@ export {
   type FakeToken,
   type PromptTokenizer,
 } from './tokens.ts';
-export { FAKE_ENGINE_VERSION, LISTENING_PREFIX } from './main.ts';
+export { LISTENING_PREFIX } from './main.ts';
 
 /** Recipe that launches FakeEngine at 1000 tok/s decode and 50 000 tok/s prefill (run from the repository root). */
 export const FAKE_ENGINE_RECIPE = fileURLToPath(

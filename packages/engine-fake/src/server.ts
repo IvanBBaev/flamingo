@@ -6,7 +6,7 @@ import {
   type FakeEngineOptions,
   type ResolvedFakeEngineOptions,
 } from './options.ts';
-import { generateTokens, promptTokens, type FakeToken } from './tokens.ts';
+import { generateTokens, promptTokens, sharedPrefix, type FakeToken } from './tokens.ts';
 
 /** Only loopback; FakeEngine never listens on another interface. */
 export const FAKE_ENGINE_HOST = '127.0.0.1';
@@ -36,13 +36,44 @@ type ChatRequest = {
 
 class BadRequest extends Error {}
 
-/** Creates (but does not start) a FakeEngine HTTP server. */
-export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
+/**
+ * Creates (but does not start) a FakeEngine HTTP server. `onDeath` ends the process for the
+ * `die*` options; without it (in-process use) a dying engine only drops its connections and
+ * stops listening.
+ */
+export function createFakeEngine(
+  options: FakeEngineOptions = {},
+  onDeath?: () => void,
+): FakeEngine {
   const resolved = resolveOptions(options);
   const startedAt = performance.now();
   // Allocated and touched so the process footprint grows for real (--rss-mib).
   const ballast = resolved.rssMib > 0 ? Buffer.alloc(resolved.rssMib * 1024 * 1024, 1) : null;
+  const servedModel = resolved.servedModel ?? resolved.model;
+  const chatReadyAt = startedAt + resolved.loadMs + resolved.chatLoadMs;
+  const die = onDeath ?? (() => void close());
   let requestCount = 0;
+  let previousPrompt = '';
+  /** Tokens left before `dieAfterTokens` strikes, over all requests. */
+  let tokensToLive = resolved.dieAfterTokens ?? Infinity;
+  let chatsInFlight = 0;
+  let idleTimer: NodeJS.Timeout | undefined;
+
+  /** Starts the `dieIdleMs` countdown, at the earliest when the chat route is ready. */
+  function armIdleDeath(): void {
+    if (resolved.dieIdleMs === null || chatsInFlight > 0 || !server.listening) return;
+    clearTimeout(idleTimer);
+    const loading = Math.max(0, chatReadyAt - performance.now());
+    idleTimer = setTimeout(die, loading + resolved.dieIdleMs).unref();
+  }
+
+  function close(): Promise<void> {
+    clearTimeout(idleTimer);
+    return new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
 
   const server = createServer((req, res) => {
     void handle(req, res).catch((error: unknown) => {
@@ -64,12 +95,18 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     if (req.method === 'GET' && path === '/v1/models') {
       sendJson(res, 200, {
         object: 'list',
-        data: [{ id: resolved.model, object: 'model', created: 0, owned_by: 'memfit-fake' }],
+        data: [{ id: servedModel, object: 'model', created: 0, owned_by: 'memfit-fake' }],
       });
       return;
     }
     if (req.method === 'POST' && path === '/v1/chat/completions') {
-      if (performance.now() - startedAt < resolved.loadMs) {
+      chatsInFlight += 1;
+      clearTimeout(idleTimer);
+      res.once('close', () => {
+        chatsInFlight -= 1;
+        armIdleDeath();
+      });
+      if (performance.now() < chatReadyAt) {
         sendJson(res, 503, { error: { message: 'loading model', type: 'unavailable_error' } });
         return;
       }
@@ -93,42 +130,75 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     const tokens = generateTokens(
       resolved.seed,
       chat.prompt,
-      chat.maxTokens,
+      resolved.emptyAnswer ? 0 : chat.maxTokens,
       resolved.divergeAt,
       chat.logprobs ? Math.max(1, chat.topLogprobs) : 0,
     );
     const prefillMs = (chat.promptTokens / resolved.prefillRate) * 1000;
     const tokenMs = 1000 / resolved.decodeRate;
-    /** Token k is due at t0 + prefill + k / decodeRate, on an absolute schedule (no drift). */
-    const dueAt = (k: number): number => t0 + prefillMs + k * tokenMs;
+    /**
+     * Token k is due at t0 + prefill + k / decodeRate, on an absolute schedule (no drift);
+     * a stall moves its token and all later ones.
+     */
+    const dueAt = (k: number): number =>
+      t0 + prefillMs + k * tokenMs + (k >= resolved.stallAtToken ? resolved.stallMs : 0);
     let closed = false;
     res.on('close', () => {
       closed = true;
     });
     const created = Math.floor(Date.now() / 1000);
+    const cached = cachedPromptTokens(chat);
+    previousPrompt = chat.prompt;
     const usage = {
       ...(resolved.usage === 'no-prompt' ? {} : { prompt_tokens: chat.promptTokens }),
       completion_tokens: tokens.length,
       total_tokens: chat.promptTokens + tokens.length,
+      ...(cached === null ? {} : { prompt_tokens_details: { cached_tokens: cached } }),
+    };
+    /** What the last event (or the plain answer) carries besides usage; empty by default. */
+    const closing = (firstAt: number, lastAt: number): Record<string, unknown> => {
+      const timings = {
+        ...(cached === null ? {} : { cache_n: cached }),
+        ...engineTimings(chat.promptTokens - (cached ?? 0), tokens.length, t0, firstAt, lastAt),
+      };
+      return {
+        ...(Object.keys(timings).length === 0 ? {} : { timings }),
+        ...(resolved.truncatedPrompt ? { truncated: true } : {}),
+      };
     };
 
     if (!chat.stream) {
-      await sleepUntil(dueAt(Math.max(0, tokens.length - 1)));
+      const dies = tokens.length > 0 && tokensToLive <= tokens.length;
+      const generated = dies ? tokensToLive : tokens.length;
+      tokensToLive -= generated;
+      await sleepUntil(dueAt(Math.max(0, generated - 1)));
       if (closed) return;
+      if (dies) {
+        die();
+        return;
+      }
+      const text = (part: readonly FakeToken[]): string => part.map((token) => token.text).join('');
       sendJson(res, 200, {
         id,
         object: 'chat.completion',
         created,
-        model: resolved.model,
+        model: servedModel,
         choices: [
           {
             index: 0,
-            message: { role: 'assistant', content: tokens.map((token) => token.text).join('') },
+            message: {
+              role: 'assistant',
+              content: text(tokens.slice(resolved.reasoningTokens)),
+              ...(resolved.reasoningTokens === 0
+                ? {}
+                : { reasoning_content: text(tokens.slice(0, resolved.reasoningTokens)) }),
+            },
             logprobs: chat.logprobs ? { content: tokens.map(logprobEntry) } : null,
-            finish_reason: 'length',
+            finish_reason: resolved.finishReason,
           },
         ],
         usage,
+        ...closing(dueAt(0), performance.now()),
       });
       return;
     }
@@ -139,52 +209,120 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
       connection: 'keep-alive',
     });
     const chunk = (choices: unknown[], extra: Record<string, unknown> = {}): string =>
-      `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model: resolved.model, choices, ...extra })}\n\n`;
+      `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model: servedModel, choices, ...extra })}\n\n`;
     let k = 0;
+    let firstAt = 0;
+    let lastAt = 0;
     while (k < tokens.length) {
       await sleepUntil(dueAt(k));
       if (closed) return;
+      if (tokensToLive === 0) {
+        die();
+        return;
+      }
+      lastAt = performance.now();
+      if (k === 0) firstAt = lastAt;
       let batch = '';
       // Every token that is due goes out now, each as its own event.
-      while (k < tokens.length && dueAt(k) <= performance.now()) {
+      while (k < tokens.length && tokensToLive > 0 && dueAt(k) <= performance.now()) {
         const token = tokens[k] as FakeToken;
+        const part =
+          k < resolved.reasoningTokens
+            ? { reasoning_content: token.text }
+            : { content: token.text };
         batch += chunk([
           {
             index: 0,
-            delta: k === 0 ? { role: 'assistant', content: token.text } : { content: token.text },
+            delta: k === 0 ? { role: 'assistant', ...part } : part,
             logprobs: chat.logprobs ? { content: [logprobEntry(token)] } : null,
             finish_reason: null,
           },
         ]);
         k += 1;
+        tokensToLive -= 1;
+      }
+      if (tokensToLive === 0) {
+        // The tokens sent before the death must reach the client.
+        await new Promise<void>((resolve) => res.write(batch, () => resolve()));
+        die();
+        return;
       }
       res.write(batch);
     }
-    let tail = chunk([{ index: 0, delta: {}, logprobs: null, finish_reason: 'length' }]);
-    if (chat.includeUsage) tail += chunk([], { usage });
+    if (resolved.emptyAnswer) {
+      await sleepUntil(dueAt(0));
+      if (closed) return;
+      firstAt = lastAt = performance.now();
+    }
+    const last = closing(firstAt, lastAt);
+    let tail = chunk(
+      [{ index: 0, delta: {}, logprobs: null, finish_reason: resolved.finishReason }],
+      chat.includeUsage ? {} : last,
+    );
+    if (chat.includeUsage) tail += chunk([], { usage, ...last });
     res.end(`${tail}data: [DONE]\n\n`);
+  }
+
+  function cachedPromptTokens(chat: ChatRequest): number | null {
+    if (resolved.cachedTokens === null) return null;
+    const cached =
+      resolved.cachedTokens === 'prefix'
+        ? promptTokens(sharedPrefix(chat.prompt, previousPrompt), {
+            ...resolved,
+            templateTokens: 0,
+          })
+        : resolved.cachedTokens;
+    return Math.min(cached, chat.promptTokens);
+  }
+
+  /**
+   * The engine's own counters, or nothing without `engineTimings`. The rates come from this
+   * process's clock, so without cached tokens only the factor separates them from what a
+   * client measures. As in llama.cpp, the prompt counters leave cached tokens out.
+   */
+  function engineTimings(
+    evaluated: number,
+    predicted: number,
+    t0: number,
+    firstAt: number,
+    lastAt: number,
+  ): Record<string, number> {
+    const factor = resolved.engineTimings;
+    if (factor === null) return {};
+    const prefill = firstAt > t0 ? (evaluated / (firstAt - t0)) * 1000 : resolved.prefillRate;
+    const decode =
+      predicted > 1 && lastAt > firstAt
+        ? ((predicted - 1) / (lastAt - firstAt)) * 1000
+        : resolved.decodeRate;
+    return {
+      prompt_n: evaluated,
+      prompt_per_second: prefill * factor,
+      predicted_n: predicted,
+      predicted_per_second: decode * factor,
+    };
   }
 
   return {
     options: resolved,
     server,
     ballastBytes: ballast?.length ?? 0,
-    listen() {
+    async listen() {
+      if (resolved.dieLaunchMs !== null) {
+        await sleep(resolved.dieLaunchMs);
+        die();
+        throw new Error('FakeEngine died at launch (dieLaunchMs)');
+      }
       return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(resolved.port, FAKE_ENGINE_HOST, () => {
           server.off('error', reject);
+          armIdleDeath();
           const address = server.address();
           resolve(typeof address === 'object' && address !== null ? address.port : resolved.port);
         });
       });
     },
-    close() {
-      return new Promise((resolve) => {
-        server.close(() => resolve());
-        server.closeAllConnections();
-      });
-    },
+    close,
   };
 }
 

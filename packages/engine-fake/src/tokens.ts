@@ -129,6 +129,15 @@ export function promptTokens(text: string, tokenizer: PromptTokenizer): number {
   return tokenizer.templateTokens + tokens;
 }
 
+/** The leading words `text` shares with `previous`, joined by single spaces. */
+export function sharedPrefix(text: string, previous: string): string {
+  const words = text.split(/\s+/).filter((word) => word !== '');
+  const before = previous.split(/\s+/).filter((word) => word !== '');
+  let count = 0;
+  while (count < words.length && words[count] === before[count]) count += 1;
+  return words.slice(0, count).join(' ');
+}
+
 export type TopLogprob = { readonly token: string; readonly logprob: number };
 export type FakeToken = {
   readonly text: string;
