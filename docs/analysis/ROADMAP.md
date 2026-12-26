@@ -1491,7 +1491,7 @@ lose a result: take them first.
 | P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-66, P0-67, P0-68, P0-69 |
 | P0-71 | K1 preparation on the Mac | owner | blocked-owner | P0-70 |
 | P0-72 | Read-only lookups for `memfit status` | H, I | done | P0-64, P0-65 |
-| P0-73 | Gateway tests on a loaded host | H | open | P0-64, P0-72 |
+| P0-73 | Gateway tests on a loaded host | H | done | P0-64, P0-72 |
 
 ### Not in this round
 
