@@ -123,6 +123,7 @@ At most **four** sessions at once. Measurement stories run one at a time, under
 | 3a | P0-18 → P0-19 → P0-20 → P0-21 · W0-03 | The four P0 stories share one lane and run in this order: each edits `packages/bench`. Agent-only; not while a measurement runs on the Mac. |
 | 3b | W0-01a → W1-04 · W1-07 · W1-12 | Before K1 by owner decision of 2026-12-23: contracts and stories that no measurement can change. W1-08 and W1-09 follow W1-07. Agent-only. |
 | 3c | W0-01c → W1-06 | Before K1 by owner decision of 2026-12-26: the gateway rests on ADR 0004 only. Agent-only. |
+| 3d | Round 4: P0-38 · P0-39, then up to four of its lanes at once | Before K1, asked for by the owner on 2026-12-26: 34 rows outside the release table, cut into lanes with separate files (see "Round 4: parallel lanes before K1"). Sessions start with an ID. Agent-only; not while a measurement runs on the Mac. |
 | 4 | Owner: P0-08 → P0-09 (W0-02 at any time) | Serial on the Mac; needs D4. P0-09 waits for P0-21. |
 | 5 | P0-15 · P0-16 | Short; can share a step. |
 | 6 | W0-01b | Alone (edits the contracts index, a hot file). |
@@ -151,6 +152,9 @@ only steps 1–3 and the post-launch harness stories can move.
 - `scripts/gate.sh`;
 - `apps/cli/src/registry.ts`, `packages/contracts/src/index.ts`;
 - every `packages/*/package.json` and `apps/*/package.json` (dependencies are fixed by P0-01).
+
+Round 4 has one more editor: P0-38, its skeleton story, for the hot files its **Owns** names.
+It runs before every lane of the round, as P0-01 ran before the first wave.
 
 One planned exception after the freeze: W2-06 adds a contract, so it is the dedicated serial
 contract story that [data-contracts §1](../architecture/data-contracts.md) asks for. It runs
@@ -1391,3 +1395,1031 @@ would run with all the memory of the Mac.
      lock after SIGINT and after SIGHUP.
 - **Out of scope:** starting the engine; a real ballast or model run; the K2 run itself.
 - **Stop if:** the hold needs root or a change in a frozen contract.
+
+## Round 4: parallel lanes before K1 (2026-12-26)
+
+Rounds 1 to 3 ran as one chain, because every item wrote `packages/bench`. Round 4 is cut so
+that several sessions can build at the same time while X1 waits for a quiet Mac. Two opening
+stories move the shared code apart; after them each lane owns its own files, and a story is
+free as soon as the stories it depends on are done. The items come from the feature review of
+2026-12-26. Rows marked † close a finding that can put a wrong number into a valid row or
+lose a result: take them first.
+
+### Rules
+
+- Outside the estimated release table, like rounds 1 to 3.
+- FakeEngine, fakes and fixtures only: no real engine, no model file, no download. What needs
+  the Mac is collected in P0-71 for the owner.
+- At most four sessions at once (ADR 0009 §2). Start each with its ID,
+  `%-start-on-roadmap <ID>`. Without an ID the script takes the first free row of the whole
+  roadmap, and that is P0-08, the owner's calibration.
+- No measurement on the Mac while round 4 sessions run, and no round 4 session while a
+  measurement runs.
+- A story writes inside the paths of its lane (table below), narrowed by its own **Owns**. It
+  may read another lane's package through its exports and never edits it.
+- A lane owns one or two v0 contract files and the matching part of `data-contracts.md`.
+  Every new contract field is optional, so records written before still validate. The frozen
+  contracts (`gguf`, `net`, `catalogue`, `gateway`) do not change.
+- Hot files (§3) are edited by P0-38 only.
+- FakeEngine gets its new modes in P0-39. Afterwards lane A owns the package. A story of
+  another lane that needs a mode P0-39 did not add stops and reports.
+- `docs/method.md` is written by P0-69 and then by P0-70, by no other story. The method
+  version stays `bench/3` until P0-70.
+- P0-44 and P0-53 wait for the owner. One that is unblocked runs before P0-70 starts or after
+  P0-70 is done.
+
+### Lanes
+
+| Lane | Paths | v0 contract file · part of `data-contracts.md` |
+|---|---|---|
+| A Requests | `packages/bench/src/{client,workloads}/**`; `packages/engine-fake/**` (after P0-39) | `workload.ts` · §3.12 |
+| B Host | `packages/host-probe/src/{hardware,memory}/**`; `packages/bench/src/phases/validity/**` | `host-report.ts`, `validity.ts` · §3.5 and the `ValidityReport` block of §3.4 |
+| C Memory | `packages/footprint/**`; `packages/bench/src/sampling/**` | `memory.ts` · §3.1 |
+| D Cap | `packages/bench/src/phases/cache/**`; `packages/bench/src/hold/**`; `apps/cli/src/commands/hold*.ts` | `cache-state.ts` · the `CacheState` block of §3.4 |
+| E Recipes | `packages/recipes/**`; `recipes/*.json` | `recipe.ts` · §3.2 |
+| F Reports | `packages/bench/src/record/report.ts`, `packages/bench/src/record/report/**`; `packages/bench/src/phases/parity/**`; `apps/cli/src/commands/bench-report*.ts` | `parity.ts` · the `ParityReport` block of §3.4 |
+| G Runner | `packages/bench/src/runner/**`; `packages/bench/src/record/{index,model}.ts`; `packages/bench/src/lock/**`; `packages/bench/src/index.ts`; `apps/cli/src/commands/bench.ts`, `bench.test.ts` | `bench-record.ts` · §3.3 |
+| H Gateway | `packages/gateway/**` | none: `GatewayConfig` is frozen |
+| I Models | `packages/models/**`; `apps/cli/src/commands/{models,pull,import}*.ts` | none: the catalogue is frozen |
+| J CLI | three stories with separate files: `apps/cli/src/commands/inspect*.ts` (P0-66); `apps/cli/src/{cli,main,command,version,index}.ts`, `apps/cli/src/commands/net*.ts`, `apps/cli/test/**`, `packages/net/**`, `docs/privacy.md` §3 and §4 (P0-67); `apps/cli/src/commands/{status,clean}*.ts`, `docs/privacy.md` §6 (P0-68) | none |
+| K Documents | `docs/method.md`; `docs/third-party.md` | none |
+
+### Order
+
+| Step | Free at the same time | Notes |
+|---|---|---|
+| 1 | P0-38 · P0-39 · P0-64 · P0-65 · P0-69 | The two openers, and three stories that need neither. |
+| 2 | P0-40 · P0-45 · P0-48 · P0-50 · P0-52 · P0-54 · P0-58 · P0-66 · P0-67 | The first story of each lane. P0-68 follows P0-64 and P0-65. |
+| 3 | each lane goes on in the order of its rows | Lane G is the longest chain: six stories. |
+| 4 | P0-70 | Alone: it writes across `packages/bench`. |
+| 5 | P0-71 | The owner, on the Mac. |
+
+| ID | Item | Lane | Status | Depends on |
+|---|---|---|---|---|
+| P0-38 | Round 4 skeleton: stubs, seams and shared files | opener | open | P0-37 |
+| P0-39 | FakeEngine modes for round 4 | opener | open | P0-37 |
+| P0-40 | Reasoning tokens and answer checks † | A | open | P0-38, P0-39 |
+| P0-41 | Prompt-cache reuse check and the engine's own counters † | A | open | P0-40 |
+| P0-42 | Prompts from real text and code † | A | open | P0-41 |
+| P0-43 | The missing sized workloads † | A | open | P0-42 |
+| P0-44 | Agent-session workload | A | blocked-owner | P0-43 |
+| P0-45 | Low Power Mode, thermal source and host facts † | B | open | P0-38 |
+| P0-46 | Quiet-machine pre-flight | B | open | P0-45 |
+| P0-47 | In-run reason for a missed footprint peak | B | open | P0-46, P0-49 |
+| P0-48 | Kernel peak cross-check † | C | open | P0-38 |
+| P0-49 | Paging evidence † | C | open | P0-48 |
+| P0-50 | Enforcement that cannot fail silently † | D | open | P0-38 |
+| P0-51 | `hold`: a command under the cap, and a report | D | open | P0-50 |
+| P0-52 | Recipes: pinned reservations, required placeholders, engine output † | E | open | P0-38 |
+| P0-53 | Recipes for mlx-lm, Ollama and LM Studio | E | blocked-owner | P0-52 |
+| P0-54 | Compare memory and latency, not only speed † | F | open | P0-38 |
+| P0-55 | Report content | F | open | P0-54 |
+| P0-56 | Thresholds from a file, and the 4K prefill line | F | open | P0-55, P0-43 |
+| P0-57 | Compare across engines and quantisations; rows that did not fit | F | open | P0-56, P0-47, P0-58 |
+| P0-58 | A record when the engine dies under the cap † | G | open | P0-38, P0-39 |
+| P0-59 | Matrix order, wall cap and crash journal † | G | open | P0-58 |
+| P0-60 | Run guards | G | open | P0-59, P0-46, P0-50, P0-52 |
+| P0-61 | Model facts and the served model in the record | G | open | P0-60 |
+| P0-62 | Run ergonomics | G | open | P0-61 |
+| P0-63 | Recheck after an engine update | G | open | P0-62, P0-54 |
+| P0-64 | Gateway: `x-api-key`, path list, content type, idle timeout | H | open | — |
+| P0-65 | `models info`, `models verify` and JSON listings | I | open | — |
+| P0-66 | `memfit inspect` | J | open | P0-38 |
+| P0-67 | CLI shell: help per command, suggestions, `--offline` everywhere, `net log` | J | open | P0-38 |
+| P0-68 | `memfit status` and `memfit clean` | J | open | P0-38, P0-64, P0-65 |
+| P0-69 | Documents in step | K | open | — |
+| P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-69 |
+| P0-71 | K1 preparation on the Mac | owner | blocked-owner | P0-70 |
+
+### Not in this round
+
+- **Needs an owner or ADR decision:** engine-specific routes such as `/props` and `/metrics`
+  (ADR 0008 §3); new recipe fields, placeholders and variants (ADR 0008 §2, §4); a key for
+  benched engines; a stock / tuned track and `bench --tune`; a second validity tier for
+  `community` rows; `watch <pid>` and attach mode; a gateway that reads request bodies
+  (ADR 0004 §5); `MEMFIT_HOME` and a config file (both touch defaults that frozen contracts
+  describe); a cache of model digests.
+- **Needs real rows:** context and budget sweeps, concurrency, noise-aware verdicts, named
+  baselines and history, quantisation loss, calibration of the estimator.
+- **Belongs to an existing story:** additions to `doctor` (W1-03), `plan` (W1-05), the
+  results checker (W1-10), the site (W1-11, W1-16) and the release (W2-01). They are proposed
+  to the owner with those stories, not here.
+
+### P0-38 — Round 4 skeleton: stubs, seams and shared files
+
+**Feature:** ADR 0009 §3 · **Wave:** P0 · **Lane:** opener · **Deps:** P0-37
+
+The one story of the round that edits hot files. It changes no behaviour: it moves code and
+adds empty places, so that the lanes never meet in one file.
+
+- **Owns:** the hot files `apps/cli/src/registry.ts`, `packages/bench/package.json`,
+  `pnpm-lock.yaml`, `eslint.config.mjs` (the `bench` entry of `GRAPH`), `scripts/gate.sh` and
+  `packages/contracts/src/index.ts`; `apps/cli/src/commands/{inspect,status,clean,net}.ts`
+  (new stubs); `apps/cli/src/commands/bench*.ts`; `apps/cli/test/cli.test.ts`;
+  `packages/contracts/src/{workload,bench-record}.ts`; `packages/contracts/{test,scripts}/**`;
+  `packages/bench/src/{runner,workloads}/**`; `packages/footprint/{src,test}/**`;
+  `docs/architecture/data-contracts.md` (§2, §3.3 and a new §3.12).
+- **Reads:** ADR 0009; this section; `packages/bench/src/runner/index.ts`;
+  `scripts/check-rules.mjs`.
+- **Build:**
+  - Commands: `inspect`, `status`, `clean` and `net` are registered as stubs that print
+    "not implemented" and exit 2, as P0-01 did for the first commands.
+  - Dependency: `@memfit/bench` may import `@memfit/gguf-meta` (manifest, lockfile and the
+    lint graph).
+  - Gate: the test step runs with `HOME` on a new temporary directory, removed afterwards, so
+    that no test reads or writes the real `~/.memfit`.
+  - CLI: the `--report` / `--compare` branch of `bench.ts` and its usage lines move to
+    `bench-report.ts`; `bench.ts` hands over to it.
+  - Contracts: a new `workload.ts` takes `benchWorkloadNameSchema`, `benchResultsSchema`, the
+    latency shape and the prompt-size shape out of `bench-record.ts`, unchanged, and adds an
+    empty strict `requestEvidenceSchema`. The record gains the optional field `requests` of
+    that type. §3.12 documents the file and the documentation test covers it.
+  - Workloads: `DEFAULT_WORKLOADS` (today's five) is what the runner, the matrix, the dry run
+    and the CLI select when no workload is named; `WORKLOAD_NAMES` stays the list of accepted
+    names. `requestEvidence(runs, size)` returns nothing yet; the runner stores what it
+    returns in `requests`.
+  - Memory: `mergeSeries` in `@memfit/footprint` joins the series of several launches the way
+    `runner/index.ts` does inline today (quality, tree changes, source, residency, rate, peak,
+    sample offsets), and the runner calls it.
+- **AC:**
+  1. The gate is green. No existing test changes what it expects, apart from the command
+     list and the imports of moved names.
+  2. The same FakeEngine run writes a record with the same `configuration.id` before and
+     after, and the record fixtures written before still validate.
+  3. Each new command exits 2 with "not implemented" and appears in the help.
+  4. A test proves that the test step of the gate sees a `HOME` other than the user's.
+  5. The `mergeSeries` tests cover what the inline code covered: the lowest rate, the longest
+     gap, a launch without quality values, the sample offsets.
+  6. The self-check of the lint rules passes with the new graph edge.
+- **Stop if:** a seam cannot be cut without changing the bytes of a record, or a test needs
+  the real home directory.
+
+### P0-39 — FakeEngine modes for round 4
+
+**Feature:** F02 · **Wave:** P0 · **Lane:** opener · **Deps:** P0-37
+
+Every lane tests against FakeEngine. The modes they need are added once, here, so that no
+later story has to edit the package from outside lane A.
+
+- **Owns:** `packages/engine-fake/**`.
+- **Reads:** `packages/engine-fake/src/{options,server,tokens}.ts`; engine-contract §5 and §7.
+- **Build:** options, each off by default:
+  - Reasoning: a number of events with `delta.reasoning_content` before the content;
+    `usage.completion_tokens` counts both kinds.
+  - Prompt cache: `usage.prompt_tokens_details.cached_tokens` and `timings.cache_n`, as a
+    fixed number or as the words a prompt shares with the one before.
+  - Engine timings: `timings.prompt_n`, `predicted_n`, `prompt_per_second` and
+    `predicted_per_second`, with a factor that makes them differ from the wall clock.
+  - Answers: a chosen `finish_reason`, a marker for a truncated prompt, an answer without a
+    token.
+  - Stall: a pause of a given length before a given token.
+  - Death: exit with a code or a signal at launch, after a number of tokens, or while idle,
+    with a text on stderr.
+  - Readiness: the health route answers ready while the chat route still refuses for a given
+    time.
+  - Identity: the version the probe reports, and `/v1/models` with a settable model name.
+- **AC:**
+  1. One test per mode against the running server.
+  2. With every option off the server behaves as before: the existing tests pass unchanged
+     and the timing tests keep their medians.
+- **Stop if:** a mode needs a new dependency.
+
+### P0-40 — Reasoning tokens and answer checks
+
+**Feature:** F02 · **Wave:** P0 · **Lane:** A · **Deps:** P0-38, P0-39
+
+The client times only `delta.content` events. A model that streams its reasoning separately
+sends fewer content events than `completion_tokens`, and `measure` then throws "content event
+count differs from completion token usage". Both catalogue models are reasoning models.
+
+- **Owns:** `packages/bench/src/{client,workloads}/**`; contracts `workload.ts`;
+  data-contracts §3.12.
+- **Reads:** `packages/bench/src/client/index.ts` (stream handling);
+  `packages/bench/src/workloads/index.ts` (`measure`);
+  `packages/bench/src/phases/parity/index.ts`.
+- **Build:**
+  - Every generated-token event is timed: content, and reasoning in `delta.reasoning_content`
+    or `delta.reasoning`. `text` and `pieces` stay content only, so parity compares what it
+    compared before.
+  - `ttftMs` is the first event of either kind; `firstAnswerMs` is the first content event.
+    The decode rate uses all timed events against `completion_tokens`.
+  - A measured request is rejected like an incomplete stream when the engine reports the
+    prompt as truncated, or when the answer has no generated token.
+  - `requests` stores the smallest and the largest number of reasoning events over the
+    measured requests, and the median `firstAnswerMs`.
+- **AC:**
+  1. FakeEngine with reasoning events: `decode-8k` completes, the rate is within the existing
+     tolerance of the scripted rate, and the record carries the counts.
+  2. Without reasoning events every result equals today's.
+  3. A truncated prompt and an empty answer each end the workload with an error that names
+     the cause.
+  4. A parity run on a reasoning stream compares content only.
+- **Stop if:** a reasoning stream cannot be timed through the OpenAI chat route (ADR 0008 §3).
+
+### P0-41 — Prompt-cache reuse check and the engine's own counters
+
+**Feature:** F02 · **Wave:** P0 · **Lane:** A · **Deps:** P0-40
+
+Every measured prompt starts with a unique word, so that no request reuses a cached prefix.
+Nothing checks that the engine agreed. The engine's own rates are not kept either.
+
+- **Owns:** `packages/bench/src/{client,workloads}/**`; contracts `workload.ts`;
+  data-contracts §3.12.
+- **Reads:** `packages/bench/src/client/index.ts`; engine-contract §5.
+- **Build:**
+  - Where the engine reports them, the client reads the cached prompt tokens
+    (`usage.prompt_tokens_details.cached_tokens`, `timings.cache_n`) and the engine's own
+    counts and rates (`timings.prompt_n`, `predicted_n`, `prompt_per_second`,
+    `predicted_per_second`).
+  - A measured request with more cached tokens than the template reserve
+    (`TEMPLATE_RESERVE_TOKENS`) is rejected like an incomplete stream.
+  - `requests` stores whether the engine reported cached tokens, the largest count, the
+    median of the engine's decode and prefill rates, and the largest relative difference
+    between the engine's rate and memfit's. There is no threshold yet: X1 sets one.
+- **AC:**
+  1. FakeEngine reports 3,000 cached tokens on a measured request: the workload ends with an
+     error that names the request and the count.
+  2. A count within the reserve passes and is recorded.
+  3. An engine that reports neither value: `requests` says so and nothing fails.
+  4. With engine timings skewed by 20 %, the recorded difference is within one percentage
+     point of 20 %.
+- **Out of scope:** a validity threshold for the clock difference; the metrics route.
+
+### P0-42 — Prompts from real text and code
+
+**Feature:** F02 · **Wave:** P0 · **Lane:** A · **Deps:** P0-41
+
+Prompts are random draws from 64 common words. Word salad routes the experts of a MoE model
+unlike code or prose, so speed and memory can differ from real use.
+
+- **Owns:** `packages/bench/src/{client,workloads}/**`; contracts `workload.ts`;
+  data-contracts §3.12.
+- **Reads:** `packages/bench/src/workloads/{index,sizing}.ts`; ADR 0007.
+- **Build:**
+  - A corpus written for memfit: original text under the repository licence, with no
+    third-party material (ADR 0007). TypeScript source and English technical prose, about
+    half each, at least 6,000 words in passages. It lives in TypeScript modules under
+    `packages/bench/src/workloads/corpus/`, so the bundle carries it.
+  - A prompt is its label line followed by passages in an order seeded by the label, cut to
+    exactly the number of words asked for. The label line still names the workload and the
+    request, so no two requests share a prefix.
+  - `requests` stores the corpus digest and, from the sizing pass, the tokens per word and
+    the template overhead.
+- **AC:**
+  1. A prompt is the same for the same label and word count, has exactly that many
+     whitespace-separated words, and two labels give different first lines.
+  2. The sizing pass converges within its request limit on FakeEngine at 1.3 tokens per word
+     and with the irregular tokenizer.
+  3. The record round-trips with the corpus digest and the sizing values.
+  4. The FakeEngine timing tests keep their medians within the current tolerance.
+- **Out of scope:** the method version (P0-70).
+- **Stop if:** the sizing pass no longer converges within six requests per workload.
+
+### P0-43 — The missing sized workloads
+
+**Feature:** F02 · **Wave:** P0 · **Lane:** A · **Deps:** P0-42
+
+One K1 outcome is "decode holds but prefill < 30 tok/s at 4K" (joint session, K1 table). No
+4K workload exists, so that outcome cannot be read from records.
+
+- **Owns:** `packages/bench/src/{client,workloads}/**`; contracts `workload.ts`;
+  data-contracts §3.12.
+- **Reads:** `packages/bench/src/workloads/index.ts`; `packages/bench/src/runner/dry-run.ts`.
+- **Build:** `prefill-cold-4k` (4096), `prefill-cold-16k` (16384), `ttft-warm-8k` (8192) and
+  `ttft-warm-32k` (32768), each with one output token and defined like its siblings. They are
+  not in `DEFAULT_WORKLOADS`: `--workload` or a matrix cell selects them.
+- **AC:**
+  1. Each runs against FakeEngine at a context that fits and is skipped at one that does not.
+  2. A run without `--workload` still measures today's five.
+  3. A matrix cell accepts the new names, the dry run estimates them and the records
+     validate.
+- **Out of scope:** the K1 table (P0-56); the K1 matrix files (P0-71).
+- **Stop if:** the dry run needs a change in the runner to estimate them.
+
+### P0-44 — Agent-session workload
+
+**Feature:** F02 · **Wave:** P0 · **Lane:** A · **Deps:** P0-43 · waits for the owner
+
+A scripted session of several turns: a tools block of 15 to 25 thousand tokens, a context
+that grows, one turn that changes the prefix. Results: the peak over the session, the time to
+first token per turn, the cached tokens per turn. It is the largest story of the round and
+adds v0 fields.
+
+- **Owner first:** whether it is built before K1 and whether it joins the K1 matrix. The
+  story is specified when the row is set to `open`.
+
+### P0-45 — Low Power Mode, thermal source and host facts
+
+**Feature:** F03 · **Wave:** P0 · **Lane:** B · **Deps:** P0-38
+
+Low Power Mode slows the chip on mains power too, and no check reads it. The thermal state
+comes from `pmset -g therm`, which shows recorded warnings only.
+
+- **Owns:** `packages/host-probe/src/hardware/**`; `packages/bench/src/phases/validity/**`;
+  contracts `host-report.ts`, `validity.ts`; data-contracts §3.5 and the `ValidityReport`
+  block of §3.4.
+- **Reads:** `packages/host-probe/src/hardware/{index,parse}.ts`; ADR 0002 §2.
+- **Build:**
+  - One `osascript -l JavaScript` call, limited in time, reads `NSProcessInfo`
+    (`isLowPowerModeEnabled`, `thermalState`) and Metal's `recommendedMaxWorkingSetSize`.
+    `sysctl hw.model` gives the Mac model.
+  - `HostReport` gains `lowPowerMode`, `model`, `gpuWorkingSetBytes` and `notes`: one line
+    for each value that could not be read, with the default used. Today those lines go to a
+    callback that nobody shows.
+  - Thermal: `thermalState` maps to `nominal`, `fair`, `serious` or `critical` and is the
+    first source; `pmset` stays as the fallback. The in-run probe uses the same source and
+    reads it at most once every five seconds.
+  - Pre-flight: Low Power Mode on gives the reason `low power mode`. An unreadable value
+    gives `low power mode unreadable`, as an unreadable power source counts as battery. The
+    pre-flight block records the value.
+  - The new host fields stay out of the machine fingerprint.
+- **AC:**
+  1. Fixtures for on, off and unreadable give the field and the reason.
+  2. `thermalState` 1 gives `thermal: fair` and INVALID; a failed `osascript` falls back to
+     `pmset`.
+  3. A FakeEngine record round-trips with the new fields and keeps its `machineSha256`.
+  4. `notes` names an unset wire limit.
+  5. Where `osascript` exists, an opt-in test reads the three values with the real tool.
+- **Stop if:** a value needs root or native code.
+
+### P0-46 — Quiet-machine pre-flight
+
+**Feature:** F03 · **Wave:** P0 · **Lane:** B · **Deps:** P0-45
+
+The free-memory check uses `os.freemem`, which leaves out the file cache and reads low on
+macOS: with a warm model file it can fail a machine that has room. No check sees another
+engine that already holds a model.
+
+- **Owns:** `packages/host-probe/src/{hardware,memory}/**`;
+  `packages/bench/src/phases/validity/**`; contracts `host-report.ts`, `validity.ts`;
+  data-contracts §3.5 and the `ValidityReport` block of §3.4.
+- **Reads:** `packages/host-probe/src/memory/{index,parse}.ts`;
+  `packages/bench/src/phases/validity/index.ts` (`checkPreflight`).
+- **Build:**
+  - `HostReport` gains `availableBytes`: the free, inactive, speculative and purgeable pages
+    of `vm_stat`, which macOS can hand out without swapping. The pre-flight compares it with
+    the minimum and records it next to `freeBytes`. The minimum stays provisional until X1.
+  - `HostReport` gains `otherEngines`: running model servers from a fixed list of program
+    names (`llama-server`, `ollama`, LM Studio, `mlx_lm` and the like) whose resident size
+    is above 1 GiB, with the name and the size only. Each gives the reason
+    `another engine holds memory: <name> <GiB>`.
+  - A program outside the list never enters a record.
+- **AC:**
+  1. A `vm_stat` fixture with many inactive pages passes where `freeBytes` alone failed, and
+     both values are in the record.
+  2. A process list with a 5 GiB `ollama` gives the reason; one of 200 MiB does not.
+  3. A process that is not on the list is not recorded.
+  4. Both checks show in `--dry-run`, which already uses `checkPreflight`.
+- **Stop if:** the process list needs more than `ps`.
+
+### P0-47 — In-run reason for a missed footprint peak
+
+**Feature:** F03 · **Wave:** P0 · **Lane:** B · **Deps:** P0-46, P0-49
+
+- **Owns:** `packages/bench/src/phases/validity/**`; contracts `validity.ts`;
+  data-contracts, the `ValidityReport` block of §3.4.
+- **Reads:** `packages/contracts/src/memory.ts` (after P0-48 and P0-49); ADR 0002 §2.
+- **Build:**
+  - `inRunReasons` compares the kernel's peak (P0-48) with the sampled footprint maximum.
+    When the kernel's is higher by more than the tolerance (provisional: the larger of 1 %
+    and 64 MiB), the run gets the reason
+    `footprint peak missed between samples: kernel <MiB>, sampled <MiB>`.
+  - A series without the kernel value gets no reason.
+  - Page-outs and purgeable memory (P0-49) stay evidence. Whether either becomes a rule is
+    for X1 and ADR 0002 §2.
+- **AC:**
+  1. A series whose kernel peak is 300 MiB above the sampled maximum is INVALID with the
+     reason; one within the tolerance is not.
+  2. A series without the value, and every existing fixture, keep their verdict.
+- **Stop if:** the rule needs a field the memory contract does not have.
+
+### P0-48 — Kernel peak cross-check
+
+**Feature:** F01 · **Wave:** P0 · **Lane:** C · **Deps:** P0-38
+
+At 10 Hz a spike between two samples is missed. `footprint -j` also reports the lifetime peak
+of each process; the parser drops it.
+
+- **Owns:** `packages/footprint/**`; `packages/bench/src/sampling/**`; contracts `memory.ts`;
+  data-contracts §3.1.
+- **Reads:** `packages/footprint/src/{run,sampler,series}.ts`;
+  `packages/footprint/src/parse/footprint-json.ts`; ADR 0002.
+- **Build:**
+  - The parser keeps `phys_footprint_peak` per process. The series gains `kernelPeakBytes`,
+    the sum over the tree of the last peak each process reported, and `sampledPeakBytes`,
+    the largest sampled footprint. `mergeSeries` keeps the largest of each.
+  - The warnings the sampler raises (a missing tool, unreadable residency, output that does
+    not parse) are kept in the series as `notes`, at most 20.
+  - `peakCp6Bytes` does not change.
+- **AC:**
+  1. A fixture from the real tool with the peak parses. A fake recorder with a spike between
+     two samples gives a kernel peak above the sampled one.
+  2. Output without the field leaves `kernelPeakBytes` out.
+  3. The series round-trips, and a merged series has the largest values.
+  4. Where `footprint` exists, the real-tool test finds the field with the options the
+     sampler uses.
+- **Stop if:** the peak is reported only with categories on, and that lowers the achieved
+  rate below the requested one: report both rates.
+
+### P0-49 — Paging evidence
+
+**Feature:** F01 · **Wave:** P0 · **Lane:** C · **Deps:** P0-48
+
+A purgeable cache is in neither half of the CP6 peak, and the swap in use can stay level
+while pages go out and come back.
+
+- **Owns:** `packages/footprint/**`; `packages/bench/src/sampling/**`; contracts `memory.ts`;
+  data-contracts §3.1.
+- **Reads:** `packages/footprint/src/{sampler,series}.ts`;
+  `packages/footprint/src/parse/{system,top}.ts`; ADR 0002.
+- **Build:**
+  - From the `vm_stat` reading each tick already takes: page-ins, page-outs, swap-ins and
+    swap-outs over the run, the lowest free memory seen, and the system's purgeable pages
+    per sample.
+  - From `top`, at most once a second so that the footprint rate is not affected: the
+    purgeable memory of the process tree. The series keeps its largest value.
+  - `mergeSeries` adds the counters and keeps the lowest floor and the largest purgeable
+    value.
+  - The CP6 peak and the validity rule do not change (ADR 0002). X1 reads these values and
+    decides.
+- **AC:**
+  1. Fixtures give the deltas; a tick that cannot be read never gives a negative delta.
+  2. With the once-a-second reading the achieved footprint rate stays at or above the
+     requested one (fake clock).
+  3. The series round-trips, and series written before still validate.
+- **Stop if:** the value for the process tree needs root.
+
+### P0-50 — Enforcement that cannot fail silently
+
+**Feature:** F04 · **Wave:** P0 · **Lane:** D · **Deps:** P0-38
+
+When the ballast cannot be placed, `placeBallast` warns and answers `unenforced`. The run goes
+on, and its record can be valid, with only the label `unenforced` to show that `--enforced`
+did nothing.
+
+- **Owns:** `packages/bench/src/phases/cache/**`; contracts `cache-state.ts`; data-contracts,
+  the `CacheState` block of §3.4.
+- **Reads:** `packages/bench/src/phases/cache/{ballast,index}.ts`;
+  `packages/bench/src/runner/index.ts` (how reasons are collected); ADR 0002 §4.
+- **Build:**
+  - With `--enforced`, an outcome of `unenforced`, or of `enforced` without `wiredVerified`,
+    adds the reason `enforcement: <N> GB requested, not applied: <why>` to the cache report.
+    That makes the record INVALID.
+  - The enforcement report gains optional details: for `unenforced` the requested bytes and
+    the reason; for `enforced` the measured baseline, the starter that wired the ballast and
+    the wire limit.
+- **AC:**
+  1. A FakeEngine run with ballast tools that fail writes an INVALID record with the reason
+     and the label `unenforced`, and ends with the exit status for no valid measurements.
+  2. A verified ballast records the details, and a cold workload carries them in every trial.
+  3. A run without `--enforced` is unchanged.
+- **Out of scope:** stopping before the engine starts (`--require-enforced`, P0-60).
+- **Stop if:** the reason cannot reach the record without a change in the runner.
+
+### P0-51 — `hold`: a command under the cap, and a report
+
+**Feature:** F04 · **Wave:** P0 · **Lane:** D · **Deps:** P0-50
+
+- **Owns:** `packages/bench/src/hold/**`; `apps/cli/src/commands/hold*.ts`.
+- **Reads:** `packages/bench/src/hold/index.ts`; `packages/bench/src/runner/matrix.ts`
+  (`preventSleep`); the P0-37 story.
+- **Build:**
+  - `memfit hold --enforced <GB> -- <command…>` places the ballast, starts the command from
+    its argv with no shell, passes interrupts on, releases the ballast when the command ends
+    and exits with its status. If the cap is lost, it ends the command and exits 1.
+  - While it holds, the Mac is kept awake, as the matrix does.
+  - On release it prints the time held, the swap at the start and at the end, the worst
+    pressure level and whether the ballast stayed wired, and warns when swap grew.
+- **AC:**
+  1. The command's exit status is passed on, and the ballast is released before the lock.
+  2. A lost ballast ends the command and exits 1.
+  3. A real child process with a tiny ballast leaves no child, no filler and no lock after
+     SIGINT.
+  4. The report shows a swap growth taken from fixtures.
+- **Stop if:** handing the terminal to the command needs a pseudo-terminal.
+
+### P0-52 — Recipes: pinned reservations, required placeholders, engine output
+
+**Feature:** F06 · **Wave:** P0 · **Lane:** E · **Deps:** P0-38
+
+An engine can reserve memory that no flag of the recipe shows. The review of 2026-12-26 found
+that `llama-server` keeps a prompt cache in RAM (8192 MiB by default) and context checkpoints
+per slot. They count against the cap and are not part of the model.
+
+- **Owns:** `packages/recipes/**`; `recipes/*.json`.
+- **Reads:** ADR 0007; ADR 0008; the `source` documents of each recipe.
+- **Build:**
+  - Each `llama.cpp` recipe sets the prompt-cache size and the checkpoint count in its argv
+    instead of leaving the default. Every flag comes from a public document, which joins the
+    recipe's `source` list.
+  - The recipe check rejects a recipe whose launch does not use both `${model}` and
+    `${port}`.
+  - A launched engine keeps the last 4 KiB of its stderr for the whole run, not only when
+    the launch fails, and its handle returns them.
+  - No `versions` range changes here: a range needs a run on the Mac (P0-71).
+- **AC:**
+  1. The expanded argv of each changed recipe contains the pins (snapshot), and the recipe
+     check of the gate passes.
+  2. A negative fixture without `${port}` fails the check.
+  3. A FakeEngine that writes to stderr and dies mid-run gives its last lines through the
+     handle.
+- **Stop if:** a flag is not in a public document for the whole version range of a recipe.
+  Leave that recipe as it is and report; P0-71 settles it on the Mac.
+
+### P0-53 — Recipes for mlx-lm, Ollama and LM Studio
+
+**Feature:** F06 · **Wave:** P0 · **Lane:** E · **Deps:** P0-52 · waits for the owner
+
+The engines most Mac users run have no recipe. Each needs something a recipe cannot say
+today: a step that loads a model into a daemon, the model name to send, a readiness check
+beyond the health route, and what `${capMib}` limits.
+
+- **Owner first:** how recipes may grow (ADR 0008 §2 and §4), who owns `recipes/`, and the
+  go for installing the engines and for one validation run each on the Mac. The story is
+  specified when the row is set to `open`.
+
+### P0-54 — Compare memory and latency, not only speed
+
+**Feature:** F07 · **Wave:** P0 · **Lane:** F · **Deps:** P0-38
+
+`--compare` compares the median rate only. A build that needs 2 GiB more passes.
+
+- **Owns:** `packages/bench/src/record/report.ts`, `packages/bench/src/record/report/**`;
+  `apps/cli/src/commands/bench-report*.ts`.
+- **Reads:** `packages/bench/src/record/report.ts` (`compareRecords`); method §8.
+- **Build:**
+  - Each pair also compares the CP6 peak, the p50 time to first token and, for decode, the
+    median time between tokens.
+  - A pair fails when the peak grows by more than `--memory-tolerance <pct>` (default 2,
+    provisional) or a latency worsens by more than `--tolerance`.
+  - The table and `--json` show the values. The exit status rules stay.
+- **AC:**
+  1. Two sets with equal speed and a peak 2 GiB higher fail, and the output names memory.
+  2. A peak within the tolerance passes.
+  3. Rows without the latency block show `?` and do not fail.
+- **Stop if:** the comparison needs a change in the comparison keys (lane B until P0-57).
+
+### P0-55 — Report content
+
+**Feature:** F07 · **Wave:** P0 · **Lane:** F · **Deps:** P0-54
+
+- **Owns:** `packages/bench/src/record/report.ts`, `packages/bench/src/record/report/**`;
+  `packages/bench/src/phases/parity/**`; `apps/cli/src/commands/bench-report*.ts`.
+- **Reads:** `packages/bench/src/record/report.ts`;
+  `packages/bench/src/phases/parity/store.ts`.
+- **Build:**
+  - Each row says what it was measured under: cap, enforcement and whether it was verified,
+    cache state, context, repetitions, engine version and its range check, labels.
+  - The peak in GiB with the headroom to the cap, and the footprint when the engine was
+    ready, at the peak and at the end, taken from the samples.
+  - A count of INVALID rows by reason.
+  - `--filter recipe=…,workload=…,status=…` and `--sort <column>`.
+  - Directories are read with their subdirectories. A JSON file that is not a bench record
+    is skipped and counted; it is not fatal.
+  - One record given as a file is printed in full.
+  - Parity: the result per row; `--parity-refs` lists the stored references and
+    `--parity-forget <id>` removes one.
+- **AC:**
+  1. A report over fixtures shows the conditions, the headroom and the three footprint
+     values of a row.
+  2. A directory with a subdirectory and a foreign JSON file is read, and the report says
+     how many files it skipped.
+  3. A filter and a sort change the rows as asked; an unknown column exits 2.
+  4. A stored parity reference is listed and, after `--parity-forget`, gone.
+- **Stop if:** a value is not in the record.
+
+### P0-56 — Thresholds from a file, and the 4K prefill line
+
+**Feature:** F07 · **Wave:** P0 · **Lane:** F · **Deps:** P0-55, P0-43
+
+- **Owns:** `packages/bench/src/record/report.ts`, `packages/bench/src/record/report/**`;
+  `apps/cli/src/commands/bench-report*.ts`.
+- **Reads:** `packages/bench/src/record/report.ts` (`k1Table`);
+  `docs/analysis/role-reviews-2026-11-26/11-joint-session.md` (the K1 outcome table).
+- **Build:**
+  - `--thresholds <file>`: a JSON list of checks, each a workload, a statistic (`median` or
+    `min`), a comparison and a value, plus an optional cap for the peak. The report prints
+    pass or fail per check with the row it used, and exits 1 when a check fails.
+  - `--k1` is the same code with the built-in K1 list. Its table and its verdict do not
+    change.
+  - Below the K1 table one more line: `prefill-cold-4k`, the median against 30 tok/s, named
+    as the K1 outcome it decides. It does not change the K1 verdict.
+- **AC:**
+  1. The K1 output for the existing fixtures is the same, apart from the new line.
+  2. A thresholds file with a failing check exits 1 and names the check; a malformed file
+     exits 2.
+  3. The new line says pass, fail or "not measured".
+- **Stop if:** the K1 verdict would change.
+
+### P0-57 — Compare across engines and quantisations; rows that did not fit
+
+**Feature:** F07 · **Wave:** P0 · **Lane:** F · **Deps:** P0-56, P0-47, P0-58
+
+- **Owns:** `packages/bench/src/record/report.ts`, `packages/bench/src/record/report/**`;
+  `apps/cli/src/commands/bench-report*.ts`; `packages/bench/src/phases/validity/**` (the
+  comparison keys only; lane B is finished by then).
+- **Reads:** `packages/bench/src/phases/validity/index.ts` (`comparisonKey`,
+  `assertComparable`); method §8; the failure document of P0-58.
+- **Build:**
+  - Comparison modes `cross-engine` (the same model file, machine, cap, context and
+    workload; another recipe) and `cross-quant` (the same engine build, machine, cap and
+    workload; another file of the same model). The launch gate needs three engines side by
+    side under one cap.
+  - The report lists the failure documents of P0-58 as rows that did not fit, with the
+    phase, the exit class and the last footprint. In a comparison such a side shows as "did
+    not fit", and the pair fails.
+- **AC:**
+  1. Two FakeEngine recipes on one model under one cap compare in `cross-engine`; in
+     `strict` the same pair is refused as today.
+  2. Two model files compare in `cross-quant`; a third difference is refused.
+  3. A failure document appears in the report, and a pair with one makes the comparison
+     fail.
+- **Stop if:** a mode needs a field that is not in the record.
+
+### P0-58 — A record when the engine dies under the cap
+
+**Feature:** F02, F07 · **Wave:** P0 · **Lane:** G · **Deps:** P0-38, P0-39
+
+When the engine exits or is killed during the launch or a workload, the run throws and writes
+nothing. "It does not fit under this cap" is the answer a user needs most, and it is lost.
+
+- **Owns:** `packages/bench/src/runner/**`; `packages/bench/src/record/index.ts`;
+  `packages/bench/src/index.ts`; contracts `bench-record.ts`;
+  `apps/cli/src/commands/bench.ts`, `bench.test.ts`; data-contracts §3.3.
+- **Reads:** `packages/bench/src/runner/{index,matrix}.ts`;
+  `packages/contracts/src/canonical.ts`.
+- **Build:**
+  - A sealed failure document, `memfit.bench-failure/0`, defined in `bench-record.ts` and
+    written under `<out>/failures/`: configuration, host, engine, model, cache, enforcement,
+    the phase (`launch`, `sizing`, `warm-up`, `measure`, `parity`), the exit class
+    (`exit-code`, `signal`, `timeout`, `refused`) with the code or the signal, the memory
+    series up to the end, and the reasons. `id` and `hash` as for a record.
+  - Ballast and lock are released as today.
+  - A run whose workloads all ended this way exits with the status for no valid
+    measurements. A matrix cell counts as INVALID, not as an error, and resume does not
+    repeat it.
+- **AC:**
+  1. FakeEngine killed after some tokens under a fake cap: a failure document with the phase
+     `measure`, the class `signal`, samples and a seal that verifies.
+  2. FakeEngine that exits at launch: the phase is `launch`.
+  3. A healthy run writes no failure document.
+  4. After each case no ballast, no engine and no lock remain, and the exit status is 4.
+  5. In a matrix the cell is INVALID and the log names the document.
+- **Out of scope:** the report (P0-57); the engine's stderr and jetsam reports (P0-60).
+- **Stop if:** sealing the document needs a change in `canonical.ts`.
+
+### P0-59 — Matrix order, wall cap and crash journal
+
+**Feature:** F02 · **Wave:** P0 · **Lane:** G · **Deps:** P0-58
+
+Cells run in file order. With several engines in one file each engine always meets the same
+thermal and cache history, and an effect of the order can pass for a difference between
+engines.
+
+- **Owns:** `packages/bench/src/runner/**`; `apps/cli/src/commands/bench.ts`,
+  `bench.test.ts`.
+- **Reads:** `packages/bench/src/runner/matrix.ts`; the P0-20 story.
+- **Build:**
+  - The matrix gains `passes` (default 1), `order` (`file`, `interleaved` or `shuffled`) and
+    `seed`. With several passes `interleaved` runs every cell once per pass (A B C, A B C);
+    `shuffled` orders each pass from the seed. A missing seed is drawn and logged. A/A and
+    the canary stay first.
+  - A cell is complete in pass p when the output holds at least p valid rows per workload
+    for its configuration. Resume uses that.
+  - `maxCellMinutes`: a cell that runs longer is stopped, its engine and ballast are
+    released, and it is logged as an error.
+  - Journal: before a cell starts, its index and pass are written and synced to
+    `matrix-journal.json`; when it ends, the entry is closed. An open entry at start means
+    the bench or the Mac stopped in that cell: it is reported and skipped, unless
+    `--retry-crashed` is given.
+  - `--only <n,…>` and `--from <n>` select cells. The summary shows the time per cell, and
+    `--json` prints it.
+- **AC:**
+  1. The same seed gives the same order; the order and the seed are in the matrix log.
+  2. With two passes every cell has two valid rows per workload, and a resumed run measures
+     only what is missing.
+  3. A cell over its limit is stopped and leaves no engine and no ballast.
+  4. A journal with an open entry skips that cell and says so; `--retry-crashed` runs it.
+  5. `--only` and `--from` run the cells named; a cell number that does not exist exits 2.
+- **Stop if:** resume by pass needs a field in the record.
+
+### P0-60 — Run guards
+
+**Feature:** F03, F04 · **Wave:** P0 · **Lane:** G · **Deps:** P0-59, P0-46, P0-50, P0-52
+
+- **Owns:** `packages/bench/src/runner/**`; `packages/bench/src/lock/**`;
+  `packages/bench/src/record/index.ts`; contracts `bench-record.ts`;
+  `apps/cli/src/commands/bench.ts`, `bench.test.ts`; data-contracts §3.3.
+- **Reads:** `packages/bench/src/runner/{index,evidence,matrix}.ts`;
+  `packages/bench/src/phases/cache/sweep.ts`; the stories P0-45, P0-46, P0-50, P0-52 and
+  P0-58.
+- **Build:**
+  - `--require-enforced` (matrix: `requireEnforced`): with `--enforced`, a cap that the
+    cache phase could not apply stops the workload before the engine starts. A single run
+    exits 2 with the reason; a matrix cell is INVALID.
+  - A single run keeps the Mac awake as the matrix does. A run in which the wall clock ran
+    more than 5 s ahead of the monotonic clock gets the reason
+    `system slept during the run`.
+  - Leftover engines: the pid and the start time of each launched engine are written into
+    the run directory and removed at stop. Under the lock, before the first pre-flight,
+    engines left by a killed bench are ended with the guards of the ballast sweep: never
+    PID 0, PID 1 or the bench itself, and the command line must match.
+  - Between workloads and cells the settle wait also waits, with the same limit, until
+    `availableBytes` is back within 512 MiB of the first workload's value, and warns when
+    it is not.
+  - `--cap-mib` with a recipe that has no `${capMib}` gives a warning, and the dry run
+    fails its pre-flight.
+  - The failure document and the error of a failed run carry the engine's last stderr lines
+    (P0-52) with the home path replaced. A jetsam report written during the run that names
+    the engine's pid sets the exit class `killed-by-jetsam`.
+  - The in-run thermal order knows `fair`, `serious` and `critical` (P0-45).
+- **AC:**
+  1. With `--require-enforced` and failing ballast tools no engine is started; a single run
+     exits 2, a matrix cell is INVALID.
+  2. A fake clock pair that jumps gives the sleep reason; a single run starts the
+     keep-awake helper.
+  3. A stand-in engine left by a killed fixture is ended at the next start; a process whose
+     command line does not match is never signalled.
+  4. The settle wait ends when memory is back and warns after its limit.
+  5. The dry run of a recipe without `${capMib}` and with `--cap-mib` exits 2.
+  6. A FakeEngine that dies with a stderr text gives a failure document that carries it.
+- **Stop if:** a jetsam report cannot be read without root: leave the class out and report.
+
+### P0-61 — Model facts and the served model in the record
+
+**Feature:** F07, F12 · **Wave:** P0 · **Lane:** G · **Deps:** P0-60
+
+- **Owns:** `packages/bench/src/runner/**`; `packages/bench/src/record/{index,model}.ts`;
+  contracts `bench-record.ts`; data-contracts §3.3.
+- **Reads:** `packages/gguf-meta/src/index.ts`; `packages/bench/src/record/model.ts`;
+  ADR 0008 §3.
+- **Build:**
+  - `describeModel` reads the GGUF header through `@memfit/gguf-meta`: the architecture,
+    the quantisation from the file instead of its name, dense or MoE. A directory, or a
+    file that is not GGUF, keeps `unknown`.
+  - The record stores the memory estimate of `@memfit/gguf-meta` for the run's context
+    (weights, KV, total) as `model.estimate`, so that a report can show the estimate next
+    to the measured peak.
+  - After readiness the runner asks `/v1/models` under the recipe's base path and stores
+    the served name. A name that is a path to another file than the one asked for gives the
+    reason `engine serves another model: <name>`. No answer is stored as unknown.
+- **AC:**
+  1. A synthetic GGUF gives its architecture and quantisation in the record; a directory
+     gives `unknown`.
+  2. The estimate in the record equals what `@memfit/gguf-meta` returns for that context.
+  3. FakeEngine serving another file name gives the reason; an alias or no answer does not.
+  4. The digest of the model and `configuration.id` do not change.
+- **Out of scope:** engine-specific routes such as `/props` (ADR 0008 §3); a cache of model
+  digests.
+- **Stop if:** the estimate needs a change in the frozen `gguf` contract.
+
+### P0-62 — Run ergonomics
+
+**Feature:** F02 · **Wave:** P0 · **Lane:** G · **Deps:** P0-61
+
+- **Owns:** `packages/bench/src/runner/**`; `packages/bench/src/lock/**`;
+  `apps/cli/src/commands/bench.ts`, `bench.test.ts`.
+- **Reads:** `apps/cli/src/commands/bench.ts`; `packages/models/src/index.ts`;
+  `packages/bench/src/runner/{dry-run,engine}.ts`.
+- **Build:**
+  - `--model <id>` takes a model id of the store as well as a path.
+  - `--engine-dir <path>` (matrix: `engineDir`): the working directory of the version probe
+    and the engine, for source builds whose recipe starts a relative path.
+  - Progress on stderr: one line per phase and per repetition with its value. `--quiet`
+    turns it off.
+  - The final lines show, per workload, the peak in GiB, the cap, the headroom, the status
+    and the reasons. `--json` prints the same for a measured run.
+  - `--when-valid [minutes]` waits until the pre-flight passes, names the failing checks
+    while it waits, and gives up after the limit with exit 2.
+  - `--dry-run` prints the thresholds in force, and the busiest processes when the load is
+    the failing check. Those names go to the terminal only, never into a record.
+  - A busy lock names its holder: pid, command and start time.
+  - Ctrl-C in a single run stops the engine, releases the ballast and the lock, and exits
+    130.
+- **AC:**
+  1. A model id resolves to its file in a temporary store; an unknown id exits 2.
+  2. A recipe with a relative program starts from `--engine-dir`.
+  3. The summary shows the reasons of an INVALID row; `--json` validates; `--quiet` prints
+     no progress.
+  4. `--when-valid` starts when a fake pre-flight turns valid and exits 2 at its limit.
+  5. SIGINT during a FakeEngine run leaves no engine, no ballast and no lock.
+- **Stop if:** resolving a model id needs a change in `@memfit/models`.
+
+### P0-63 — Recheck after an engine update
+
+**Feature:** F02, F07 · **Wave:** P0 · **Lane:** G · **Deps:** P0-62, P0-54
+
+After an engine update nobody knows whether last week's rows still hold.
+
+- **Owns:** `packages/bench/src/runner/**`; `apps/cli/src/commands/bench.ts`,
+  `bench.test.ts`.
+- **Reads:** `packages/bench/src/record/report.ts` (`compareRecords`, after P0-54);
+  `packages/bench/src/runner/{matrix,dry-run}.ts`.
+- **Build:** `memfit bench --recheck <dir>`:
+  - For every configuration in `<dir>` whose newest valid record was measured with another
+    engine version or executable digest than the installed one, it runs the same cell again
+    and compares old against new in `cross-build` mode, memory included.
+  - Models are found in the store by digest, or given with `--model`.
+  - `--dry-run` lists what would run. Exit 0 without a regression, 1 with one, 4 when
+    nothing valid was measured.
+- **AC:**
+  1. With FakeEngine at a new version every old configuration is measured again and
+     compared; at the same version nothing runs.
+  2. A slower or larger new build exits 1 and names the row.
+  3. A model that is neither in the store nor given is reported, and the others still run.
+- **Stop if:** an old record does not hold enough to rebuild its cell.
+
+### P0-64 — Gateway: `x-api-key`, path list, content type, idle timeout
+
+**Feature:** F19 · **Wave:** P0 · **Lane:** H · **Deps:** none
+
+- **Owns:** `packages/gateway/**`.
+- **Reads:** ADR 0004; `packages/gateway/src/{policy,gateway,token}.ts`;
+  `packages/contracts/src/gateway.ts`.
+- **Build:**
+  - The token is accepted from `Authorization: Bearer` or from `x-api-key`, compared in
+    constant time. Two different values are refused. Neither reaches the engine, as today.
+  - Only `/v1/…` and `/health` are passed on. Any other path is answered 404 without a
+    connection to the engine.
+  - A request with a body must be `application/json`. Anything else is refused with 415, so
+    a page cannot post a form.
+  - When the engine sends nothing for 15 minutes (provisional), the request ends with 504
+    and the connection to the engine is closed.
+  - `removeToken` deletes the Keychain item and the token file (P0-68 uses it).
+- **AC:**
+  1. A request with only `x-api-key` passes; a wrong key and two different values are
+     refused; the engine never sees either header.
+  2. `/slots` and `/props` are answered 404 and FakeEngine sees no connection.
+  3. A form post is refused with 415; a JSON post passes.
+  4. An engine that goes silent gives 504 after the limit (fake clock), and a stream that
+     keeps sending is not cut.
+  5. `removeToken` removes both stores with a fake `security`.
+- **Stop if:** one of these needs a field in `GatewayConfig`, which is frozen at v1.
+
+### P0-65 — `models info`, `models verify` and JSON listings
+
+**Feature:** F15 · **Wave:** P0 · **Lane:** I · **Deps:** none
+
+- **Owns:** `packages/models/**`; `apps/cli/src/commands/{models,pull,import}*.ts`.
+- **Reads:** `packages/models/src/store/{store,partials,gc}.ts`;
+  `packages/gguf-meta/src/index.ts`.
+- **Build:**
+  - `models info <id>`: origin, size, digest, the licence from the catalogue, and the GGUF
+    summary (architecture, quantisation, parameters, context limit).
+  - `models verify [id]`: hashes the files again and compares them with the digest of the
+    catalogue or the one the store recorded. It prints ok, changed, missing or "no digest
+    recorded" per model and exits 1 on a change or a missing file. An import records its
+    digest from now on.
+  - `--json` for `models ls`, `models info`, `pull --list` and `import --list`.
+  - The package exports the pulls in progress and the partial downloads (P0-68 uses them).
+- **AC:**
+  1. `info` of a model in a temporary store shows the summary; an unknown id exits 2.
+  2. `verify` reports ok for an untouched file and changed after one byte differs, and
+     exits 1.
+  3. Each JSON listing parses and holds what the text listing shows.
+  4. No command opens a connection (the `net` log stays empty).
+- **Stop if:** a digest for imports needs a change in the frozen catalogue contract.
+
+### P0-66 — `memfit inspect`
+
+**Feature:** F12 · **Wave:** P0 · **Lane:** J · **Deps:** P0-38
+
+The GGUF reader is done, and only `plan` would use it.
+
+- **Owns:** `apps/cli/src/commands/inspect*.ts`.
+- **Reads:** `packages/gguf-meta/src/index.ts`; `packages/contracts/src/gguf.ts`.
+- **Build:** `memfit inspect <file.gguf | model id> [--ctx <tokens>…] [--json]` reads the
+  header only and prints: dense or MoE with the expert counts, the tensors by quantisation,
+  the tokenizer, the context limit and the memory breakdown per context (4K to 64K by
+  default). No engine and no network.
+- **AC:**
+  1. A synthetic GGUF built in the test prints its facts; `--json` validates against the
+     frozen `gguf` contract.
+  2. A model id resolves through a temporary store.
+  3. A file that is not GGUF exits 1 with the reader's message; a missing file exits 2.
+- **Stop if:** the output needs a function `@memfit/gguf-meta` does not export.
+
+### P0-67 — CLI shell: help per command, suggestions, `--offline` everywhere, `net log`
+
+**Feature:** F16 · **Wave:** P0 · **Lane:** J · **Deps:** P0-38
+
+overview §8 promises `--offline` for every command. Only `pull` has it.
+
+- **Owns:** `apps/cli/src/{cli,main,command,version,index}.ts`;
+  `apps/cli/src/commands/net*.ts`; `apps/cli/test/**`; `packages/net/**`;
+  `docs/privacy.md` §3 and §4.
+- **Reads:** `docs/architecture/overview.md` §8; `docs/privacy.md`;
+  `packages/net/src/{client,log}.ts`.
+- **Build:**
+  - `memfit help <command>` prints that command's help. An unknown command names the
+    nearest one. `memfit --version --json` adds Node, the platform and the contract
+    versions.
+  - `--offline` before the command name, or `MEMFIT_OFFLINE=1`, makes `@memfit/net` refuse
+    every call of the process with the error `pull --offline` gives today.
+  - `memfit net log [--tail <n>] [--json]` prints the call log as `docs/privacy.md` §4
+    describes it.
+- **AC:**
+  1. `help bench` equals `bench --help`; `memfit bnch` suggests `bench` and exits 2.
+  2. With `--offline` and with the variable a pull is refused before any connection, and
+     the log gains no call.
+  3. `net log` prints the calls of a temporary log; `--json` parses.
+- **Stop if:** the switch needs a change in the frozen `net` contract.
+
+### P0-68 — `memfit status` and `memfit clean`
+
+**Feature:** F15, F19 · **Wave:** P0 · **Lane:** J · **Deps:** P0-38, P0-64, P0-65
+
+- **Owns:** `apps/cli/src/commands/{status,clean}*.ts`; `docs/privacy.md` §6.
+- **Reads:** the exports of `@memfit/bench` (lock, ballast sweep), `@memfit/models` (store,
+  pulls, garbage) and `@memfit/gateway` (token).
+- **Build:**
+  - `status [--json]`, read-only: who holds `bench.lock` and since when, orphaned ballast,
+    pulls in progress and partial downloads, whether a gateway token exists and where, and
+    the size of the store.
+  - `clean [--dry-run]`: the orphan sweep of `bench` and the store's garbage collection as
+    one command. It refuses while a live bench holds the lock.
+  - `clean --all`: removes `~/.memfit` and the Keychain item after the user types the
+    directory name, or with `--yes`. It refuses while a bench or a pull runs. An imported
+    model is a link: the link goes, the file it points to stays.
+- **AC:**
+  1. `status` in a temporary home shows a held lock, an orphan and a partial download, and
+     changes nothing.
+  2. `clean --dry-run` lists and removes nothing; `clean` removes the orphan and the stale
+     partial and refuses under a live lock.
+  3. `clean --all` without the typed name removes nothing; with `--yes` the directory and
+     the token are gone and the target of an import link is untouched.
+- **Stop if:** a read it needs is not exported by its package.
+
+### P0-69 — Documents in step
+
+**Feature:** F11 · **Wave:** P0 · **Lane:** K · **Deps:** none
+
+- **Owns:** `docs/method.md`; `docs/third-party.md` (new).
+- **Reads:** `NOTICE`; ADR 0002 §3; ADR 0007; `scripts/check-licences.mjs`;
+  `packages/bench/src/phases/cache/residency.ts`.
+- **Build:**
+  - `docs/third-party.md`, which `NOTICE` and ADR 0007 point to and which does not exist:
+    every runtime and build dependency with its licence, the system tools memfit starts,
+    and the statement that the repository holds no third-party source.
+  - `docs/method.md` §2 names the report command as it exists (`memfit bench --report
+    --k1`, not `memfit report --k1`).
+  - `docs/method.md` §4: the meaning of `uncached` agrees with ADR 0002 §3 and with the
+    code.
+- **AC:**
+  1. The gate is green, the documentation tests included.
+  2. Every command the method names exists in `memfit --help` or `memfit bench --help`.
+  3. The dependency list equals what the licence check reads.
+- **Stop if:** ADR 0002 and the code disagree: report it. The ADR is the owner's.
+
+### P0-70 — Round 4 close: method `bench/4`, report evidence, documents
+
+**Feature:** F07, F11 · **Wave:** P0 · **Lane:** close · **Deps:** P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-69
+
+Runs alone, when every lane that writes `packages/bench` is idle.
+
+- **Owns:** `packages/bench/**`; `apps/cli/src/commands/bench*.ts`; contracts
+  `bench-record.ts`; `docs/method.md`; `docs/architecture/data-contracts.md`.
+- **Reads:** every story of the round; `docs/method.md` §8 and §12.
+- **Build:**
+  - The method version becomes `bench/4`.
+  - `docs/method.md` describes what the round changed: reasoning tokens, the cache-reuse
+    check, the prompts, the new workloads, Low Power Mode, available memory, other engines,
+    the kernel peak, paging evidence, the enforcement rule, failure documents and the
+    matrix order. §12 lists every provisional value of the round for X1. A dated list says
+    what each method version changed.
+  - The report gains one evidence block per row for the fields no lane shows: the estimate
+    against the measured peak, the kernel peak against the sampled peak, paging evidence,
+    the engine's counters and cached tokens, and the host facts.
+  - The label `simulated-16GB` is set as method §8 defines it. Today nothing sets it.
+  - "Open for W0-01b" in `data-contracts.md` lists every v0 field the round added, so that
+    the freeze decides on each.
+- **AC:**
+  1. A FakeEngine record carries `bench/4`, and a strict comparison with a `bench/3` record
+     is refused.
+  2. The report of a FakeEngine run shows the evidence block; a record written before the
+     round shows it empty and does not fail.
+  3. An enforced 16 GB run on a larger machine in a fixture carries the label; other runs
+     do not.
+  4. The documentation tests pass, and every field the round added is named under "Open
+     for W0-01b".
+- **Stop if:** a story it depends on is not merged.
+
+### P0-71 — K1 preparation on the Mac
+
+**Feature:** X2 · **Wave:** P0 · **Lane:** owner · **Deps:** P0-70 · owner-run
+
+Round 4 runs against fakes only. Before the K1 nights the owner checks on the Mac what it
+could not.
+
+- **Owns:** `recipes/*.json` (`versions` only); `docs/results/phase0/k1-preparation.md`.
+- **Reads:** the P0-09 story; the stories P0-45, P0-48, P0-51, P0-52 and P0-59.
+- **Build:**
+  - The engines of the five recipes installed or built, with the owner's go (D4).
+  - Per recipe one short `bench` on a small model the owner approves. It proves the pins of
+    P0-52, and the recipe's range is then set to the version that ran.
+  - The matrix files for the K1 nights, with their order, passes and `prefill-cold-4k`.
+  - The checks that round 4 ran only against fakes: the `osascript` readings, the kernel
+    peak, a real ballast under `hold`, the Keychain token.
+- **AC:** the report holds, per recipe, the installed version, the range and the result of
+  the short run, and per check pass or fail with the command.
+- **Stop if:** a download or an install is not approved.
