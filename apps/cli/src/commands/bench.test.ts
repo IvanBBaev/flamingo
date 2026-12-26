@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   BallastSweepError,
+  createCachePhase,
   defaultCollaborators,
   fakeSampler,
+  type BallastTools,
   type BenchCollaborators,
 } from '@memfit/bench';
 import { benchFailureSchema, benchRecordSchema, type HostReport } from '@memfit/contracts';
@@ -457,6 +459,7 @@ it('includes resumed rows and gives matrix execution errors priority', () => {
   expect(measurementExit(['resumed', 'INVALID'])).toBe(3);
   expect(measurementExit(['mixed'])).toBe(3);
   expect(measurementExit(['valid', 'error', 'INVALID'])).toBe(1);
+  expect(measurementExit(['valid', 'crashed'])).toBe(1);
   expect(measurementExit([])).toBe(4);
 });
 
@@ -561,4 +564,113 @@ describe('memfit bench: an engine that ends (P0-58)', () => {
     },
     60_000,
   );
+});
+
+/** The real command on a quiet fake host whose sampler gives one good sample: rows are valid. */
+const quietCommand = (overrides: Partial<BenchCollaborators> = {}) =>
+  createBenchCommand((): BenchCollaborators => ({
+    ...defaultCollaborators(),
+    probeHost: () => Promise.resolve(HOST),
+    probeThermal: () => Promise.resolve('nominal'),
+    loadAvg1: () => 0,
+    freeMemory: () => 12 * 2 ** 30,
+    lockPath: join(dir, 'bench.lock'),
+    sampler: async (pid, options) => ({
+      ...(await fakeSampler(pid, options)),
+      samples: [
+        {
+          tMs: 0,
+          footprintBytes: 1,
+          modelResidentBytes: null,
+          swapUsedBytes: 0,
+          compressedBytes: 0,
+          pressure: 'normal',
+        },
+      ],
+      peakCp6Bytes: 1,
+    }),
+    ...overrides,
+  }));
+
+it('P0-50: an enforced run whose cap is not applied is INVALID and exits 4', async () => {
+  // vm_stat fails, so the real cache phase refuses the cap before it writes or starts anything.
+  const run = () => Promise.resolve({ status: 'missing', stdout: '', detail: 'refused' } as const);
+  const tools = { run, vmStatPath: 'vm_stat', sysctlPath: 'sysctl', warn: () => undefined };
+  const unenforced = quietCommand({
+    cache: createCachePhase({ run, ballast: () => tools as unknown as BallastTools }),
+  });
+  const out = join(dir, 'cap-not-applied');
+  const args = ['--recipe', recipe, '--model', model, '--reps', '1', '--workload', 'sustained'];
+  const io = capture();
+  const code = await unenforced.run([...args, '--enforced', '8', '--out', out], io);
+  expect(code, io.err).toBe(EXIT.invalid);
+  const [file] = await readdir(out);
+  const record = benchRecordSchema.parse(
+    JSON.parse(await readFile(join(out, file!), 'utf8')) as unknown,
+  );
+  expect(record.validity.status).toBe('INVALID');
+  expect(record.validity.reasons).toEqual([
+    'enforcement: 8 GB requested, not applied: vm_stat is unreadable, so the baseline is unknown',
+  ]);
+}, 60_000);
+
+describe('memfit bench --matrix (P0-59)', () => {
+  let file = '';
+  beforeAll(async () => {
+    file = join(dir, 'matrix.json');
+    const cell = { recipe, model, reps: 1, workloads: ['sustained'] };
+    await writeFile(
+      file,
+      JSON.stringify({
+        out: join(dir, 'matrix-out'),
+        passes: 2,
+        order: 'interleaved',
+        maxCellMinutes: 60,
+        cells: [
+          { ...cell, ctx: 2048 },
+          { ...cell, ctx: 3072 },
+        ],
+      }),
+    );
+  });
+
+  it('names every flag and matrix key in the help', async () => {
+    const io = capture();
+    await command.run(['--help'], io);
+    for (const name of ['--only', '--from', '--retry-crashed'])
+      expect(io.out).toContain(`\n  ${name}`);
+    for (const key of ['passes', 'order', 'seed', 'maxCellMinutes'])
+      expect(io.out).toContain(`"${key}": `);
+  });
+
+  it.each([
+    [['--only', '1,3'], 'cell 3 does not exist'],
+    [['--from', '3'], 'cell 3 does not exist'],
+    [['--only', '0'], '--only must be a positive integer'],
+    [['--only', '1,'], '--only must be a positive integer'],
+    [['--only', '1', '--from', '2'], 'choose --only or --from'],
+  ])('AC5: rejects %j with exit 2', async (args, message) => {
+    const io = capture();
+    expect(await command.run(['--matrix', file, ...args], io)).toBe(EXIT.usage);
+    expect(io.err).toContain(message);
+    expect(io.out).toBe('');
+  });
+
+  it('AC5: runs the cells named and prints the time per cell, also as JSON', async () => {
+    const io = capture();
+    const quiet = quietCommand();
+    const code = await quiet.run(['--matrix', file, '--only', '2', '--json'], io);
+    expect(code, io.err).toBe(EXIT.ok);
+    const { cells } = JSON.parse(io.out) as { cells: { elapsedMs: number }[] };
+    expect(cells).toMatchObject([
+      { index: 1, pass: 1, status: 'valid', attempts: 1 },
+      { index: 1, pass: 2, status: 'valid', attempts: 1 },
+    ]);
+    expect(cells.every((c) => c.elapsedMs > 0)).toBe(true);
+    const text = capture();
+    expect(await quiet.run(['--matrix', file, '--from', '2'], text), text.err).toBe(EXIT.ok);
+    expect(text.out).toMatch(
+      /^Cell 2 pass 1: resumed \(0 attempts\) {2}\d+\.\d s\nCell 2 pass 2: resumed .* s\n$/,
+    );
+  }, 60_000);
 });

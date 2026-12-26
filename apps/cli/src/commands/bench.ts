@@ -11,6 +11,7 @@ import {
   runBench,
   matrixSchema,
   runMatrix,
+  selectCells,
   previewMatrix,
   dryRun,
   formatDryRun,
@@ -27,9 +28,9 @@ import { BENCH_REPORT_USAGE, isBenchReport, runBenchReport } from './bench-repor
 export const BENCH_DEFAULTS = { ctx: DEFAULT_CONTEXT, reps: 3, out: 'results' } as const;
 
 export function measurementExit(
-  statuses: readonly ('error' | 'valid' | 'resumed' | 'mixed' | 'INVALID')[],
+  statuses: readonly ('error' | 'crashed' | 'valid' | 'resumed' | 'mixed' | 'INVALID')[],
 ) {
-  if (statuses.includes('error')) return EXIT.failure;
+  if (statuses.includes('error') || statuses.includes('crashed')) return EXIT.failure;
   const anyValid = statuses.some((s) => s === 'resumed' || s === 'valid');
   if (statuses.includes('mixed') || (anyValid && statuses.includes('INVALID'))) return EXIT.mixed;
   return anyValid ? EXIT.ok : EXIT.invalid;
@@ -59,12 +60,15 @@ export const BENCH_USAGE = [
   '  --cap-mib <MiB>    Engine cap, independent of --enforced',
   '  --workload <name>  Select a workload (repeatable)',
   '  --matrix <file>    Run a JSON matrix of cells in order, resuming valid results',
+  '  --only <n,...>     Run only these matrix cells, counted from 1',
+  '  --from <n>         Run the matrix cells from this one on',
   '  --redo-invalid     Retry invalid matrix cells once at the end',
+  '  --retry-crashed    Run the matrix cells in which the bench or the Mac stopped, not skip them',
   '  --parity           Run the parity phase',
   `  --out <dir>        Directory for the records (default ${BENCH_DEFAULTS.out})`,
   '  --dry-run          Preview checks and workload estimates without launching an engine',
   ...BENCH_REPORT_USAGE,
-  '  --json             Print a dry run, report or comparison as JSON',
+  '  --json             Print a dry run, matrix summary, report or comparison as JSON',
   '  --wait             Wait for another running bench instead of exiting 2',
   '  -h, --help         Show this help',
   '',
@@ -76,6 +80,14 @@ export const BENCH_USAGE = [
   '  {"out":"results/local","aa":true,"cells":[{"recipe":"recipes/llama-cpp-brew.json","model":"model.gguf"}]}',
   '  Optional canary: {"recipe":"...","reference":"..."} at the top level.',
   '  Canary uses the first cell settings and the reference workload.',
+  '  Optional keys at the top level:',
+  '    "passes": 2            Valid rows wanted per cell and workload (default 1)',
+  '    "order": "shuffled"    file (default; all passes of a cell in a row), interleaved (every',
+  '                           cell once per pass) or shuffled (each pass in a seeded order)',
+  '    "seed": 7              Seed of the shuffled order; drawn and logged when missing',
+  '    "maxCellMinutes": 45   Stop a cell that runs longer and log it as an error',
+  '  A/A and the canary always run first. Order and errors go to matrix-log.jsonl in "out".',
+  '  A cell in which an earlier run crashed is skipped and exits 1; see --retry-crashed.',
   '',
 ].join('\n');
 
@@ -216,40 +228,49 @@ export function createBenchCommand(
               wait: { type: 'boolean' },
               'dry-run': { type: 'boolean' },
               'redo-invalid': { type: 'boolean' },
+              'retry-crashed': { type: 'boolean' },
+              only: { type: 'string' },
+              from: { type: 'string' },
               json: { type: 'boolean' },
             },
           });
           if (!values.matrix) throw new BenchUsageError('--matrix requires a file');
-          if (values.json && !values['dry-run'])
-            throw new BenchUsageError('--json requires --dry-run');
+          const selection = {
+            ...(values.only === undefined
+              ? {}
+              : { only: values.only.split(',').map((n) => positiveInteger('only', n.trim(), 0)) }),
+            ...(values.from === undefined ? {} : { from: positiveInteger('from', values.from, 0) }),
+          };
           const matrix = matrixSchema.parse(JSON.parse(await readFile(values.matrix, 'utf8')));
-          options = { matrix, values };
+          selectCells(matrix.cells.length, selection);
+          options = { matrix, values, selection };
         } catch (error) {
           io.stderr('memfit bench: ' + (error as Error).message + '\n');
           return EXIT.usage;
         }
         try {
-          const { matrix, values } = options;
+          const { matrix, values, selection } = options;
           const c = {
             ...collaborators(),
             warn: (message: string) => io.stderr('memfit bench: ' + message + '\n'),
           };
           if (values['dry-run']) {
-            const plan = await previewMatrix(matrix, c);
+            const plan = await previewMatrix(matrix, c, selection);
             if (values.json) io.stdout(JSON.stringify(plan) + '\n');
             else {
               if (plan.canary) io.stdout('Canary\n' + formatDryRun(plan.canary));
               plan.plans.forEach((cell, i) =>
                 io.stdout(
                   'Cell ' +
-                    (i + 1) +
+                    ((plan.cells[i] ?? i) + 1) +
                     (plan.aa && i === 0 ? ' (A/A ×2)' : '') +
                     '\n' +
                     formatDryRun(cell),
                 ),
               );
               io.stdout(
-                'Total estimate: ' +
+                (plan.passes > 1 ? `Passes: ${plan.passes}, order ${plan.order}\n` : '') +
+                  'Total estimate: ' +
                   (plan.totalMs === null ? 'unknown' : plan.totalMs + ' ms') +
                   '\n',
               );
@@ -259,11 +280,16 @@ export function createBenchCommand(
           const summaries = await runMatrix(matrix, c, {
             wait: values.wait ?? false,
             redoInvalid: values['redo-invalid'] ?? false,
+            retryCrashed: values['retry-crashed'] ?? false,
+            ...selection,
           });
-          for (const row of summaries)
-            io.stdout(
-              'Cell ' + (row.index + 1) + ': ' + row.status + ' (' + row.attempts + ' attempts)\n',
-            );
+          if (values.json) io.stdout(JSON.stringify({ cells: summaries }) + '\n');
+          else
+            for (const row of summaries)
+              io.stdout(
+                `Cell ${row.index + 1}${matrix.passes > 1 ? ` pass ${row.pass}` : ''}: ` +
+                  `${row.status} (${row.attempts} attempts)  ${(row.elapsedMs / 1000).toFixed(1)} s\n`,
+              );
           return measurementExit(summaries.map((row) => row.status));
         } catch (error) {
           io.stderr('memfit bench: ' + (error as Error).message + '\n');

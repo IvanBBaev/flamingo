@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import {
   benchRecordSchema,
+  canonicalSha256,
   verifySeal,
   BENCH_RECORD_ID_OMIT,
   type BenchRecord,
@@ -24,7 +25,28 @@ import { buildRecord, readFailures, redactHome, type StoredFailure } from '../re
 import { DEFAULT_WORKLOADS, WORKLOAD_NAMES, WORKLOADS, fitsContext } from '../workloads/index.ts';
 import { dryRun, readRecords, type DryRunPlan } from './dry-run.ts';
 import { runLocked, type BenchCollaborators, type SizeCache } from './index.ts';
+import { openMatrixJournal, type JournalEntry } from './journal.ts';
+import {
+  drawSeed,
+  MATRIX_ORDERS,
+  matrixSteps,
+  MAX_SEED,
+  selectCells,
+  type CellSelection,
+  type MatrixStep,
+} from './order.ts';
 import { CACHE_STATES, type BenchFlags } from './types.ts';
+
+export { matrixJournalPath, type JournalEntry } from './journal.ts';
+export {
+  CellSelectionError,
+  MATRIX_ORDERS,
+  matrixSteps,
+  selectCells,
+  type CellSelection,
+  type MatrixOrder,
+  type MatrixStep,
+} from './order.ts';
 
 const path = z.string().trim().min(1);
 const cellSchema = z
@@ -53,13 +75,27 @@ export const matrixSchema = z.strictObject({
   cells: z.array(cellSchema).nonempty(),
   aa: z.boolean().default(false),
   canary: z.strictObject({ recipe: path, reference: path }).optional(),
+  /** Valid rows wanted per cell and workload. */
+  passes: z.int().positive().default(1),
+  order: z.enum(MATRIX_ORDERS).default('file'),
+  /** Of the `shuffled` order; drawn when missing. */
+  seed: z.int().min(0).max(MAX_SEED).optional(),
+  /** Wall time of one measurement of a cell, its settle wait included. At most a week. */
+  maxCellMinutes: z.number().positive().max(10_080).optional(),
 });
 export type Matrix = z.infer<typeof matrixSchema>;
 type Cell = Matrix['cells'][number];
+/** The result of one cell in one pass. */
 export type CellSummary = {
+  /** Counted from 0. */
   index: number;
-  status: 'valid' | 'mixed' | 'INVALID' | 'resumed' | 'error';
+  /** Counted from 1. The A/A measurements of a cell are summarized as pass 1. */
+  pass: number;
+  /** `crashed`: an earlier run stopped in this cell, so it was skipped. */
+  status: 'valid' | 'mixed' | 'INVALID' | 'resumed' | 'error' | 'crashed';
   attempts: number;
+  /** Time of all attempts on the monotonic clock. */
+  elapsedMs: number;
   error?: string;
 };
 
@@ -119,12 +155,26 @@ async function canaryCell(matrix: Matrix) {
   return { cell, reference };
 }
 
-export async function previewMatrix(matrix: Matrix, c: BenchCollaborators) {
+/** What a run of the selected cells would do, without the rows that a resumed run skips. */
+export async function previewMatrix(
+  matrix: Matrix,
+  c: BenchCollaborators,
+  selection: CellSelection = {},
+) {
+  const cells = selectCells(matrix.cells.length, selection);
   const canary = await canaryCell(matrix);
   const plans: DryRunPlan[] = [];
-  for (const cell of matrix.cells) plans.push(await dryRun(flagsOf(cell, matrix.out), c));
+  for (const index of cells) plans.push(await dryRun(flagsOf(matrix.cells[index]!, matrix.out), c));
   const check = canary ? await dryRun(flagsOf(canary.cell, matrix.out), c) : undefined;
-  const scheduled = [...(check ? [check] : []), ...plans, ...(matrix.aa ? [plans[0]!] : [])];
+  // The two A/A measurements of the first cell stand for its first two passes.
+  const scheduled = [
+    ...(check ? [check] : []),
+    ...plans.flatMap((plan, i) =>
+      Array<DryRunPlan>(matrix.aa && i === 0 ? Math.max(2, matrix.passes) : matrix.passes).fill(
+        plan,
+      ),
+    ),
+  ];
   // Each plan's sizing pass counts once; cells that reuse sizes make this an upper bound.
   const times = scheduled.flatMap((p) => [
     p.sizing.estimateMs,
@@ -132,9 +182,13 @@ export async function previewMatrix(matrix: Matrix, c: BenchCollaborators) {
   ]);
   const totalMs = times.includes(null) ? null : times.reduce<number>((sum, n) => sum + (n ?? 0), 0);
   return {
+    /** The cell index of each plan, counted from 0. */
+    cells,
     plans,
     canary: check,
     aa: matrix.aa,
+    passes: matrix.passes,
+    order: matrix.order,
     totalMs,
     valid: scheduled.every((p) => p.status === 'valid'),
   };
@@ -151,18 +205,32 @@ function preventSleep(warn: (s: string) => void) {
   };
 }
 
+/** Calls `onEnd` after `ms`; the result cancels it. */
+export type StartTimer = (ms: number, onEnd: () => void) => () => void;
+const startTimeout: StartTimer = (ms, onEnd) => {
+  const timer = setTimeout(onEnd, ms);
+  return () => clearTimeout(timer);
+};
+
 type Measured = {
+  /** The rows of this measurement, and one earlier row per workload that was complete. */
   readonly records: readonly BenchRecord[];
   readonly failures: readonly StoredFailure[];
+  /** Engine deaths known before; these workloads were not measured. */
+  readonly known: readonly StoredFailure[];
   /** Everything comes from an earlier run; nothing was measured. */
   readonly earlier?: boolean;
 };
 type Held = { record: BenchRecord; onSealed?: (id: string) => Promise<void> };
-type Options = {
+type Options = CellSelection & {
   wait?: boolean;
   redoInvalid?: boolean;
+  /** Runs the cells an earlier run stopped in, instead of skipping them. */
+  retryCrashed?: boolean;
   signal?: AbortSignal;
   keepAwake?: typeof preventSleep;
+  /** The timer behind `maxCellMinutes`. */
+  startTimer?: StartTimer;
 };
 
 export async function runMatrix(
@@ -170,6 +238,7 @@ export async function runMatrix(
   c: BenchCollaborators,
   options: Options = {},
 ): Promise<CellSummary[]> {
+  const cells = selectCells(matrix.cells.length, options);
   const abort = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal;
   const interrupt = () => abort.abort(new Error('matrix interrupted'));
@@ -187,7 +256,7 @@ export async function runMatrix(
       await c.sweepBallast(ballastRunDir(c.lockPath), c.warn);
       const stop = (options.keepAwake ?? preventSleep)(c.warn);
       try {
-        return await executeMatrix(matrix, c, signal, options.redoInvalid ?? false);
+        return await executeMatrix(matrix, cells, c, signal, options);
       } finally {
         stop();
       }
@@ -211,14 +280,16 @@ function deathMessage(failures: readonly StoredFailure[]): string {
 
 async function executeMatrix(
   matrix: Matrix,
+  selected: readonly number[],
   c: BenchCollaborators,
   signal: AbortSignal,
-  redo: boolean,
+  options: Options,
 ) {
   const { out } = matrix;
   const history = await readRecords(out);
   const deaths = await readFailures(out);
   await mkdir(out, { recursive: true });
+  const journal = await openMatrixJournal(out, c.timestamp);
   const summaries: CellSummary[] = [];
   const held: Held[] = [];
   const hold = (record: BenchRecord, onSealed?: Held['onSealed']) =>
@@ -227,21 +298,71 @@ async function executeMatrix(
   const failures: string[] = [];
   // Cells with the same recipe, executable and model digests share one sizing pass (P0-32).
   const sizeCache: SizeCache = new Map();
+  const appendLog = (line: object) =>
+    appendFile(
+      join(out, 'matrix-log.jsonl'),
+      JSON.stringify({ ...line, at: c.timestamp() }) + '\n',
+    );
   async function log(index: number, error: unknown) {
     signal.throwIfAborted();
     const message = redactHome(error instanceof Error ? error.message : String(error), c.home);
-    await appendFile(
-      join(out, 'matrix-log.jsonl'),
-      JSON.stringify({ index, message, at: c.timestamp() }) + '\n',
-    );
+    await appendLog({ index, message });
     c.warn((index < 0 ? 'matrix canary' : 'matrix cell ' + (index + 1)) + ': ' + message);
     return message;
   }
-  /** Null when every workload has a valid row; `again` measures a known engine death anew. */
-  async function measure(cell: Cell, buffer: boolean, again = false): Promise<Measured | null> {
+  const store: typeof c.writeRecord = async (dir, record) => {
+    const file = await c.writeRecord(dir, record);
+    // Newest first, as `readRecords` returns them: later passes count this row.
+    history.unshift(record);
+    return file;
+  };
+  const retry = options.retryCrashed ?? false;
+  const crashOf = (cell: Cell) =>
+    retry ? undefined : journal.crashed.find((entry) => entry.cell === canonicalSha256(cell));
+  /** One measurement with its journal entry and time limit. */
+  async function attempt<T>(
+    cell: Cell,
+    index: number,
+    pass: number,
+    work: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    signal.throwIfAborted();
+    const close = await journal.start({ index, pass, cell: canonicalSha256(cell) });
+    const limit = new AbortController();
+    const minutes = matrix.maxCellMinutes;
+    const cancel =
+      minutes === undefined
+        ? undefined
+        : (options.startTimer ?? startTimeout)(minutes * 60_000, () =>
+            limit.abort(new Error(`stopped after ${minutes} minutes (maxCellMinutes)`)),
+          );
+    try {
+      return await work(AbortSignal.any([signal, limit.signal]));
+    } catch (error) {
+      // The runner has stopped the engine and released the ballast by now, or says why not.
+      const reason: unknown = limit.signal.reason;
+      if (signal.aborted || !(reason instanceof Error) || error === reason) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(detail === reason.message ? detail : `${reason.message}: ${detail}`, {
+        cause: error,
+      });
+    } finally {
+      cancel?.();
+      await close();
+    }
+  }
+  /**
+   * Measures the workloads that have fewer than `count` valid rows; null when none has. An
+   * engine that ended under this configuration is an answer: it is not started again, unless
+   * `again` is set. With `buffer` every workload is measured and its rows are held back.
+   */
+  async function measure(
+    cell: Cell,
+    signal: AbortSignal,
+    { buffer = false, count = 1, again = false },
+  ): Promise<Measured | null> {
     signal.throwIfAborted();
     const flags = flagsOf(cell, out);
-    const command = cellCommand(flags);
     const session = await c.openEngine(resolve(cell.recipe));
     const model = await c.describeModel(resolve(cell.model));
     signal.throwIfAborted();
@@ -260,45 +381,46 @@ async function executeMatrix(
         expected.set(name, configuration(flags, session, host, model.sha256, name).id);
     }
     const calibrated = failures.length === 0 && calibrationReasons(calibration).length === 0;
-    const earlier = required.map((name) => {
-      const row =
-        calibrated &&
-        history.find(
-          (r) =>
-            r.validity.status === 'valid' &&
-            (!matrix.aa || r.validity.aa !== undefined) &&
-            (!matrix.canary || r.validity.canary?.recipeId === calibration.canary?.recipeId) &&
-            r.workload.name === name &&
-            r.engine.recipeId === session.recipeId &&
-            r.configuration !== undefined &&
-            r.configuration.id === expected.get(name),
-        );
+    const earlier: BenchRecord[] = [];
+    const known: StoredFailure[] = [];
+    const todo = required.filter((name) => {
       const id = expected.get(name);
-      const latest = history.find(
-        (r) => r.configuration !== undefined && r.configuration.id === id,
+      if (id === undefined) return true;
+      const own = history.filter((r) => r.configuration?.id === id);
+      const rows = own.filter(
+        (r) =>
+          calibrated &&
+          r.validity.status === 'valid' &&
+          (!matrix.aa || r.validity.aa !== undefined) &&
+          (!matrix.canary || r.validity.canary?.recipeId === calibration.canary?.recipeId) &&
+          r.workload.name === name &&
+          r.engine.recipeId === session.recipeId,
       );
+      if (rows.length >= count) {
+        earlier.push(rows[0]!);
+        return false;
+      }
+      const latest = own[0];
       const death = deaths.find(
         ({ document }) =>
           document.configuration.id === id &&
           (!latest || Date.parse(latest.createdAt) <= Date.parse(document.createdAt)),
       );
-      return row ? { records: [row], failures: [] } : death && { records: [], failures: [death] };
+      if (!death || again) return true;
+      known.push(death);
+      return false;
     });
-    // An engine that ended under this configuration is an answer: it is not started again.
-    if (!buffer && earlier.length > 0 && earlier.every((e) => e !== undefined)) {
-      const known = earlier.flatMap((e) => e.failures);
-      if (known.length === 0) return null;
-      if (!again) {
-        for (const { document, path: file } of known)
-          c.warn(`${document.configuration.workload}: engine ended in an earlier run, see ${file}`);
-        return { records: earlier.flatMap((e) => e.records), failures: known, earlier: true };
-      }
-    }
+    for (const { document, path: file } of known)
+      c.warn(`${document.configuration.workload}: engine ended before, see ${file}`);
+    if (!buffer && todo.length === 0)
+      return known.length === 0 ? null : { records: earlier, failures: [], known, earlier: true };
+    const wanted = todo.length < required.length ? { ...flags, workloads: todo } : flags;
     const base = calibratedValidityPhase(calibration, c.validity);
     const result = await runLocked(
-      { flags, command, signal },
+      { flags: wanted, command: cellCommand(wanted), signal },
       {
         ...c,
+        writeRecord: store,
         openEngine: async () => session,
         describeModel: async () => model,
         validity: buffer
@@ -313,7 +435,8 @@ async function executeMatrix(
       buffer ? hold : undefined,
       sizeCache,
     );
-    return { records: result.records, failures: result.failures };
+    deaths.unshift(...result.failures);
+    return { records: [...earlier, ...result.records], failures: result.failures, known };
   }
   // Seal calibration rows only after the session verdict is known.
   async function flush() {
@@ -322,16 +445,41 @@ async function executeMatrix(
       const { schema: _schema, id: _id, hash: _hash, ...input } = record;
       const validity = withReasons(withCalibration(record.validity, calibration), failures);
       const final = buildRecord({ ...input, validity });
-      await c.writeRecord(out, final);
+      await store(out, final);
       if (validity.status === 'valid') await onSealed?.(final.id);
     }
     held.length = 0;
   }
+  /** What an earlier run left open in this cell, as the log says it. */
+  const crashText = ({ pass, startedAt }: JournalEntry) =>
+    `the bench or the Mac stopped in this cell (pass ${pass}, started ${startedAt}); ` +
+    'skipped, --retry-crashed runs it';
+
+  // A/A needs a cell that can run: the first selected one that did not stop an earlier run.
+  const aaIndex = matrix.aa ? selected.find((index) => !crashOf(matrix.cells[index]!)) : undefined;
+  const seed = matrix.seed ?? drawSeed();
+  const steps = matrixSteps(selected, { ...matrix, seed })
+    // The two A/A measurements are the first two passes of their cell.
+    .filter(({ index, pass }) => index !== aaIndex || pass > 2);
+  const shuffled = matrix.order === 'shuffled';
+  await appendLog({
+    order: matrix.order,
+    ...(shuffled ? { seed } : {}),
+    passes: matrix.passes,
+    ...(aaIndex === undefined ? {} : { aa: aaIndex }),
+    steps,
+  });
+  if (shuffled) c.warn(`matrix order: shuffled, seed ${seed}`);
+
   if (matrix.canary) {
     try {
       const canary = await canaryCell(matrix);
       if (!canary) throw new Error('missing canary');
-      const measured = await measure(canary.cell, true);
+      const crash = crashOf(canary.cell);
+      if (crash) throw new Error(crashText(crash));
+      const measured = await attempt(canary.cell, -1, 1, (limited) =>
+        measure(canary.cell, limited, { buffer: true }),
+      );
       if (measured?.failures.length) throw new Error(deathMessage(measured.failures));
       const row = measured?.records[0];
       if (!row || row.validity.status !== 'valid') throw new Error('invalid canary measurement');
@@ -340,11 +488,15 @@ async function executeMatrix(
       failures.push('canary: ' + (await log(-1, error)));
     }
   }
-  if (matrix.aa) {
-    const first = matrix.cells[0]!;
+  if (aaIndex !== undefined) {
+    const cell = matrix.cells[aaIndex]!;
+    const started = c.now();
+    const summary = { index: aaIndex, pass: 1, attempts: 2 };
+    const half = (pass: number) =>
+      attempt(cell, aaIndex, pass, (limited) => measure(cell, limited, { buffer: true }));
     let died = false;
     try {
-      const pair = [await measure(first, true), await measure(first, true)];
+      const pair = [await half(1), await half(2)];
       const a = pair[0]?.records;
       const b = pair[1]?.records;
       died = pair.some((m) => m?.failures.length);
@@ -356,49 +508,71 @@ async function executeMatrix(
       if ([...a, ...b].some((r) => r.validity.status !== 'valid'))
         failures.push('invalid A/A measurement');
       summaries.push({
-        index: 0,
-        attempts: 2,
+        ...summary,
         status:
           failures.length || withCalibration(a[0]!.validity, calibration).status === 'INVALID'
             ? 'INVALID'
             : 'valid',
+        elapsedMs: c.now() - started,
       });
     } catch (error) {
-      const message = await log(0, error);
+      const message = await log(aaIndex, error);
       failures.push('A/A: ' + message);
-      summaries.push(
-        died
-          ? { index: 0, status: 'INVALID', attempts: 2 }
-          : { index: 0, status: 'error', attempts: 2, error: message },
-      );
+      summaries.push({
+        ...summary,
+        ...(died ? { status: 'INVALID' } : { status: 'error', error: message }),
+        elapsedMs: c.now() - started,
+      });
     }
   }
   await flush();
-  async function runCell(index: number, attempts: number, again = false): Promise<CellSummary> {
+  /** Measures what the cell lacks to have `count` valid rows per workload. */
+  async function runCell(
+    { index, pass }: MatrixStep,
+    count: number,
+    before?: CellSummary,
+  ): Promise<CellSummary> {
+    const cell = matrix.cells[index]!;
+    const started = c.now();
+    const done = (status: CellSummary['status'], measured: boolean, error?: string) => ({
+      index,
+      pass,
+      status,
+      attempts: (before?.attempts ?? 0) + (measured ? 1 : 0),
+      elapsedMs: (before?.elapsedMs ?? 0) + c.now() - started,
+      ...(error === undefined ? {} : { error }),
+    });
     try {
-      const measured = await measure(matrix.cells[index]!, false, again);
-      if (!measured) return { index, status: 'resumed', attempts: attempts - 1 };
-      const { records: rows, failures: ended, earlier } = measured;
-      if (ended.length && !earlier) await log(index, deathMessage(ended));
-      return {
-        index,
-        status:
-          !ended.length && rows.length && rows.every((r) => r.validity.status === 'valid')
-            ? 'valid'
-            : rows.some((r) => r.validity.status === 'valid')
-              ? 'mixed'
-              : 'INVALID',
-        attempts: earlier ? attempts - 1 : attempts,
-      };
+      const measured = await attempt(cell, index, pass, (limited) =>
+        measure(cell, limited, { count, again: before !== undefined }),
+      );
+      if (!measured) return done('resumed', false);
+      const { records: rows, failures: ended, known, earlier } = measured;
+      if (ended.length) await log(index, deathMessage(ended));
+      const valid = rows.filter((r) => r.validity.status === 'valid').length;
+      const complete = !ended.length && !known.length && valid === rows.length;
+      return done(valid === 0 ? 'INVALID' : complete ? 'valid' : 'mixed', !earlier);
     } catch (error) {
-      return { index, status: 'error', attempts, error: await log(index, error) };
+      return done('error', true, await log(index, error));
     }
   }
-  for (let i = matrix.aa ? 1 : 0; i < matrix.cells.length; i++) summaries.push(await runCell(i, 1));
-  if (redo)
-    for (const s of summaries)
+  const reported = new Set<number>();
+  for (const step of steps) {
+    const crash = crashOf(matrix.cells[step.index]!);
+    if (!crash) {
+      summaries.push(await runCell(step, step.pass));
+      continue;
+    }
+    const error = crashText(crash);
+    if (!reported.has(step.index)) await log(step.index, error);
+    reported.add(step.index);
+    summaries.push({ ...step, status: 'crashed', attempts: 0, elapsedMs: 0, error });
+  }
+  if (options.redoInvalid)
+    for (const [i, s] of summaries.entries())
       if (s.status === 'INVALID' || s.status === 'mixed')
-        summaries[s.index] = await runCell(s.index, s.attempts + 1, true);
+        // Rows of later passes count too, so the goal is the whole number of passes.
+        summaries[i] = await runCell(s, matrix.passes, s);
   signal.throwIfAborted();
   return summaries;
 }
