@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -104,6 +104,64 @@ export async function saveReference(dir: string, reference: ParityReference): Pr
   }
   await atomicSave(path, checked);
   return path;
+}
+
+/** One stored reference; `reference` is `null` when its file cannot be read as one. */
+export type StoredReference = {
+  /** The digest of the key, which is also the name of the file. */
+  readonly id: string;
+  readonly reference: ParityReference | null;
+};
+
+const REFERENCE_FILE = /^([0-9a-f]{64})\.json$/;
+
+/** The active references of the store, sorted by id; none when there is no store. */
+export async function listReferences(dir: string): Promise<StoredReference[]> {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const stored: StoredReference[] = [];
+  for (const entry of entries) {
+    const id = entry.isFile() ? REFERENCE_FILE.exec(entry.name)?.[1] : undefined;
+    if (id === undefined) continue;
+    const text = await readFile(join(dir, entry.name), 'utf8');
+    stored.push({ id, reference: parseReference(text, entry.name) });
+  }
+  return stored.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+function parseReference(text: string, name: string): ParityReference | null {
+  try {
+    const reference = parityReferenceSchema.parse(JSON.parse(text));
+    return referenceFileName(reference.key) === name ? reference : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The shortest beginning of an id that `forgetReference` takes. */
+export const REFERENCE_ID_MIN = 12;
+
+/**
+ * Removes the active reference `id` names, in full or by at least its first 12 characters, and
+ * returns it. Only a file that `listReferences` found is ever removed, so `id` never reaches a
+ * path. Throws when no reference, or more than one, matches. The archive of replaced
+ * references stays.
+ */
+export async function forgetReference(dir: string, id: string): Promise<StoredReference> {
+  const matches =
+    id.length < REFERENCE_ID_MIN
+      ? []
+      : (await listReferences(dir)).filter((stored) => stored.id.startsWith(id));
+  const [match] = matches;
+  if (match === undefined) throw new Error(`no stored parity reference has the id "${id}"`);
+  if (matches.length > 1) throw new Error(`more than one parity reference starts with "${id}"`);
+  await rm(join(dir, `${match.id}.json`));
+  return match;
 }
 
 async function atomicSave(path: string, reference: ParityReference) {

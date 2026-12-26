@@ -1,89 +1,16 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
-import {
-  BENCH_RECORD_ID_OMIT,
-  benchRecordSchema,
-  verifySeal,
-  type BenchRecord,
-} from '@memfit/contracts';
+import type { BenchRecord } from '@memfit/contracts';
 import { distribution } from '../workloads/statistics.ts';
 import { comparisonKey } from '../phases/validity/index.ts';
+import { budget, cap, cells, COLUMNS, context, fields } from './report/columns.ts';
+import { SKIPPED_KINDS, type SkippedFile, type SkippedKind } from './report/read.ts';
+import { sortRows, type ReportFilter } from './report/select.ts';
 import { byId, GIB, groups, short, table } from './report/shared.ts';
 
 export * from './report/compare.ts';
-
-export const DEFAULT_CONTEXT = 32768;
-
-/** Reports fail closed on damaged inputs, unlike opportunistic timing estimates. */
-export async function reportInputs(inputs: readonly string[]): Promise<BenchRecord[]> {
-  const files = new Set<string>();
-  for (const input of inputs) {
-    if ((await stat(input)).isDirectory()) {
-      for (const f of await readdir(input, { withFileTypes: true })) {
-        if (f.isFile() && f.name.endsWith('.json')) files.add(join(input, f.name));
-      }
-    } else files.add(input);
-  }
-  const records: BenchRecord[] = [];
-  for (const file of [...files].sort()) {
-    try {
-      const row = benchRecordSchema.parse(JSON.parse(await readFile(file, 'utf8')));
-      const { hashOk, idOk } = verifySeal(row, { omit: BENCH_RECORD_ID_OMIT });
-      if (!hashOk || !idOk) throw new Error('record id or hash mismatch');
-      records.push(row);
-    } catch (error) {
-      throw new Error(file + ': ' + (error as Error).message, { cause: error });
-    }
-  }
-  return records.sort(byId);
-}
-
-/** v0 keeps the context in the command. The CLI applies the last flag or its default. */
-function context(row: BenchRecord) {
-  if (row.configuration) return row.configuration.ctx;
-  let value = DEFAULT_CONTEXT;
-  row.command.forEach((arg, i) => {
-    if (arg === '--ctx') value = Number(row.command[i + 1]);
-    if (arg.startsWith('--ctx=')) value = Number(arg.slice(6));
-  });
-  if (!Number.isSafeInteger(value) || value < 1) throw new Error('invalid --ctx in ' + row.id);
-  return value;
-}
-const cap = (r: BenchRecord) => (r.enforcement.mode === 'enforced' ? r.enforcement.capBytes : null);
-function fields(r: BenchRecord) {
-  return {
-    id: short(r),
-    recipe: r.engine.recipeId,
-    version: r.engine.version,
-    versionCheck: r.engine.versionCheck ?? null,
-    quant: r.model.quant,
-    workload: r.workload.name,
-    ctx: context(r),
-    cache: r.cache.state,
-    capBytes: cap(r),
-    dispersion: distribution(r.results.perRep),
-    latency: r.latency ?? null,
-    median: r.results.median,
-    min: r.results.min,
-    unit: r.results.unit,
-    spreadPct: r.results.spreadPct,
-    peakCp6Bytes: r.memory.peakCp6Bytes,
-    requestedHz: r.memory.quality?.requestedHz ?? null,
-    achievedHz: r.memory.hz,
-    maxGapMs: r.memory.quality?.maxGapMs ?? null,
-    missingSamples: r.memory.quality?.missingSamples ?? null,
-    residencyCoverage: r.memory.quality?.polls
-      ? r.memory.quality.residentPolls / r.memory.quality.polls
-      : null,
-    residentHz: r.memory.quality?.residentHz ?? null,
-    residentMaxGapMs: r.memory.quality?.residentMaxGapMs ?? null,
-    treeChanges: r.memory.treeChanges ?? null,
-    startupCovered: r.memory.startupCovered ?? null,
-    engineStartMs: r.timing.engineStartMs,
-    labels: r.labels,
-  };
-}
-type Row = ReturnType<typeof fields>;
+export * from './report/read.ts';
+export * from './report/record.ts';
+export * from './report/select.ts';
+export { DEFAULT_CONTEXT } from './report/columns.ts';
 
 /**
  * K1 performance thresholds only. Never combine builds, models, host classes or budgets, and
@@ -178,11 +105,49 @@ function k1Table(rows: BenchRecord[]) {
   });
 }
 
-export function makeReport(records: readonly BenchRecord[], k1 = false) {
-  const rows = [...records].sort(byId);
+/** A reason without the numbers it measured, so that equal causes count as one. */
+const reasonKind = (reason: string) => reason.replace(/(?<![\w.])\d+(?:\.\d+)*(?![\w.]*\w)/g, 'N');
+
+/** How many INVALID rows give each reason, most frequent first. A row can give several. */
+function countReasons(rows: readonly BenchRecord[]) {
+  const counts = new Map<string, number>();
+  for (const r of rows)
+    for (const reason of new Set(r.validity.reasons.map(reasonKind)))
+      counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  return [...counts]
+    .map(([reason, count]) => ({ reason, rows: count }))
+    .sort((a, b) => b.rows - a.rows || (a.reason < b.reason ? -1 : 1));
+}
+
+export type ReportOptions = {
+  readonly filter?: ReportFilter;
+  /** A name of `REPORT_COLUMNS`; without it the rows are sorted by id. */
+  readonly sort?: string;
+  /** The files `readReportInputs` skipped, to be counted in the report. */
+  readonly skipped?: readonly SkippedFile[];
+};
+
+export function makeReport(
+  records: readonly BenchRecord[],
+  k1 = false,
+  { filter = {}, sort = 'id', skipped }: ReportOptions = {},
+) {
+  // The status only hides rows: the share and the reasons of INVALID rows keep their base.
+  const rows = [...records]
+    .sort(byId)
+    .filter(
+      (r) =>
+        (filter.recipe === undefined || r.engine.recipeId === filter.recipe) &&
+        (filter.workload === undefined || r.workload.name === filter.workload),
+    );
   const valid = rows.filter((r) => r.validity.status === 'valid');
+  const invalid = rows.filter((r) => r.validity.status === 'INVALID');
+  const shown = {
+    valid: filter.status === 'INVALID' ? [] : valid,
+    invalid: filter.status === 'valid' ? [] : invalid,
+  };
   return {
-    runs: [...groups(valid, (r) => [comparisonKey(r)]).values()].map((group) => {
+    runs: [...groups(shown.valid, (r) => [comparisonKey(r)]).values()].map((group) => {
       const unique = [...new Map(group.map((r) => [r.executionId ?? r.id, r])).values()];
       return {
         id: short(unique[0]!),
@@ -191,95 +156,65 @@ export function makeReport(records: readonly BenchRecord[], k1 = false) {
         ...distribution(unique.map((r) => r.results.median)),
       };
     }),
-    failureRate: rows.length ? (rows.length - valid.length) / rows.length : null,
-    valid: valid.map(fields),
-    invalid: rows
-      .filter((r) => r.validity.status === 'INVALID')
-      .map((r) => ({ ...fields(r), reasons: r.validity.reasons })),
+    failureRate: rows.length ? invalid.length / rows.length : null,
+    invalidByReason: countReasons(invalid),
+    ...(Object.keys(filter).length > 0
+      ? {
+          filter: {
+            ...filter,
+            shown: shown.valid.length + shown.invalid.length,
+            records: records.length,
+          },
+        }
+      : {}),
+    ...(skipped ? { skipped: countSkipped(skipped) } : {}),
+    valid: sortRows(shown.valid.map(fields), sort),
+    invalid: sortRows(
+      shown.invalid.map((r) => ({ ...fields(r), reasons: r.validity.reasons })),
+      sort,
+    ),
     ...(k1 ? { k1: k1Table(valid) } : {}),
   };
 }
 
-const budget = (n: number | null) => (n === null ? 'unenforced' : n / GIB + ' GiB');
+function countSkipped(files: readonly SkippedFile[]) {
+  const count = (kind: SkippedKind) => files.filter((f) => f.kind === kind).length;
+  return {
+    total: files.length,
+    failure: count('failure'),
+    journal: count('journal'),
+    other: count('other'),
+  } satisfies Record<SkippedKind | 'total', number>;
+}
+
+const SKIPPED_TEXT: Record<SkippedKind, string> = {
+  failure: 'failure documents',
+  journal: 'matrix journals',
+  other: 'other',
+};
+
 export function reportMarkdown(report: ReturnType<typeof makeReport>) {
-  const headers = [
-    'ID',
-    'Recipe',
-    'Version',
-    'Version check',
-    'Quant',
-    'Workload',
-    'Context',
-    'Cache',
-    'Cap',
-    'Median',
-    'Minimum',
-    'Unit',
-    'Spread %',
-    'MAD',
-    'Variance',
-    'Median 95% CI',
-    'TTFT P50/P90/P95 (ms)',
-    'Inter-token (ms)',
-    'Sustained drop %',
-    'Answer (ms)',
-    'CP6 peak (bytes)',
-    'Requested Hz',
-    'Achieved Hz',
-    'Longest gap (ms)',
-    'Missing',
-    'Residency %',
-    'Residency Hz',
-    'Longest residency gap (ms)',
-    'Tree changes',
-    'Startup covered',
-    'Start (ms)',
-    'Labels',
-  ];
-  const cells = (r: Row) => [
-    r.id,
-    r.recipe,
-    r.version,
-    r.versionCheck ?? '?',
-    r.quant,
-    r.workload,
-    r.ctx,
-    r.cache,
-    budget(r.capBytes),
-    r.median,
-    r.min,
-    r.unit,
-    r.spreadPct,
-    r.dispersion.mad,
-    r.dispersion.variance ?? '?',
-    r.dispersion.median95 ? [r.dispersion.median95.low, r.dispersion.median95.high].join('–') : '?',
-    r.latency
-      ? Object.values(r.latency.ttftMs)
-          .map((x) => x ?? '?')
-          .join('/')
-      : '?',
-    r.latency?.interTokenMedianMs ?? '?',
-    r.latency?.sustainedDropPct ?? '?',
-    r.latency?.usableAnswerMedianMs ?? '?',
-    r.peakCp6Bytes,
-    r.requestedHz ?? '?',
-    r.achievedHz,
-    r.maxGapMs ?? '?',
-    r.missingSamples ?? '?',
-    r.residencyCoverage === null ? '?' : (100 * r.residencyCoverage).toFixed(1),
-    r.residentHz ?? '?',
-    r.residentMaxGapMs ?? '?',
-    r.treeChanges ?? '?',
-    r.startupCovered ?? '?',
-    r.engineStartMs,
-    r.labels.join(', '),
-  ];
+  const headers = COLUMNS.map((c) => c.header);
   const parts = [
     'Invalid records: ' +
       (report.failureRate === null ? 'unknown' : (report.failureRate * 100).toFixed(1) + '%'),
-    '## Valid',
-    table(headers, report.valid.map(cells)),
   ];
+  const { filter, skipped } = report;
+  if (filter) {
+    const { shown, records, ...keys } = filter;
+    const text = Object.entries(keys).map(([key, value]) => `${key}=${value}`);
+    parts.push(`Filter ${text.join(',')}: ${shown} of ${records} records shown`);
+  }
+  if (skipped)
+    parts.push(
+      `Skipped JSON files that are not bench records: ${skipped.total}` +
+        (skipped.total === 0
+          ? ''
+          : ` (${SKIPPED_KINDS.filter((kind) => skipped[kind] > 0)
+              .map((kind) => `${SKIPPED_TEXT[kind]}: ${skipped[kind]}`)
+              .join(', ')})`),
+    );
+  parts.push('## Valid', table(headers, report.valid.map(cells)));
   if (report.runs.some((group) => group.n > 1))
     parts.push(
       '## Repeated configurations',
@@ -309,7 +244,8 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
       ),
     );
   parts.push(
-    'Intervals assume independent observations and a fixed sample size. A question mark indicates insufficient or missing data.',
+    'Intervals assume independent observations and a fixed sample size. A question mark indicates insufficient or missing data. ' +
+      'Footprint is the memory of the engine processes; the CP6 peak adds the resident pages of the model file.',
   );
   if (report.invalid.length)
     parts.push(
@@ -317,6 +253,15 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
       table(
         [...headers, 'Reasons'],
         report.invalid.map((r) => [...cells(r), r.reasons.join('; ')]),
+      ),
+    );
+  if (report.invalidByReason.length)
+    parts.push(
+      '## INVALID by reason',
+      'A record can have several reasons. N stands for a number.',
+      table(
+        ['Reason', 'Records'],
+        report.invalidByReason.map((r) => [r.reason, r.rows]),
       ),
     );
   if (report.k1)

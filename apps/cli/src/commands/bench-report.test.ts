@@ -1,10 +1,18 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildRecord, writeRecord, type CompareResult, type RecordInput } from '@memfit/bench';
+import {
+  PARITY_REFERENCE_SCHEMA_ID,
+  buildRecord,
+  saveReference,
+  writeRecord,
+  type CompareResult,
+  type RecordInput,
+} from '@memfit/bench';
 import type { MemorySeries } from '@memfit/contracts';
 import { EXIT } from '../command.ts';
+import { runBenchReport } from './bench-report.ts';
 import { benchCommand } from './bench.ts';
 
 const GIB = 2 ** 30;
@@ -128,5 +136,105 @@ describe('memfit bench --compare: memory (P0-54)', () => {
     expect(report.code).toBe(EXIT.usage);
     expect(report.err).toContain('--memory-tolerance');
     expect((await run('--help')).out).toContain('--memory-tolerance <pct>');
+  });
+});
+
+describe('memfit bench --report (P0-55)', () => {
+  it('AC2: reads subdirectories and says how many files it skipped', async () => {
+    await writeFile(join(dir, 'small', 'package.json'), '{"name":"x"}');
+    const { code, out } = await run('--report', dir);
+    expect(code).toBe(EXIT.ok);
+    expect(out).toContain('Skipped JSON files that are not bench records: 1 (other: 1)');
+    expect(out).not.toContain('## Record');
+    const json = JSON.parse((await run('--report', dir, '--json')).out) as {
+      valid: unknown[];
+      skipped: unknown;
+    };
+    expect(json.valid).toHaveLength(2);
+    expect(json.skipped).toEqual({ total: 1, failure: 0, journal: 0, other: 1 });
+    const compared = await run('--compare', join(dir, 'small'), join(dir, 'small'));
+    expect(compared.code).toBe(EXIT.ok);
+    expect(compared.err).toContain('skipped 2 JSON files');
+  });
+
+  it('AC3: filters and sorts, and exits 2 on an unknown column or filter', async () => {
+    const peaks = async (...args: string[]) => {
+      const { out } = await run('--report', dir, '--json', ...args);
+      const report = JSON.parse(out) as { valid: { peakCp6Bytes: number }[] };
+      return report.valid.map((r) => r.peakCp6Bytes / GIB);
+    };
+    expect(await peaks('--sort', 'peak')).toEqual([6, 8]);
+    expect(await peaks('--sort', 'headroom')).toEqual([8, 6]);
+    expect(await peaks('--filter', 'recipe=fake,status=valid')).toHaveLength(2);
+    expect(await peaks('--filter', 'recipe=other')).toEqual([]);
+    const unknown = await run('--report', dir, '--sort', 'speed');
+    expect(unknown.code).toBe(EXIT.usage);
+    expect(unknown.err).toContain('unknown column "speed": use id, recipe');
+    for (const args of [
+      ['--report', dir, '--filter', 'engine=x'],
+      ['--report', dir, '--filter', 'recipe=a', '--filter', 'recipe=b'],
+      ['--compare', small, large, '--sort', 'peak'],
+      ['--compare', small, large, '--filter', 'recipe=fake'],
+    ])
+      expect((await run(...args)).code).toBe(EXIT.usage);
+  });
+
+  it('prints one record file in full', async () => {
+    const { out } = await run('--report', small);
+    expect(out).toContain('## Valid');
+    expect(out).toContain('| engine.argv | ["node","bin.mjs"] |');
+    const json = JSON.parse((await run('--report', small, '--json')).out) as { record: unknown };
+    expect(json.record).toEqual(buildRecord(ROW));
+    expect((await run('--report', small, '--filter', 'recipe=other')).out).not.toContain(
+      '## Record',
+    );
+  });
+});
+
+describe('memfit bench --parity-refs and --parity-forget (P0-55)', () => {
+  it('AC4: lists a stored reference and, once forgotten, no longer', async () => {
+    const store = join(dir, 'parity');
+    const parity = async (...args: string[]) => {
+      let out = '';
+      let err = '';
+      const io = {
+        stdout: (text: string) => void (out += text),
+        stderr: (text: string) => void (err += text),
+      };
+      return { code: await runBenchReport(args, io, store), out, err };
+    };
+    const path = await saveReference(store, {
+      schema: PARITY_REFERENCE_SCHEMA_ID,
+      key: { recipeId: 'fake', modelSha256: 'a', ctx: 8192, promptSha256: 'b' },
+      recordId: 'c'.repeat(64),
+      workload: 'decode-8k',
+      engineVersion: '1.0.0',
+      argv: ['engine'],
+      deterministic: true,
+      aaBoundPct: 0,
+      outputs: [{ pieces: ['x'], logprobs: null }],
+    });
+    const id = path.slice(store.length + 1, -'.json'.length);
+    expect((await parity('--parity-refs')).out).toContain(`| ${id.slice(0, 12)} | fake |`);
+    const listed = await parity('--parity-refs', '--json');
+    expect(JSON.parse(listed.out)).toMatchObject([{ id, readable: true, engineVersion: '1.0.0' }]);
+
+    const unknown = await parity('--parity-forget', '../' + id);
+    expect(unknown.code).toBe(EXIT.failure);
+    expect(unknown.err).toContain('no stored parity reference');
+    expect((await parity('--parity-forget=' + id.slice(0, 12))).code).toBe(EXIT.ok);
+    expect((await parity('--parity-refs')).out).toBe('No stored parity references.\n');
+  });
+
+  it('exits 2 on other flags, and is dispatched by memfit bench', async () => {
+    for (const args of [
+      ['--parity-refs', '--parity-forget', 'x'],
+      ['--parity-refs', '--report', small],
+      ['--parity-refs', small],
+      ['--parity-forget='],
+      ['--parity-forget'],
+    ])
+      expect((await run(...args)).code).toBe(EXIT.usage);
+    expect((await run('--help')).out).toContain('--parity-forget <id>');
   });
 });
