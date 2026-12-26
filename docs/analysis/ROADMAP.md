@@ -1488,7 +1488,7 @@ lose a result: take them first.
 | P0-67 | CLI shell: help per command, suggestions, `--offline` everywhere, `net log` | J | open | P0-38 |
 | P0-68 | `memfit status` and `memfit clean` | J | open | P0-38, P0-72 |
 | P0-69 | Documents in step | K | done | — |
-| P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-69 |
+| P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-66, P0-67, P0-68, P0-69 |
 | P0-71 | K1 preparation on the Mac | owner | blocked-owner | P0-70 |
 | P0-72 | Read-only lookups for `memfit status` | H, I | done | P0-64, P0-65 |
 
@@ -2134,6 +2134,10 @@ engines.
     (P0-52) with the home path replaced. A jetsam report written during the run that names
     the engine's pid sets the exit class `killed-by-jetsam`.
   - The in-run thermal order knows `fair`, `serious` and `critical` (P0-45).
+  - The runner learns how the engine ended from the launcher: `LaunchedEngine.exited` and
+    `EngineExitError` of `@memfit/recipes` (added with P0-52). The `child_process`
+    diagnostics channel and the match on the launcher's error text, which P0-58 had to use,
+    go.
 - **AC:**
   1. With `--require-enforced` and failing ballast tools no engine is started; a single run
      exits 2, a matrix cell is INVALID.
@@ -2144,6 +2148,11 @@ engines.
   4. The settle wait ends when memory is back and warns after its limit.
   5. The dry run of a recipe without `${capMib}` and with `--cap-mib` exits 2.
   6. A FakeEngine that dies with a stderr text gives a failure document that carries it.
+  7. No runner file subscribes to a diagnostics channel, and the exit class of a launch
+     death comes from the typed error, not from its message.
+  8. Through the CLI, an enforced single run whose cap was not applied exits 4 (P0-50 proved
+     the INVALID record and the exit mapping apart, not together). Skip it if P0-59 added
+     the test.
 - **Stop if:** a jetsam report cannot be read without root: leave the class out and report.
 
 ### P0-61 — Model facts and the served model in the record
@@ -2375,12 +2384,13 @@ overview §8 promises `--offline` for every command. Only `pull` has it.
 
 ### P0-70 — Round 4 close: method `bench/4`, report evidence, documents
 
-**Feature:** F07, F11 · **Wave:** P0 · **Lane:** close · **Deps:** P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-69
+**Feature:** F07, F11 · **Wave:** P0 · **Lane:** close · **Deps:** P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-66, P0-67, P0-68, P0-69
 
 Runs alone, when every lane that writes `packages/bench` is idle.
 
 - **Owns:** `packages/bench/**`; `apps/cli/src/commands/bench*.ts`; contracts
-  `bench-record.ts`; `docs/method.md`; `docs/architecture/data-contracts.md`.
+  `bench-record.ts`; `docs/method.md`; `docs/architecture/data-contracts.md`;
+  `docs/third-party.md`; `docs/privacy.md`.
 - **Reads:** every story of the round; `docs/method.md` §8 and §12.
 - **Build:**
   - The method version becomes `bench/4`.
@@ -2392,6 +2402,11 @@ Runs alone, when every lane that writes `packages/bench` is idle.
   - The report gains one evidence block per row for the fields no lane shows: the estimate
     against the measured peak, the kernel peak against the sampled peak, paging evidence,
     the engine's counters and cached tokens, and the host facts.
+  - Documents the round left behind, reported by its stories: the method says the thermal
+    state is read about once a second (it is cached for 5 s since P0-45) and does not say
+    that the sizing pass samples memory (P0-58); `docs/third-party.md` does not list the
+    system tools the round started to call (`osascript` among them); `docs/privacy.md` does
+    not list what the host report holds now.
   - The label `simulated-16GB` is set as method §8 defines it. Today nothing sets it.
   - "Open for W0-01b" in `data-contracts.md` lists every v0 field the round added, so that
     the freeze decides on each.
