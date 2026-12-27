@@ -2531,6 +2531,11 @@ gives on a loaded host.
     other runner tests. On a quiet host nothing changes.
   - The real-time bound of the `until` helper in the gateway proxy tests is 50 s on such a
     host and 5 s otherwise.
+  - "is not blamed for a client that does not read" gave the answer 200 ms to fill the
+    buffers before it let the gateway's idle time pass. On a loaded host the answer was not
+    there yet, the gateway cut the connection as it should, and the test waited for an end
+    that could not come. The test now waits until the head of the answer has reached the
+    client, and then 5 s on such a host (200 ms otherwise).
   - The fixture server gets `--min-not-ready <n>`: it answers 503 at least that many times
     before it is ready. The 503 test asks for one.
 - **AC:**
