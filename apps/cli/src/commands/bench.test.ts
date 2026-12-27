@@ -320,6 +320,18 @@ function benchProcess(
     '    if(mode==="mixed" && index++>1) return series;',
     '    return {...series,samples:[{tMs:0,footprintBytes:1,modelResidentBytes:null,swapUsedBytes:0,compressedBytes:0,pressure:"normal"}],peakCp6Bytes:1};',
     '  },',
+    // A second FakeEngine stands for the ballast; Ctrl-C comes once the first one is ready.
+    '  ...(mode==="interrupt"?{',
+    '    cache: async (context)=>{',
+    '      const session=await defaultCollaborators().openEngine(context.flags.recipe);',
+    '      const ballast=await session.launch({model:context.modelPath,ctx:2048});',
+    '      return {status:"done",report:{cache:{state:"warm",residencyBeforePct:null,method:"none"},',
+    '        enforcement:{mode:"unenforced",freeBytes:1},release:async()=>{',
+    '          await ballast.stop(); process.stderr.write(`ballast ${ballast.pid} released\\n`);}}};',
+    '    },',
+    '    sampler:(pid,options)=>{process.stderr.write(`engine ${pid} started\\n`);return fakeSampler(pid,options);},',
+    '    servedModel:async()=>{setTimeout(()=>process.kill(process.pid,"SIGINT"),50);return null;},',
+    '  }:{}),',
     '}));',
     'const io = { stdout: (t) => process.stdout.write(t), stderr: (t) => process.stderr.write(t) };',
     'process.exitCode = await command.run(args, io);',
@@ -784,6 +796,61 @@ describe('memfit bench --model <id> (P0-62)', () => {
     const record = benchRecordSchema.parse(JSON.parse(await readFile(join(out, file!), 'utf8')));
     expect(record.engine.argv.some((arg) => arg.endsWith('tiny-q4/tiny.gguf'))).toBe(true);
     expect(record.command).toContain('tiny-q4');
+  });
+});
+
+describe('memfit bench: Ctrl-C (P0-62)', () => {
+  it('AC5: leaves no engine, no ballast and no lock, and exits 130', async () => {
+    const home = join(dir, 'interrupted');
+    const slow = join(home, 'fake-engine.json');
+    await mkdir(home);
+    const fixture = JSON.parse(await readFile(recipe, 'utf8')) as { launch: { argv: string[] } };
+    // Slow enough that the interrupt arrives while a request is being answered.
+    fixture.launch.argv = fixture.launch.argv.map((arg) => (arg === '1000' ? '20' : arg));
+    await writeFile(slow, JSON.stringify(fixture));
+    const args = ['--recipe', slow, '--model', model, '--ctx', '4096', '--workload', 'sustained'];
+    const out = join(home, 'out');
+    const result = await benchProcess(home, [...args, '--out', out], 'interrupt').done;
+    expect(result.code, JSON.stringify(result)).toBe(130);
+    expect(result.stderr).toContain('memfit bench: interrupted by SIGINT');
+    const engine = Number(/engine (\d+) started/.exec(result.stderr)?.[1]);
+    const ballast = Number(/ballast (\d+) released/.exec(result.stderr)?.[1]);
+    expect(engine).toBeGreaterThan(1);
+    expect(ballast).toBeGreaterThan(1);
+    for (const pid of [engine, ballast]) expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+    expect(await readdir(join(home, '.memfit'), { recursive: true })).toEqual(['run']);
+    await expect(readdir(out)).rejects.toThrow(/ENOENT/);
+  }, 60_000);
+
+  it('gives up the wait for a busy lock', async () => {
+    const lockPath = join(dir, 'interrupted.lock');
+    await writeFile(lockPath, JSON.stringify({ pid: process.ppid, startedAt: 'earlier' }));
+    const controller = new AbortController();
+    let disposed = 0;
+    let interrupt: (name: NodeJS.Signals) => void = () => undefined;
+    const waiting = createBenchCommand(
+      () => ({ ...defaultCollaborators(), lockPath }),
+      () => ({
+        signal: controller.signal,
+        onInterrupt: (listener) => {
+          interrupt = listener;
+          return () => undefined;
+        },
+        dispose: () => void (disposed += 1),
+      }),
+    );
+    const io = capture();
+    const stderr = (text: string) => {
+      io.stderr(text);
+      if (!text.includes('waiting for the bench lock')) return;
+      controller.abort(new Error('interrupted by SIGTERM'));
+      interrupt('SIGTERM');
+    };
+    const args = ['--recipe', recipe, '--model', model, '--wait'];
+    expect(await waiting.run(args, { ...io, stderr })).toBe(143);
+    expect(disposed).toBe(1);
+    // The lock of the other bench stays.
+    expect(await readFile(lockPath, 'utf8')).toContain(String(process.ppid));
   });
 });
 

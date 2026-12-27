@@ -296,7 +296,8 @@ export async function runBench(
     path: collaborators.lockPath,
     wait: options.flags.wait === true,
     onWarning: collaborators.warn,
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    // A caller with a signal of its own ends the run in order: engine, ballast, then the lock.
+    ...(options.signal === undefined ? {} : { signal: options.signal, releaseOnSignals: false }),
   });
   try {
     const runDir = ballastRunDir(collaborators.lockPath);
@@ -519,7 +520,7 @@ export async function runLocked(
           const series = (await sampled?.catch(() => undefined)) ?? NO_SAMPLES;
           await stopThermal();
           await releaseBallast?.();
-          if (!(error instanceof EngineDeathError)) throw error;
+          if (signal?.aborted || !(error instanceof EngineDeathError)) throw error;
           const memory = { ...series, startupCovered: series.samples.length > 0 };
           throw died('launch', error.exit, error.argv, memory, error.stderrTail);
         });

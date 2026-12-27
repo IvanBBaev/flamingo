@@ -1,4 +1,5 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -11,6 +12,7 @@ import {
   CACHE_STATES,
   liveCollaborators,
   fitsContext,
+  interruptSignal,
   runBench,
   matrixSchema,
   runMatrix,
@@ -27,7 +29,7 @@ import {
 } from '@memfit/bench';
 import { catalogueEntrySchema } from '@memfit/contracts';
 import { listModels } from '@memfit/models';
-import { EXIT, type Command, type ExitCode } from '../command.ts';
+import { EXIT, type CliIo, type Command, type ExitCode } from '../command.ts';
 import { BENCH_REPORT_USAGE, isBenchReport, runBenchReport } from './bench-report.ts';
 
 export const BENCH_DEFAULTS = { ctx: DEFAULT_CONTEXT, reps: 3, out: 'results' } as const;
@@ -86,7 +88,7 @@ export const BENCH_USAGE = [
   '  -h, --help         Show this help',
   '',
   'Measurement exits: 0 all valid or resumed, 1 execution error, 2 usage or refusal,',
-  '                   3 mixed valid and invalid, 4 no valid measurements.',
+  '                   3 mixed valid and invalid, 4 no valid measurements, 130 Ctrl-C.',
   'Invalid records are retained. Failed dry-run preflight exits 2.',
   '',
   'Matrix file example:',
@@ -275,9 +277,20 @@ export async function resolveModel(model: string, modelsDir: string): Promise<st
   return realpath(found.path);
 }
 
-/** `memfit bench` with replaceable collaborators (tests inject the host probe and sampler). */
+/** Says why the run stopped; the status is the one of a program that a signal ended (SIGINT 130). */
+function interrupted(io: CliIo, name: NodeJS.Signals): ExitCode {
+  io.stderr(`memfit bench: interrupted by ${name}\n`);
+  // Outside memfit's own exit codes, like the status of a command under `memfit hold`.
+  return (128 + constants.signals[name]) as ExitCode;
+}
+
+/**
+ * `memfit bench` with replaceable collaborators (tests inject the host probe and sampler) and
+ * interrupt source.
+ */
 export function createBenchCommand(
   collaborators: () => BenchCollaborators = liveCollaborators,
+  interrupts: typeof interruptSignal = interruptSignal,
 ): Command {
   return {
     name: 'bench',
@@ -376,8 +389,9 @@ export function createBenchCommand(
         io.stderr(`memfit bench: ${error.message}\n\n${BENCH_USAGE}`);
         return EXIT.usage;
       }
+      let c: BenchCollaborators;
       try {
-        const c = collaborators();
+        c = collaborators();
         const modelsDir = join(c.home, '.memfit', 'models');
         flags = { ...flags, model: await resolveModel(flags.model, modelsDir) };
         await requireEngineDir(flags.engineDir);
@@ -386,8 +400,16 @@ export function createBenchCommand(
           io.stdout(formatDryRun(plan, flags.json === true));
           return plan.status === 'valid' ? EXIT.ok : EXIT.usage;
         }
+      } catch (error) {
+        io.stderr(`memfit bench: ${(error as Error).message}\n`);
+        return refusalExit(error);
+      }
+      const interrupt = interrupts();
+      let interruptedBy: NodeJS.Signals | undefined;
+      interrupt.onInterrupt((name) => (interruptedBy ??= name));
+      try {
         const run = await runBench(
-          { flags, command: ['memfit', 'bench', ...args] },
+          { flags, command: ['memfit', 'bench', ...args], signal: interrupt.signal },
           { ...c, warn: (message) => io.stderr(`memfit bench: ${message}\n`) },
         );
         for (const name of run.skipped) {
@@ -409,13 +431,17 @@ export function createBenchCommand(
             io.stderr(`memfit bench: last engine output:\n${document.stderrTail}\n`);
           }
         }
+        if (interruptedBy !== undefined) return interrupted(io, interruptedBy);
         return measurementExit([
           ...run.records.map((r) => r.validity.status),
           ...run.failures.map(() => 'INVALID' as const),
         ]);
       } catch (error) {
+        if (interruptedBy !== undefined) return interrupted(io, interruptedBy);
         io.stderr(`memfit bench: ${(error as Error).message}\n`);
         return refusalExit(error);
+      } finally {
+        interrupt.dispose();
       }
     },
   };

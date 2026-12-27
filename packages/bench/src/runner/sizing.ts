@@ -95,7 +95,7 @@ export async function sizingPass(options: SizingOptions): Promise<SizingResult> 
     engine = await session.launch(options.values, signal, observe);
   } catch (error) {
     const memory = await series();
-    if (!(error instanceof EngineDeathError)) throw error;
+    if (signal?.aborted || !(error instanceof EngineDeathError)) throw error;
     const { exit, argv, stderrTail } = error;
     const death: SizingDeath = { names: missing, phase: 'launch', exit, argv, memory, stderrTail };
     return { sizes, ms: options.now() - start, death };
