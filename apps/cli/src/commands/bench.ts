@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   BallastSweepError,
@@ -24,6 +25,8 @@ import {
   type BenchFlags,
   type CacheStateName,
 } from '@memfit/bench';
+import { catalogueEntrySchema } from '@memfit/contracts';
+import { listModels } from '@memfit/models';
 import { EXIT, type Command, type ExitCode } from '../command.ts';
 import { BENCH_REPORT_USAGE, isBenchReport, runBenchReport } from './bench-report.ts';
 
@@ -41,10 +44,12 @@ export function measurementExit(
 /**
  * A refusal, not a failed run: another bench holds bench.lock (ADR 0002 §6), an orphaned
  * ballast process (P0-31) or an engine left by a killed bench (P0-60) could not be ended, or the
- * cap of `--require-enforced` is not in force. Everything else is an execution error.
+ * cap of `--require-enforced` is not in force. A model id that the store does not hold is a
+ * wrong argument. Everything else is an execution error.
  */
 export function refusalExit(error: unknown): ExitCode {
-  return error instanceof BenchLockBusyError ||
+  return error instanceof BenchUsageError ||
+    error instanceof BenchLockBusyError ||
     error instanceof BallastSweepError ||
     error instanceof LeftoverEngineError ||
     error instanceof EnforcementRequiredError
@@ -53,11 +58,11 @@ export function refusalExit(error: unknown): ExitCode {
 }
 
 export const BENCH_USAGE = [
-  'Usage: memfit bench --recipe <file> --model <file> [options]',
+  'Usage: memfit bench --recipe <file> --model <file|id> [options]',
   '',
   'Options:',
   '  --recipe <file>    Engine recipe (recipes/<id>.json)',
-  '  --model <file>     Model file',
+  '  --model <file|id>  Model file, or the id of a model in the store (see memfit models list)',
   `  --ctx <tokens>     Context size (default ${BENCH_DEFAULTS.ctx}); workloads that do not fit are skipped`,
   `  --reps <n>         Repetitions per workload (default ${BENCH_DEFAULTS.reps})`,
   `  --cache <state>    ${CACHE_STATES.join('|')} (default: per workload)`,
@@ -216,6 +221,49 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
   };
 }
 
+function isModelId(text: string): boolean {
+  return catalogueEntrySchema.shape.id.safeParse(text).success;
+}
+
+async function isFile(path: string): Promise<boolean> {
+  return stat(path).then(
+    (found) => found.isFile(),
+    () => false,
+  );
+}
+
+/** The first part of a split model is the one an engine opens. */
+const FIRST_PART = /-0*1-of-\d+\.gguf$/;
+const ANY_PART = /-\d+-of-\d+\.gguf$/;
+
+/**
+ * The file behind `--model`: a path as it is, a model id through the store in `modelsDir`. A
+ * file with the name of an id wins. A name that ends in `.gguf` and is not in the store stays
+ * a path. Throws `BenchUsageError` for an id without one usable file.
+ */
+export async function resolveModel(model: string, modelsDir: string): Promise<string> {
+  if (!isModelId(model) || (await isFile(model))) return model;
+  const files = (await listModels(modelsDir)).filter((stored) => stored.id === model);
+  if (files.length === 0) {
+    if (model.endsWith('.gguf')) return model;
+    throw new BenchUsageError(`no file and no model in the store is called '${model}'`);
+  }
+  const split = files.every((stored) => ANY_PART.test(stored.file));
+  const heads = split ? files.filter((stored) => FIRST_PART.test(stored.file)) : files;
+  const [found] = heads;
+  if (found === undefined || heads.length > 1)
+    throw new BenchUsageError(
+      `model '${model}' has ${files.length} files in the store, pass the path of one: ` +
+        files.map((stored) => stored.file).join(', '),
+    );
+  if (found.broken)
+    throw new BenchUsageError(
+      `the file of model '${model}' is gone: ${found.target ?? found.path}`,
+    );
+  // Of an imported model the store holds a link; the engine and the tools get the file itself.
+  return realpath(found.path);
+}
+
 /** `memfit bench` with replaceable collaborators (tests inject the host probe and sampler). */
 export function createBenchCommand(
   collaborators: () => BenchCollaborators = liveCollaborators,
@@ -318,14 +366,17 @@ export function createBenchCommand(
         return EXIT.usage;
       }
       try {
+        const c = collaborators();
+        const modelsDir = join(c.home, '.memfit', 'models');
+        flags = { ...flags, model: await resolveModel(flags.model, modelsDir) };
         if (flags.dryRun) {
-          const plan = await dryRun(flags, collaborators());
+          const plan = await dryRun(flags, c);
           io.stdout(formatDryRun(plan, flags.json === true));
           return plan.status === 'valid' ? EXIT.ok : EXIT.usage;
         }
         const run = await runBench(
           { flags, command: ['memfit', 'bench', ...args] },
-          { ...collaborators(), warn: (message) => io.stderr(`memfit bench: ${message}\n`) },
+          { ...c, warn: (message) => io.stderr(`memfit bench: ${message}\n`) },
         );
         for (const name of run.skipped) {
           io.stderr(`memfit bench: skipped ${name}, it does not fit --ctx ${flags.ctx}\n`);

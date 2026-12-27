@@ -1,5 +1,14 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +31,7 @@ import {
   benchCommand,
   createBenchCommand,
   parseBenchArgs,
+  resolveModel,
 } from './bench.ts';
 
 const HOST: HostReport = {
@@ -702,4 +712,77 @@ describe('memfit bench --matrix (P0-59)', () => {
       /^Cell 2 pass 1: resumed \(0 attempts\) {2}\d+\.\d s\nCell 2 pass 2: resumed .* s\n$/,
     );
   }, 60_000);
+});
+
+describe('memfit bench --model <id> (P0-62)', () => {
+  let home: string;
+  let store: string;
+  beforeAll(async () => {
+    home = await mkdtemp(join(tmpdir(), 'memfit-cli-bench-store-'));
+    store = join(home, '.memfit', 'models');
+    const files = {
+      'tiny-q4': ['tiny.gguf'],
+      split: ['big-00001-of-00002.gguf', 'big-00002-of-00002.gguf'],
+      several: ['a.gguf', 'b.gguf'],
+    };
+    for (const [id, names] of Object.entries(files)) {
+      await mkdir(join(store, id), { recursive: true });
+      for (const name of names) await writeFile(join(store, id, name), 'not a real model\n');
+    }
+    await mkdir(join(store, 'imported'));
+    await symlink(model, join(store, 'imported', 'dummy.gguf'));
+    await mkdir(join(store, 'gone'));
+    await symlink(join(home, 'nowhere.gguf'), join(store, 'gone', 'gone.gguf'));
+  });
+  afterAll(() => rm(home, { recursive: true, force: true }));
+
+  it('AC1: resolves an id to its file, a split model to its first part', async () => {
+    const at = (path: string) => realpath(path);
+    expect(await resolveModel('tiny-q4', store)).toBe(await at(join(store, 'tiny-q4/tiny.gguf')));
+    expect(await resolveModel('split', store)).toBe(
+      await at(join(store, 'split/big-00001-of-00002.gguf')),
+    );
+    expect(await resolveModel('imported', store)).toBe(await at(model));
+  });
+
+  it('leaves a path as it is, also one that does not exist', async () => {
+    for (const path of [model, './tiny-q4', join(dir, 'missing'), 'missing.gguf'])
+      expect(await resolveModel(path, store)).toBe(path);
+  });
+
+  it.each([
+    ['unknown', "no file and no model in the store is called 'unknown'"],
+    ['several', 'pass the path of one: a.gguf, b.gguf'],
+    ['gone', "the file of model 'gone' is gone"],
+  ])('AC1: exits 2 for the id %s', async (id, message) => {
+    const io = capture();
+    const bench = createBenchCommand(() => ({
+      ...defaultCollaborators(),
+      home,
+      lockPath: join(home, 'bench.lock'),
+    }));
+    expect(await bench.run(['--recipe', recipe, '--model', id], io)).toBe(EXIT.usage);
+    expect(io.err).toContain(message);
+    expect(io.out).toBe('');
+  });
+
+  it('AC1: measures the file of the id', async () => {
+    const io = capture();
+    const out = join(home, 'out');
+    const args = ['--recipe', recipe, '--model', 'tiny-q4', '--reps', '1', '--ctx', '4096'];
+    const bench = createBenchCommand(() => ({
+      ...defaultCollaborators(),
+      home,
+      probeHost: () => Promise.resolve(HOST),
+      sampler: fakeSampler,
+      lockPath: join(home, 'bench.lock'),
+    }));
+    const code = await bench.run([...args, '--workload', 'sustained', '--out', out], io);
+    expect(io.err).not.toContain('memfit bench: no ');
+    expect(code).toBe(EXIT.invalid);
+    const [file] = await readdir(out);
+    const record = benchRecordSchema.parse(JSON.parse(await readFile(join(out, file!), 'utf8')));
+    expect(record.engine.argv.some((arg) => arg.endsWith('tiny-q4/tiny.gguf'))).toBe(true);
+    expect(record.command).toContain('tiny-q4');
+  });
 });
