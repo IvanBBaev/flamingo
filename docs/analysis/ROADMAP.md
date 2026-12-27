@@ -123,7 +123,7 @@ At most **four** sessions at once. Measurement stories run one at a time, under
 | 3a | P0-18 → P0-19 → P0-20 → P0-21 · W0-03 | The four P0 stories share one lane and run in this order: each edits `packages/bench`. Agent-only; not while a measurement runs on the Mac. |
 | 3b | W0-01a → W1-04 · W1-07 · W1-12 | Before K1 by owner decision of 2026-12-23: contracts and stories that no measurement can change. W1-08 and W1-09 follow W1-07. Agent-only. |
 | 3c | W0-01c → W1-06 | Before K1 by owner decision of 2026-12-26: the gateway rests on ADR 0004 only. Agent-only. |
-| 3d | Round 4: P0-38 · P0-39, then up to four of its lanes at once | Before K1, asked for by the owner on 2026-12-26: 36 rows outside the release table, cut into lanes with separate files (see "Round 4: parallel lanes before K1"). Sessions start with an ID. Agent-only; not while a measurement runs on the Mac. |
+| 3d | Round 4: P0-38 · P0-39, then up to four of its lanes at once | Before K1, asked for by the owner on 2026-12-26: 37 rows outside the release table, cut into lanes with separate files (see "Round 4: parallel lanes before K1"). Sessions start with an ID. Agent-only; not while a measurement runs on the Mac. |
 | 4 | Owner: P0-08 → P0-09 (W0-02 at any time) | Serial on the Mac; needs D4. P0-09 waits for P0-21. |
 | 5 | P0-15 · P0-16 | Short; can share a step. |
 | 6 | W0-01b | Alone (edits the contracts index, a hot file). |
@@ -1480,7 +1480,7 @@ lose a result: take them first.
 | P0-59 | Matrix order, wall cap and crash journal † | G | done | P0-58 |
 | P0-60 | Run guards | G | done | P0-59, P0-46, P0-50, P0-52 |
 | P0-61 | Model facts and the served model in the record | G | done | P0-60 |
-| P0-62 | Run ergonomics | G | open | P0-61 |
+| P0-62 | Run ergonomics | G | open | P0-61, P0-74 |
 | P0-63 | Recheck after an engine update | G | open | P0-62, P0-54 |
 | P0-64 | Gateway: `x-api-key`, path list, content type, idle timeout | H | done | — |
 | P0-65 | `models info`, `models verify` and JSON listings | I | done | — |
@@ -1488,10 +1488,11 @@ lose a result: take them first.
 | P0-67 | CLI shell: help per command, suggestions, `--offline` everywhere, `net log` | J | open | P0-38 |
 | P0-68 | `memfit status` and `memfit clean` | J | open | P0-38, P0-72 |
 | P0-69 | Documents in step | K | done | — |
-| P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-66, P0-67, P0-68, P0-69 |
+| P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-66, P0-67, P0-68, P0-69, P0-74 |
 | P0-71 | K1 preparation on the Mac | owner | blocked-owner | P0-70 |
 | P0-72 | Read-only lookups for `memfit status` | H, I | done | P0-64, P0-65 |
 | P0-73 | Gateway tests on a loaded host | H | done | P0-64, P0-72 |
+| P0-74 | Tests that fail only on a loaded host | D, E, F, G | open | P0-51, P0-52, P0-55, P0-61, P0-73 |
 
 ### Not in this round
 
@@ -2186,7 +2187,7 @@ engines.
 
 ### P0-62 — Run ergonomics
 
-**Feature:** F02 · **Wave:** P0 · **Lane:** G · **Deps:** P0-61
+**Feature:** F02 · **Wave:** P0 · **Lane:** G · **Deps:** P0-61, P0-74
 
 - **Owns:** `packages/bench/src/runner/**`; `packages/bench/src/lock/**`;
   `apps/cli/src/commands/bench.ts`, `bench.test.ts`.
@@ -2385,7 +2386,7 @@ overview §8 promises `--offline` for every command. Only `pull` has it.
 
 ### P0-70 — Round 4 close: method `bench/4`, report evidence, documents
 
-**Feature:** F07, F11 · **Wave:** P0 · **Lane:** close · **Deps:** P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-66, P0-67, P0-68, P0-69
+**Feature:** F07, F11 · **Wave:** P0 · **Lane:** close · **Deps:** P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-66, P0-67, P0-68, P0-69, P0-74
 
 Runs alone, when every lane that writes `packages/bench` is idle.
 
@@ -2493,3 +2494,43 @@ that knows about load; `packages/gateway` has none.
   2. On a quiet host the timeouts and the retry count are the defaults, as in the other
      packages.
 - **Out of scope:** the tests and the gateway itself.
+
+### P0-74 — Tests that fail only on a loaded host
+
+**Feature:** F07 · **Wave:** P0 · **Lane:** D, E, F, G · **Deps:** P0-51, P0-52, P0-55, P0-61, P0-73
+
+Added on 2026-12-27, while the round was built. Three merge gates in a row failed on a host
+with a load average near 100 and 24 GB of swap in use. Each failed in a different test, and
+none through the story it merged:
+
+- `packages/bench/src/runner/matrix.test.ts`: five tests ran into the limit each one names
+  (15 to 35 s). The SIGINT test also gives its child process 20 s.
+- `packages/bench/src/phases/parity/parity.test.ts`: the reference history test ran into its
+  20 s limit, and its two retries met the bench lock that the first attempt still held.
+- `packages/recipes/test/launch.test.ts`: "waits through 503 until healthy" expects at least
+  one 503. The fixture server is ready 300 ms after it starts, so a late first probe sees
+  none.
+
+A limit that a test names replaces the wider one that the package's vitest configuration
+gives on a loaded host.
+
+- **Owns:** `packages/bench/src/runner/matrix.test.ts`;
+  `packages/bench/src/phases/parity/parity.test.ts`;
+  `packages/bench/src/phases/cache/enforcement-run.test.ts`;
+  `packages/recipes/test/launch.test.ts`; `packages/recipes/test/fixtures/health-server.mjs`.
+- **Reads:** `packages/bench/src/runner/runner.test.ts` (`RUN_TIMEOUT_MS`).
+- **Build:**
+  - In the three bench test files every named limit below 60 s is six times wider on a host
+    whose load average is above its core count, as in the other runner tests. On a quiet
+    host nothing changes.
+  - The fixture server gets `--min-not-ready <n>`: it answers 503 at least that many times
+    before it is ready. The 503 test asks for one.
+- **AC:**
+  1. The changed test files pass on a loaded host.
+  2. On a quiet host every limit is the number it was.
+  3. The 503 test sees a 503 however late the first probe comes.
+- **Out of scope:** the code under test. Test files that a running session has changed
+  (`apps/cli/src/commands/bench.test.ts`, `packages/bench/src/lock/lock.test.ts`,
+  `packages/bench/src/phases/validity/validity.test.ts`) and the other runner tests with a
+  30 s limit (`engine.test.ts`, `sizing.test.ts`, `journal.test.ts`): P0-62 widens the
+  ones in its lane.
