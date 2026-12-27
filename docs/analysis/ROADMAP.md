@@ -1492,7 +1492,7 @@ lose a result: take them first.
 | P0-71 | K1 preparation on the Mac | owner | blocked-owner | P0-70 |
 | P0-72 | Read-only lookups for `memfit status` | H, I | done | P0-64, P0-65 |
 | P0-73 | Gateway tests on a loaded host | H | done | P0-64, P0-72 |
-| P0-74 | Tests that fail only on a loaded host | D, E, F, G, H | open | P0-51, P0-52, P0-55, P0-61, P0-73 |
+| P0-74 | Tests that fail only on a loaded host | D, E, F, G, H | done | P0-51, P0-52, P0-55, P0-61, P0-73 |
 
 ### Not in this round
 
