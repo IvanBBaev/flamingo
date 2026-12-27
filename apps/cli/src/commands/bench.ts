@@ -63,6 +63,7 @@ export const BENCH_USAGE = [
   'Options:',
   '  --recipe <file>    Engine recipe (recipes/<id>.json)',
   '  --model <file|id>  Model file, or the id of a model in the store (see memfit models list)',
+  '  --engine-dir <dir> Working directory of the engine, for a recipe that starts a relative path',
   `  --ctx <tokens>     Context size (default ${BENCH_DEFAULTS.ctx}); workloads that do not fit are skipped`,
   `  --reps <n>         Repetitions per workload (default ${BENCH_DEFAULTS.reps})`,
   `  --cache <state>    ${CACHE_STATES.join('|')} (default: per workload)`,
@@ -98,7 +99,8 @@ export const BENCH_USAGE = [
   '                           cell once per pass) or shuffled (each pass in a seeded order)',
   '    "seed": 7              Seed of the shuffled order; drawn and logged when missing',
   '    "maxCellMinutes": 45   Stop a cell that runs longer and log it as an error',
-  '  Optional key of a cell: "requireEnforced": true makes the cell INVALID without starting an',
+  '  Optional keys of a cell: "engineDir" is the --engine-dir of its engine; the canary uses the',
+  '  one of the first cell. "requireEnforced": true makes the cell INVALID without starting an',
   '  engine when its "enforcedGb" cap is not in force.',
   '  A/A and the canary always run first. Order and errors go to matrix-log.jsonl in "out".',
   '  A cell in which an earlier run crashed is skipped and exits 1; see --retry-crashed.',
@@ -145,6 +147,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
         workload: { type: 'string', multiple: true },
         recipe: { type: 'string' },
         model: { type: 'string' },
+        'engine-dir': { type: 'string' },
         ctx: { type: 'string' },
         reps: { type: 'string' },
         profile: { type: 'string' },
@@ -169,6 +172,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
   if (values['json'] && !values['dry-run']) throw new BenchUsageError('--json requires --dry-run');
   const recipe = text('recipe');
   const model = text('model');
+  const engineDir = text('engine-dir');
   if (recipe === undefined) throw new BenchUsageError('--recipe is required');
   if (model === undefined) throw new BenchUsageError('--model is required');
 
@@ -206,6 +210,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     ...(values['dry-run'] ? { dryRun: true, json: values['json'] === true } : {}),
     recipe,
     model,
+    ...(engineDir === undefined ? {} : { engineDir }),
     ctx,
     reps,
     ...(workloads ? { workloads } : {}),
@@ -230,6 +235,12 @@ async function isFile(path: string): Promise<boolean> {
     (found) => found.isFile(),
     () => false,
   );
+}
+
+async function requireEngineDir(dir: string | undefined): Promise<void> {
+  const found = dir === undefined ? undefined : await stat(dir).catch(() => null);
+  if (found === null || found?.isDirectory() === false)
+    throw new BenchUsageError(`--engine-dir is not a directory: ${dir}`);
 }
 
 /** The first part of a split model is the one an engine opens. */
@@ -369,6 +380,7 @@ export function createBenchCommand(
         const c = collaborators();
         const modelsDir = join(c.home, '.memfit', 'models');
         flags = { ...flags, model: await resolveModel(flags.model, modelsDir) };
+        await requireEngineDir(flags.engineDir);
         if (flags.dryRun) {
           const plan = await dryRun(flags, c);
           io.stdout(formatDryRun(plan, flags.json === true));

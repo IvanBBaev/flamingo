@@ -3,7 +3,7 @@ import { canonicalSha256 } from '@memfit/contracts';
 import { REFERENCE_MIN_PCT } from '../phases/cache/residency.ts';
 import { randomUUID } from 'node:crypto';
 import { configuration, type buildIdentity } from './identity.ts';
-import { engineCap, unusedCapReason } from './types.ts';
+import { engineCap, engineOptions, unusedCapReason } from './types.ts';
 import { homedir, freemem, loadavg } from 'node:os';
 import { resolve } from 'node:path';
 import type {
@@ -84,7 +84,7 @@ import {
   type ReadClocks,
 } from './awake.ts';
 import { EnforcementRequiredError, requireEnforcement } from './enforced.ts';
-import { openRecipeEngine } from './engine.ts';
+import { openRecipeEngine, type RecipeEngineOptions } from './engine.ts';
 import { guardSession, lastOutput, withOutput } from './guarded.ts';
 import { jetsamReader, type JetsamReason } from './jetsam.ts';
 import { sweepLeftoverEngines } from './leftover.ts';
@@ -150,7 +150,10 @@ export type EngineSession = {
   ): Promise<LaunchedEngine>;
 };
 
-export type OpenEngine = (recipePath: string) => Promise<EngineSession>;
+export type OpenEngine = (
+  recipePath: string,
+  options?: Pick<RecipeEngineOptions, 'cwd'>,
+) => Promise<EngineSession>;
 
 /** Everything the runner touches outside itself; each one is replaceable in tests. */
 export type BenchCollaborators = {
@@ -248,7 +251,7 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
  */
 export function defaultCollaborators(): BenchCollaborators {
   return {
-    openEngine: (recipePath) => openRecipeEngine(recipePath),
+    openEngine: (recipePath, engineOptions) => openRecipeEngine(recipePath, engineOptions),
     probeHost: () => probeHost(),
     probeThermal,
     wait: waitForPoll,
@@ -329,7 +332,7 @@ export async function runLocked(
   const c = collaborators;
   const modelPath = resolve(flags.model);
   const model = await modelAtContext(await c.describeModel(modelPath), flags.ctx);
-  const session = guardSession(await c.openEngine(resolve(flags.recipe)), c);
+  const session = guardSession(await c.openEngine(resolve(flags.recipe), engineOptions(flags)), c);
 
   const capMib = engineCap(flags);
   if (flags.capMib !== undefined && session.usesCapMib === false)

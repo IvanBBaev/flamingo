@@ -41,7 +41,7 @@ import {
   type CellSelection,
   type MatrixStep,
 } from './order.ts';
-import { CACHE_STATES, type BenchFlags } from './types.ts';
+import { CACHE_STATES, engineOptions, type BenchFlags } from './types.ts';
 
 export { matrixJournalPath, type JournalEntry } from './journal.ts';
 export {
@@ -59,6 +59,8 @@ const cellSchema = z
   .strictObject({
     recipe: path,
     model: path,
+    /** Working directory of the version probe and the engine. */
+    engineDir: path.optional(),
     ctx: z.int().positive().default(32768),
     reps: z.int().positive().default(3),
     cache: z.enum(CACHE_STATES).optional(),
@@ -120,6 +122,7 @@ function flagsOf(cell: Cell, out: string): BenchFlags {
     reps,
     parity,
     out,
+    ...(cell.engineDir ? { engineDir: cell.engineDir } : {}),
     ...(cache ? { cache } : {}),
     ...(enforcedGb ? { enforcedGb } : {}),
     ...(capMib ? { capMib } : {}),
@@ -143,6 +146,7 @@ export function cellCommand(flags: BenchFlags): string[] {
     '--out',
     flags.out,
   ];
+  if (flags.engineDir) argv.push('--engine-dir', flags.engineDir);
   if (flags.cache) argv.push('--cache', flags.cache);
   if (flags.enforcedGb) argv.push('--enforced', String(flags.enforcedGb));
   if (flags.requireEnforced) argv.push('--require-enforced');
@@ -368,7 +372,7 @@ async function executeMatrix(
   ): Promise<Measured | null> {
     signal.throwIfAborted();
     const flags = flagsOf(cell, out);
-    const session = await c.openEngine(resolve(cell.recipe));
+    const session = await c.openEngine(resolve(cell.recipe), engineOptions(cell));
     const model = await c.describeModel(resolve(cell.model));
     signal.throwIfAborted();
     const required = (flags.workloads ?? DEFAULT_WORKLOADS).filter((name) =>

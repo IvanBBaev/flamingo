@@ -786,3 +786,104 @@ describe('memfit bench --model <id> (P0-62)', () => {
     expect(record.command).toContain('tiny-q4');
   });
 });
+
+describe('memfit bench --engine-dir (P0-62)', () => {
+  let build: string;
+  let relative: string;
+  /** Host and memory of a run that passes the pre-flight. */
+  const ready = createBenchCommand((): BenchCollaborators => ({
+    ...defaultCollaborators(),
+    home: build,
+    probeHost: () => Promise.resolve(HOST),
+    probeThermal: () => Promise.resolve('nominal'),
+    loadAvg1: () => 0,
+    freeMemory: () => 12 * 2 ** 30,
+    sampler: fakeSampler,
+    lockPath: join(build, 'bench.lock'),
+  }));
+  const small = ['--reps', '1', '--ctx', '4096', '--workload', 'sustained'];
+
+  beforeAll(async () => {
+    build = await mkdtemp(join(tmpdir(), 'memfit-cli-bench-build-'));
+    await mkdir(join(build, 'bin'));
+    const wrapper = `#!/bin/sh\nexec '${process.execPath}' '${FAKE_ENGINE_BIN}' "$@"\n`;
+    await writeFile(join(build, 'bin', 'engine'), wrapper, { mode: 0o755 });
+    // Both the engine and its version probe are named relative to the source build.
+    const fixture = JSON.parse(await readFile(FAKE_ENGINE_RECIPE, 'utf8')) as {
+      id: string;
+      launch: { argv: string[] };
+      versionProbe: { argv: string[] };
+    };
+    fixture.id = 'relative';
+    fixture.launch.argv.splice(0, 3, 'bin/engine');
+    fixture.versionProbe.argv.splice(0, 2, 'bin/engine');
+    relative = join(build, 'relative.json');
+    await writeFile(relative, JSON.stringify(fixture));
+  });
+  afterAll(() => rm(build, { recursive: true, force: true }));
+
+  it('AC2: starts a relative program from the directory', async () => {
+    const io = capture();
+    const out = join(build, 'out');
+    const args = ['--recipe', relative, '--model', model, ...small, '--out', out];
+    expect(await ready.run([...args, '--engine-dir', build], io), io.err).toBe(EXIT.invalid);
+    const [file] = await readdir(out);
+    const record = benchRecordSchema.parse(JSON.parse(await readFile(join(out, file!), 'utf8')));
+    expect(record.engine).toMatchObject({ recipeId: 'relative', version: '0.0.0' });
+    expect(record.engine.argv[0]).toBe('bin/engine');
+    expect(record.command).toContain('--engine-dir');
+
+    // Without the flag the program is looked up in our own directory, where it is not.
+    const lost = capture();
+    const missing = join(build, 'missing');
+    expect(await ready.run([...args.slice(0, -1), missing], lost)).toBe(EXIT.failure);
+    await expect(readdir(missing)).rejects.toThrow();
+  }, 60_000);
+
+  it('AC2: a dry run probes the program in the directory', async () => {
+    const args = ['--recipe', relative, '--model', model, ...small, '--dry-run', '--json'];
+    const engine = async (extra: string[]) => {
+      const io = capture();
+      await ready.run([...args, ...extra], io);
+      expect(io.err).toBe('');
+      return (JSON.parse(io.out) as { tools: { engine: unknown } }).tools.engine;
+    };
+    expect(await engine(['--engine-dir', build])).toEqual({ found: true, version: '0.0.0' });
+    expect(await engine([])).toEqual({ found: false, version: null });
+  }, 60_000);
+
+  it('AC2: a matrix cell takes the directory as "engineDir"', async () => {
+    const file = join(build, 'matrix.json');
+    const cell = { recipe: relative, model, ctx: 4096, reps: 1, workloads: ['sustained'] };
+    const cells = [{ ...cell, engineDir: build }];
+    await writeFile(file, JSON.stringify({ out: join(build, 'matrix-out'), cells }));
+    const io = capture();
+    const awake = () => () => {};
+    const matrix = createBenchCommand((): BenchCollaborators => ({
+      ...defaultCollaborators(),
+      home: build,
+      probeHost: () => Promise.resolve(HOST),
+      probeThermal: () => Promise.resolve('nominal'),
+      loadAvg1: () => 0,
+      freeMemory: () => 12 * 2 ** 30,
+      sampler: fakeSampler,
+      keepAwake: awake,
+      lockPath: join(build, 'bench.lock'),
+    }));
+    expect(await matrix.run(['--matrix', file], io), io.err).toBe(EXIT.invalid);
+    const names = await readdir(join(build, 'matrix-out'));
+    const name = names.find((entry) => entry.endsWith('.json'));
+    const text = await readFile(join(build, 'matrix-out', name!), 'utf8');
+    expect(benchRecordSchema.parse(JSON.parse(text)).command).toContain('--engine-dir');
+  }, 60_000);
+
+  it.each([
+    ['a file', () => model],
+    ['nothing', () => join(build, 'nowhere')],
+  ])('exits 2 when the directory is %s', async (_, path) => {
+    const io = capture();
+    const args = ['--recipe', relative, '--model', model, '--engine-dir', path()];
+    expect(await ready.run(args, io)).toBe(EXIT.usage);
+    expect(io.err).toContain(`--engine-dir is not a directory: ${path()}`);
+  });
+});

@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import type { HostReport } from '@memfit/contracts';
 import type { WorkloadName } from '../workloads/index.ts';
 
@@ -10,6 +11,8 @@ export type BenchFlags = {
   readonly dryRun?: boolean;
   readonly json?: boolean;
   readonly recipe: string;
+  /** `--engine-dir`: working directory of the version probe and the engine; default: ours. */
+  readonly engineDir?: string;
   readonly model: string;
   readonly ctx: number;
   readonly reps: number;
@@ -54,4 +57,9 @@ export function engineCap(flags: BenchFlags): number | undefined {
     flags.capMib ??
     (flags.enforcedGb === undefined ? undefined : Math.round(flags.enforcedGb * 1024))
   );
+}
+
+/** The options an engine is opened with; empty without `--engine-dir`. */
+export function engineOptions(flags: Pick<BenchFlags, 'engineDir'>): { readonly cwd?: string } {
+  return flags.engineDir === undefined ? {} : { cwd: resolve(flags.engineDir) };
 }

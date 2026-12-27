@@ -27,7 +27,13 @@ import { checkPreflight } from '../phases/validity/index.ts';
 import { DEFAULT_WORKLOADS, fitsContext, promptTarget, WORKLOADS } from '../workloads/index.ts';
 import { freeLoopbackPort } from './engine.ts';
 import type { BenchCollaborators } from './index.ts';
-import { CACHE_STATES, engineCap, unusedCapReason, type BenchFlags } from './types.ts';
+import {
+  CACHE_STATES,
+  engineCap,
+  engineOptions,
+  unusedCapReason,
+  type BenchFlags,
+} from './types.ts';
 
 const toolSchema = z.strictObject({ found: z.boolean(), version: z.string().nullable() });
 const bytes = z.number().nonnegative().nullable();
@@ -139,10 +145,15 @@ export async function dryRun(
     port: await tools.port(),
     ...(capMib === undefined ? {} : { capMib }),
   }).argv;
-  const engineFound = await tools.executable(argv[0] ?? '');
+  const { cwd } = engineOptions(flags);
+  const program = argv[0] ?? '';
+  // A program without a slash comes from the PATH; a relative one from the engine directory.
+  const engineFound = await tools.executable(
+    cwd !== undefined && program.includes('/') ? resolve(cwd, program) : program,
+  );
   const engine = {
     found: engineFound,
-    version: engineFound ? await tools.probeVersion(recipe) : null,
+    version: engineFound ? await tools.probeVersion(recipe, engineOptions(flags)) : null,
   };
   const version = async (file: string | null, args: string[], pattern: string) => ({
     found: file !== null,
