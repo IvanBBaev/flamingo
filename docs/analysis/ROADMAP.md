@@ -1480,7 +1480,7 @@ lose a result: take them first.
 | P0-59 | Matrix order, wall cap and crash journal † | G | done | P0-58 |
 | P0-60 | Run guards | G | done | P0-59, P0-46, P0-50, P0-52 |
 | P0-61 | Model facts and the served model in the record | G | done | P0-60 |
-| P0-62 | Run ergonomics | G | open | P0-61, P0-74 |
+| P0-62 | Run ergonomics | G | done | P0-61, P0-74 |
 | P0-63 | Recheck after an engine update | G | open | P0-62, P0-54 |
 | P0-64 | Gateway: `x-api-key`, path list, content type, idle timeout | H | done | — |
 | P0-65 | `models info`, `models verify` and JSON listings | I | done | — |
