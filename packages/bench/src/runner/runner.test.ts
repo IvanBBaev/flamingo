@@ -159,7 +159,7 @@ describe('runner', () => {
         'ttft-warm-16k',
         'sustained',
       ]);
-      const expected: Record<WorkloadName, number> = {
+      const expected: Partial<Record<WorkloadName, number>> = {
         'decode-8k': DECODE,
         'decode-32k': DECODE,
         'prefill-cold-12k': PREFILL,
@@ -169,7 +169,7 @@ describe('runner', () => {
       for (const record of run.records) {
         expect(benchRecordSchema.safeParse(record).success).toBe(true);
         expect(verifySeal(record, { omit: ['createdAt'] })).toEqual({ idOk: true, hashOk: true });
-        const target = expected[record.workload.name];
+        const target = expected[record.workload.name] ?? NaN;
         expect(
           offTarget(record.results.median, target),
           `${record.workload.name} median ${record.results.median} against ${target}`,
