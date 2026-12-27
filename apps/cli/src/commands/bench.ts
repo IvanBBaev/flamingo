@@ -21,7 +21,10 @@ import {
   selectCells,
   previewMatrix,
   dryRun,
+  formatBusiest,
   formatDryRun,
+  formatThresholds,
+  loadFails,
   formatRunSummary,
   summarizeRun,
   DEFAULT_WORKLOADS,
@@ -425,6 +428,12 @@ export function createBenchCommand(
         if (flags.dryRun) {
           const plan = await dryRun(flags, c);
           io.stdout(formatDryRun(plan, flags.json === true));
+          if (flags.json !== true) {
+            io.stdout(formatThresholds());
+            // Process names are for the reader only, so they stay out of a redirected preview.
+            if (c.busiest !== undefined && loadFails(plan.reasons))
+              io.stderr(formatBusiest(await c.busiest()));
+          }
           return plan.status === 'valid' ? EXIT.ok : EXIT.usage;
         }
       } catch (error) {

@@ -1080,3 +1080,45 @@ describe('memfit bench --engine-dir (P0-62)', () => {
     expect(io.err).toContain(`--engine-dir is not a directory: ${path()}`);
   });
 });
+
+describe('memfit bench --dry-run thresholds and busiest processes (P0-62)', () => {
+  const asked = ['--recipe', '', '--model', '', '--workload', 'sustained', '--dry-run'];
+  const args = () => asked.with(1, recipe).with(3, model);
+  const preview = async (load: number, more: string[] = []) => {
+    const io = capture();
+    let calls = 0;
+    const busiest = () => {
+      calls += 1;
+      return Promise.resolve([{ name: 'indexer', cpuPct: 250 }]);
+    };
+    const code = await quietCommand({ loadAvg1: () => load, busiest }).run(
+      [...args(), ...more],
+      io,
+    );
+    return { code, io, calls };
+  };
+
+  it('prints the thresholds, and no process while the load is fine', async () => {
+    const { code, io, calls } = await preview(0);
+    expect(code, io.err).toBe(EXIT.ok);
+    expect(io.out).toContain('Thresholds:\n- AC power: required\n');
+    expect(io.out).toContain('- background load: at most 0.25 per core\n');
+    expect(calls).toBe(0);
+    expect(io.err).toBe('');
+  });
+
+  it('names the busiest processes on stderr when the load fails', async () => {
+    const { code, io } = await preview(1000);
+    expect(code).toBe(EXIT.usage);
+    expect(io.err).toBe('Busiest processes (CPU, 100 % is one core):\n- indexer 250.0 %\n');
+    expect(io.out).toContain('background load 1000.00');
+    expect(io.out).not.toContain('indexer');
+  });
+
+  it('keeps both out of --json', async () => {
+    const { io, calls } = await preview(1000, ['--json']);
+    expect(JSON.parse(io.out)).toMatchObject({ status: 'INVALID' });
+    expect(calls).toBe(0);
+    expect(io.err).toBe('');
+  });
+});

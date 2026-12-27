@@ -1,3 +1,4 @@
+import { busiestProcesses, type BusyProcess } from './busiest.ts';
 import { latencySummary } from '../workloads/statistics.ts';
 import { canonicalSha256 } from '@memfit/contracts';
 import { REFERENCE_MIN_PCT } from '../phases/cache/residency.ts';
@@ -107,6 +108,7 @@ export { EngineDeathError, type EngineExit } from './death.ts';
 export { jetsamReader, parseJetsamReport, type JetsamReason } from './jetsam.ts';
 export { formatRunSummary, runSummarySchema, summarizeRun, type RunSummary } from './summary.ts';
 export { PreflightTimeoutError, WHEN_VALID_MINUTES } from './when-valid.ts';
+export { formatBusiest, formatThresholds, loadFails, type BusyProcess } from './busiest.ts';
 export { sizingPass, type SizeCache, type SizingDeath, type SizingResult } from './sizing.ts';
 
 /** Values the runner hands to an engine launch (the recipe placeholders it controls). */
@@ -192,6 +194,11 @@ export type BenchCollaborators = {
    * Never called between the start and the end of a measured request.
    */
   readonly progress?: (message: string) => void;
+  /**
+   * The busiest processes for the terminal, never for a record or a plan. `defaultCollaborators`
+   * leaves it out, so that no test reads the real process list; `liveCollaborators` has it.
+   */
+  readonly busiest?: () => Promise<readonly BusyProcess[]>;
   /**
    * Ends and removes orphaned ballast in `runDir` (P0-31). Called once the lock is held and
    * before the first pre-flight; throws when an orphan cannot be ended.
@@ -288,7 +295,7 @@ export function defaultCollaborators(): BenchCollaborators {
 
 /** What the CLI runs with: the real collaborators and the helper that prevents sleep. */
 export function liveCollaborators(): BenchCollaborators {
-  return { ...defaultCollaborators(), keepAwake: preventSleep };
+  return { ...defaultCollaborators(), keepAwake: preventSleep, busiest: busiestProcesses };
 }
 
 /**
