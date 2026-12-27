@@ -52,9 +52,9 @@ export function measurementExit(
 
 /**
  * A refusal, not a failed run: another bench holds bench.lock (ADR 0002 §6), an orphaned
- * ballast process (P0-31) or an engine left by a killed bench (P0-60) could not be ended, or the
- * cap of `--require-enforced` is not in force, or `--when-valid` reached its limit. A model id that the store does not hold is a
- * wrong argument. Everything else is an execution error.
+ * ballast process (P0-31) or an engine left by a killed bench (P0-60) could not be ended, the cap
+ * of `--require-enforced` is not in force, or `--when-valid` reached its limit. A model id that
+ * the store does not hold is a wrong argument. Everything else is an execution error.
  */
 export function refusalExit(error: unknown): ExitCode {
   return error instanceof BenchUsageError ||
