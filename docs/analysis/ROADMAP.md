@@ -1485,7 +1485,7 @@ lose a result: take them first.
 | P0-64 | Gateway: `x-api-key`, path list, content type, idle timeout | H | done | — |
 | P0-65 | `models info`, `models verify` and JSON listings | I | done | — |
 | P0-66 | `memfit inspect` | J | open | P0-38 |
-| P0-67 | CLI shell: help per command, suggestions, `--offline` everywhere, `net log` | J | open | P0-38 |
+| P0-67 | CLI shell: help per command, suggestions, `--offline` everywhere, `net log` | J | done | P0-38 |
 | P0-68 | `memfit status` and `memfit clean` | J | open | P0-38, P0-72 |
 | P0-69 | Documents in step | K | done | — |
 | P0-70 | Round 4 close: method `bench/4`, report evidence, documents | close | open | P0-43, P0-47, P0-49, P0-51, P0-52, P0-57, P0-63, P0-66, P0-67, P0-68, P0-69, P0-74 |
