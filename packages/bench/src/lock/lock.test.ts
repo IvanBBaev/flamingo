@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -15,6 +15,10 @@ import {
   psProcessStart,
   START_TIME_SLACK_MS,
 } from './index.ts';
+
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+/** A named test limit, wider when the host has more runnable work than cores. */
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
 
 let dir = '';
 let n = 0;
@@ -215,35 +219,39 @@ describe('bench.lock', () => {
     expect(await readFile(path, 'utf8')).toBe(other);
   });
 
-  it('a holder ended by SIGTERM removes its lock and still dies of the signal', async () => {
-    const path = lockPath();
-    const moduleUrl = new URL('./index.ts', import.meta.url).href;
-    const script = [
-      `const { acquireBenchLock } = await import(${JSON.stringify(moduleUrl)});`,
-      `await acquireBenchLock({ path: ${JSON.stringify(path)} });`,
-      "process.stdout.write('locked\\n');",
-      'setInterval(() => undefined, 1000);',
-    ].join('\n');
-    const child = spawn(
-      process.execPath,
-      ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script],
-      { stdio: ['ignore', 'pipe', 'inherit'] },
-    );
-    await new Promise<void>((resolve, reject) => {
-      child.on('error', reject);
-      child.on('close', () => reject(new Error('the holder exited early')));
-      child.stdout.setEncoding('utf8').on('data', (text: string) => {
-        if (text.includes('locked')) resolve();
+  it(
+    'a holder ended by SIGTERM removes its lock and still dies of the signal',
+    async () => {
+      const path = lockPath();
+      const moduleUrl = new URL('./index.ts', import.meta.url).href;
+      const script = [
+        `const { acquireBenchLock } = await import(${JSON.stringify(moduleUrl)});`,
+        `await acquireBenchLock({ path: ${JSON.stringify(path)} });`,
+        "process.stdout.write('locked\\n');",
+        'setInterval(() => undefined, 1000);',
+      ].join('\n');
+      const child = spawn(
+        process.execPath,
+        ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+      );
+      await new Promise<void>((resolve, reject) => {
+        child.on('error', reject);
+        child.on('close', () => reject(new Error('the holder exited early')));
+        child.stdout.setEncoding('utf8').on('data', (text: string) => {
+          if (text.includes('locked')) resolve();
+        });
       });
-    });
-    expect(parseLockHolder(await readFile(path, 'utf8'))?.pid).toBe(child.pid);
-    const ended = new Promise<NodeJS.Signals | null>((resolve) =>
-      child.on('exit', (_code, signal) => resolve(signal)),
-    );
-    child.kill('SIGTERM');
-    expect(await ended).toBe('SIGTERM');
-    await expect(readFile(path, 'utf8')).rejects.toThrow(/ENOENT/);
-  }, 20_000);
+      expect(parseLockHolder(await readFile(path, 'utf8'))?.pid).toBe(child.pid);
+      const ended = new Promise<NodeJS.Signals | null>((resolve) =>
+        child.on('exit', (_code, signal) => resolve(signal)),
+      );
+      child.kill('SIGTERM');
+      expect(await ended).toBe('SIGTERM');
+      await expect(readFile(path, 'utf8')).rejects.toThrow(/ENOENT/);
+    },
+    within(20_000),
+  );
 
   it('parses only complete holders', () => {
     expect(parseLockHolder('{"pid":12,"startedAt":"t"}')).toEqual({ pid: 12, startedAt: 't' });

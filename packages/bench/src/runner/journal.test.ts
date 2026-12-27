@@ -279,13 +279,17 @@ it(
   TIMEOUT_MS,
 );
 
-it('refuses a journal it cannot read', async () => {
-  const { c } = watched();
-  await runMatrix(matrixOf({ order: 'file' }), c, { ...options, only: [1] });
-  await writeFile(matrixJournalPath(out), '{"entries":');
-  await expect(runMatrix(testMatrix(out), c, options)).rejects.toThrow('matrix-journal.json');
-  expect(existsSync(c.lockPath)).toBe(false);
-}, 30_000);
+it(
+  'refuses a journal it cannot read',
+  async () => {
+    const { c } = watched();
+    await runMatrix(matrixOf({ order: 'file' }), c, { ...options, only: [1] });
+    await writeFile(matrixJournalPath(out), '{"entries":');
+    await expect(runMatrix(testMatrix(out), c, options)).rejects.toThrow('matrix-journal.json');
+    expect(existsSync(c.lockPath)).toBe(false);
+  },
+  TIMEOUT_MS,
+);
 
 it('checks the matrix keys strictly', () => {
   const { cells } = testMatrix(out);

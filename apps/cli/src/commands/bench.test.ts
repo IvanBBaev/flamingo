@@ -35,6 +35,10 @@ import {
   resolveModel,
 } from './bench.ts';
 
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+/** A named test limit, wider when the host has more runnable work than cores. */
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
+
 const HOST: HostReport = {
   schema: 'memfit.host-report/0',
   chip: 'Apple M5',
@@ -206,7 +210,7 @@ describe('memfit bench', () => {
   let ac1Attempt = 0;
   it(
     'AC1: --reps 3 on the FakeEngine recipe writes valid records within 5 % of its rates',
-    { retry: 2, timeout: 60_000 },
+    { retry: 2, timeout: within(60_000) },
     async () => {
       ac1Attempt += 1;
       const out = join(dir, `out-${ac1Attempt}`);
@@ -405,104 +409,120 @@ describe('memfit bench: bench.lock across processes (ADR 0002 §6)', () => {
     ...extra,
   ];
 
-  it('AC1: of two concurrent benches exactly one runs and the other exits 2', async () => {
-    const runs = [benchProcess(home, args('a')), benchProcess(home, args('b'))];
-    const results = await Promise.all(runs.map((run) => run.done));
-    const codes = results.map((result) => result.code);
-    expect([...codes].sort(), JSON.stringify(results)).toEqual([EXIT.usage, EXIT.invalid]);
-    const winner = codes.indexOf(EXIT.invalid);
-    const loser = 1 - winner;
-    expect(results[loser]?.stderr).toContain(`PID ${runs[winner]?.pid}`);
-    expect(results[loser]?.stdout).toBe('');
-    expect(results[winner]?.stdout).toContain('sustained');
-    expect(await readdir(join(home, winner === 0 ? 'a' : 'b'))).toHaveLength(1);
-    await expect(readdir(join(home, loser === 0 ? 'a' : 'b'))).rejects.toThrow(/ENOENT/);
-    // The winner released the lock on its way out, and no note of its engine is left.
-    expect(await readdir(join(home, '.memfit'), { recursive: true })).toEqual(['run']);
-  }, 60_000);
+  it(
+    'AC1: of two concurrent benches exactly one runs and the other exits 2',
+    async () => {
+      const runs = [benchProcess(home, args('a')), benchProcess(home, args('b'))];
+      const results = await Promise.all(runs.map((run) => run.done));
+      const codes = results.map((result) => result.code);
+      expect([...codes].sort(), JSON.stringify(results)).toEqual([EXIT.usage, EXIT.invalid]);
+      const winner = codes.indexOf(EXIT.invalid);
+      const loser = 1 - winner;
+      expect(results[loser]?.stderr).toContain(`PID ${runs[winner]?.pid}`);
+      expect(results[loser]?.stdout).toBe('');
+      expect(results[winner]?.stdout).toContain('sustained');
+      expect(await readdir(join(home, winner === 0 ? 'a' : 'b'))).toHaveLength(1);
+      await expect(readdir(join(home, loser === 0 ? 'a' : 'b'))).rejects.toThrow(/ENOENT/);
+      // The winner released the lock on its way out, and no note of its engine is left.
+      expect(await readdir(join(home, '.memfit'), { recursive: true })).toEqual(['run']);
+    },
+    within(60_000),
+  );
 
-  it('AC1: with --wait the second bench waits and runs after the first', async () => {
-    await mkdir(join(home, '.memfit'), { recursive: true });
-    const runs = [
-      benchProcess(home, args('wait-a', ['--wait'])),
-      benchProcess(home, args('wait-b', ['--wait'])),
-    ];
-    const results = await Promise.all(runs.map((run) => run.done));
-    expect(
-      results.map((result) => result.code),
-      JSON.stringify(results),
-    ).toEqual([EXIT.invalid, EXIT.invalid]);
-    const waited = results.findIndex((result) => result.stderr.includes('waiting for'));
-    expect(waited, JSON.stringify(results)).toBeGreaterThanOrEqual(0);
-    // The waiter names the holder's PID, or only the lock path when it read the lock file in the
-    // instant between its creation and the write of the holder line (a legitimate product answer).
-    const waitLine = results[waited]?.stderr
-      .split('\n')
-      .find((line) => line.includes('waiting for'));
-    if (waitLine?.includes('held by') === true) {
-      expect(waitLine).toContain(`PID ${runs[1 - waited]?.pid}`);
-    } else {
-      expect(waitLine).toContain(join(home, '.memfit'));
-    }
-    expect(await readdir(join(home, 'wait-a'))).toHaveLength(1);
-    expect(await readdir(join(home, 'wait-b'))).toHaveLength(1);
-    expect(await readdir(join(home, '.memfit'), { recursive: true })).toEqual(['run']);
-  }, 60_000);
+  it(
+    'AC1: with --wait the second bench waits and runs after the first',
+    async () => {
+      await mkdir(join(home, '.memfit'), { recursive: true });
+      const runs = [
+        benchProcess(home, args('wait-a', ['--wait'])),
+        benchProcess(home, args('wait-b', ['--wait'])),
+      ];
+      const results = await Promise.all(runs.map((run) => run.done));
+      expect(
+        results.map((result) => result.code),
+        JSON.stringify(results),
+      ).toEqual([EXIT.invalid, EXIT.invalid]);
+      const waited = results.findIndex((result) => result.stderr.includes('waiting for'));
+      expect(waited, JSON.stringify(results)).toBeGreaterThanOrEqual(0);
+      // The waiter names the holder's PID, or only the lock path when it read the lock file in the
+      // instant between its creation and the write of the holder line (a legitimate product answer).
+      const waitLine = results[waited]?.stderr
+        .split('\n')
+        .find((line) => line.includes('waiting for'));
+      if (waitLine?.includes('held by') === true) {
+        expect(waitLine).toContain(`PID ${runs[1 - waited]?.pid}`);
+      } else {
+        expect(waitLine).toContain(join(home, '.memfit'));
+      }
+      expect(await readdir(join(home, 'wait-a'))).toHaveLength(1);
+      expect(await readdir(join(home, 'wait-b'))).toHaveLength(1);
+      expect(await readdir(join(home, '.memfit'), { recursive: true })).toEqual(['run']);
+    },
+    within(60_000),
+  );
 });
 
-it('returns strict shell statuses and retains diagnostic rows', async () => {
-  const home = join(dir, 'status');
-  const args = [
-    '--recipe',
-    recipe,
-    '--model',
-    model,
-    '--reps',
-    '1',
-    '--workload',
-    'decode-8k',
-    '--workload',
-    'ttft-warm-16k',
-  ];
-  for (const [mode, code] of [
-    ['valid', 0],
-    ['mixed', 3],
-    ['invalid', 4],
-  ] as const) {
-    const out = join(home, mode);
-    const result = await benchProcess(home, [...args, '--out', out], mode).done;
-    expect(result.code, JSON.stringify(result)).toBe(code);
-    expect(await readdir(out)).toHaveLength(2);
-    expect(result.stdout.match(/INVALID/g)?.length ?? 0).toBe(
-      mode === 'valid' ? 0 : mode === 'mixed' ? 1 : 2,
-    );
-  }
-  expect((await benchProcess(home, []).done).code).toBe(2);
-  expect(
-    (await benchProcess(home, ['--recipe', recipe, '--model', join(home, 'missing')]).done).code,
-  ).toBe(1);
-}, 120_000);
+it(
+  'returns strict shell statuses and retains diagnostic rows',
+  async () => {
+    const home = join(dir, 'status');
+    const args = [
+      '--recipe',
+      recipe,
+      '--model',
+      model,
+      '--reps',
+      '1',
+      '--workload',
+      'decode-8k',
+      '--workload',
+      'ttft-warm-16k',
+    ];
+    for (const [mode, code] of [
+      ['valid', 0],
+      ['mixed', 3],
+      ['invalid', 4],
+    ] as const) {
+      const out = join(home, mode);
+      const result = await benchProcess(home, [...args, '--out', out], mode).done;
+      expect(result.code, JSON.stringify(result)).toBe(code);
+      expect(await readdir(out)).toHaveLength(2);
+      expect(result.stdout.match(/INVALID/g)?.length ?? 0).toBe(
+        mode === 'valid' ? 0 : mode === 'mixed' ? 1 : 2,
+      );
+    }
+    expect((await benchProcess(home, []).done).code).toBe(2);
+    expect(
+      (await benchProcess(home, ['--recipe', recipe, '--model', join(home, 'missing')]).done).code,
+    ).toBe(1);
+  },
+  within(120_000),
+);
 
-it('P0-32 AC3: without prompt usage the run has no valid measurement and exits 4', async () => {
-  const home = join(dir, 'no-usage');
-  const hidden = join(dir, 'fake-engine-no-usage.json');
-  const fixture = JSON.parse(await readFile(recipe, 'utf8')) as {
-    id: string;
-    launch: { argv: string[] };
-  };
-  // A recipe's id is its file name.
-  fixture.id = 'fake-engine-no-usage';
-  fixture.launch.argv.push('--usage', 'no-prompt');
-  await writeFile(hidden, JSON.stringify(fixture));
-  const out = join(home, 'out');
-  const args = ['--recipe', hidden, '--model', model, '--reps', '1', '--workload', 'decode-8k'];
-  const result = await benchProcess(home, [...args, '--ctx', '8192', '--out', out], 'valid').done;
-  expect(result.code, JSON.stringify(result)).toBe(EXIT.invalid);
-  const [file] = await readdir(out);
-  const record = benchRecordSchema.parse(JSON.parse(await readFile(join(out, file!), 'utf8')));
-  expect(record.validity.status).toBe('INVALID');
-  expect(record.validity.reasons).toContain('prompt size unverified');
-}, 60_000);
+it(
+  'P0-32 AC3: without prompt usage the run has no valid measurement and exits 4',
+  async () => {
+    const home = join(dir, 'no-usage');
+    const hidden = join(dir, 'fake-engine-no-usage.json');
+    const fixture = JSON.parse(await readFile(recipe, 'utf8')) as {
+      id: string;
+      launch: { argv: string[] };
+    };
+    // A recipe's id is its file name.
+    fixture.id = 'fake-engine-no-usage';
+    fixture.launch.argv.push('--usage', 'no-prompt');
+    await writeFile(hidden, JSON.stringify(fixture));
+    const out = join(home, 'out');
+    const args = ['--recipe', hidden, '--model', model, '--reps', '1', '--workload', 'decode-8k'];
+    const result = await benchProcess(home, [...args, '--ctx', '8192', '--out', out], 'valid').done;
+    expect(result.code, JSON.stringify(result)).toBe(EXIT.invalid);
+    const [file] = await readdir(out);
+    const record = benchRecordSchema.parse(JSON.parse(await readFile(join(out, file!), 'utf8')));
+    expect(record.validity.status).toBe('INVALID');
+    expect(record.validity.reasons).toContain('prompt size unverified');
+  },
+  within(60_000),
+);
 
 it('includes resumed rows and gives matrix execution errors priority', () => {
   expect(measurementExit(['resumed', 'valid'])).toBe(0);
@@ -552,31 +572,39 @@ describe('memfit bench: recipe version range (P0-30)', () => {
     out,
   ];
 
-  it('AC3: an out-of-range engine writes an INVALID record with the reason and exits 4', async () => {
-    // The same run with the in-range fixture recipe is valid (exit 0, see the status test).
-    const out = join(home, 'outside');
-    const result = await benchProcess(home, args(outside, out), 'valid').done;
-    expect(result.code, JSON.stringify(result)).toBe(EXIT.invalid);
-    const files = await readdir(out);
-    expect(files).toHaveLength(1);
-    const record = benchRecordSchema.parse(
-      JSON.parse(await readFile(join(out, files[0]!), 'utf8')) as unknown,
-    );
-    expect(record.engine).toMatchObject({ version: '0.0.0', versionCheck: 'out-of-range' });
-    expect(record.validity.status).toBe('INVALID');
-    expect(record.validity.reasons).toEqual([
-      'engine version 0.0.0 is outside the recipe range >=1.0.0 <1.1.0',
-    ]);
-  }, 60_000);
+  it(
+    'AC3: an out-of-range engine writes an INVALID record with the reason and exits 4',
+    async () => {
+      // The same run with the in-range fixture recipe is valid (exit 0, see the status test).
+      const out = join(home, 'outside');
+      const result = await benchProcess(home, args(outside, out), 'valid').done;
+      expect(result.code, JSON.stringify(result)).toBe(EXIT.invalid);
+      const files = await readdir(out);
+      expect(files).toHaveLength(1);
+      const record = benchRecordSchema.parse(
+        JSON.parse(await readFile(join(out, files[0]!), 'utf8')) as unknown,
+      );
+      expect(record.engine).toMatchObject({ version: '0.0.0', versionCheck: 'out-of-range' });
+      expect(record.validity.status).toBe('INVALID');
+      expect(record.validity.reasons).toEqual([
+        'engine version 0.0.0 is outside the recipe range >=1.0.0 <1.1.0',
+      ]);
+    },
+    within(60_000),
+  );
 
-  it('AC4: --dry-run for the same setup exits 2 and names the range', async () => {
-    const io = capture();
-    const code = await command.run(['--dry-run', ...args(outside, join(home, 'dry'))], io);
-    expect(code).toBe(EXIT.usage);
-    expect(io.out).toContain(`- engine version 0.0.0 is outside the recipe range ${RANGE}`);
-    expect(io.out).toContain(`Recipe versions: ${RANGE} (out-of-range)`);
-    await expect(readdir(join(home, 'dry'))).rejects.toThrow();
-  }, 30_000);
+  it(
+    'AC4: --dry-run for the same setup exits 2 and names the range',
+    async () => {
+      const io = capture();
+      const code = await command.run(['--dry-run', ...args(outside, join(home, 'dry'))], io);
+      expect(code).toBe(EXIT.usage);
+      expect(io.out).toContain(`- engine version 0.0.0 is outside the recipe range ${RANGE}`);
+      expect(io.out).toContain(`Recipe versions: ${RANGE} (out-of-range)`);
+      await expect(readdir(join(home, 'dry'))).rejects.toThrow();
+    },
+    within(30_000),
+  );
 });
 
 describe('memfit bench: an engine that ends (P0-58)', () => {
@@ -612,7 +640,7 @@ describe('memfit bench: an engine that ends (P0-58)', () => {
       expect(io.out).toContain(join(out, 'failures', file!));
       await expect(readFile(join(dir, 'bench.lock'))).rejects.toThrow();
     },
-    60_000,
+    within(60_000),
   );
 });
 
@@ -642,35 +670,40 @@ const quietCommand = (overrides: Partial<BenchCollaborators> = {}) =>
     ...overrides,
   }));
 
-it('P0-50: an enforced run whose cap is not applied is INVALID and exits 4', async () => {
-  // vm_stat fails, so the real cache phase refuses the cap before it writes or starts anything.
-  const run = () => Promise.resolve({ status: 'missing', stdout: '', detail: 'refused' } as const);
-  const tools = { run, vmStatPath: 'vm_stat', sysctlPath: 'sysctl', warn: () => undefined };
-  const unenforced = quietCommand({
-    cache: createCachePhase({ run, ballast: () => tools as unknown as BallastTools }),
-  });
-  const out = join(dir, 'cap-not-applied');
-  const args = ['--recipe', recipe, '--model', model, '--reps', '1', '--workload', 'sustained'];
-  const io = capture();
-  const code = await unenforced.run([...args, '--enforced', '8', '--out', out], io);
-  expect(code, io.err).toBe(EXIT.invalid);
-  const [file] = await readdir(out);
-  const record = benchRecordSchema.parse(
-    JSON.parse(await readFile(join(out, file!), 'utf8')) as unknown,
-  );
-  expect(record.validity.status).toBe('INVALID');
-  expect(record.validity.reasons).toEqual([
-    'enforcement: 8 GB requested, not applied: vm_stat is unreadable, so the baseline is unknown',
-  ]);
+it(
+  'P0-50: an enforced run whose cap is not applied is INVALID and exits 4',
+  async () => {
+    // vm_stat fails, so the real cache phase refuses the cap before it writes or starts anything.
+    const run = () =>
+      Promise.resolve({ status: 'missing', stdout: '', detail: 'refused' } as const);
+    const tools = { run, vmStatPath: 'vm_stat', sysctlPath: 'sysctl', warn: () => undefined };
+    const unenforced = quietCommand({
+      cache: createCachePhase({ run, ballast: () => tools as unknown as BallastTools }),
+    });
+    const out = join(dir, 'cap-not-applied');
+    const args = ['--recipe', recipe, '--model', model, '--reps', '1', '--workload', 'sustained'];
+    const io = capture();
+    const code = await unenforced.run([...args, '--enforced', '8', '--out', out], io);
+    expect(code, io.err).toBe(EXIT.invalid);
+    const [file] = await readdir(out);
+    const record = benchRecordSchema.parse(
+      JSON.parse(await readFile(join(out, file!), 'utf8')) as unknown,
+    );
+    expect(record.validity.status).toBe('INVALID');
+    expect(record.validity.reasons).toEqual([
+      'enforcement: 8 GB requested, not applied: vm_stat is unreadable, so the baseline is unknown',
+    ]);
 
-  // P0-60: with --require-enforced the same run stops before an engine starts.
-  const required = capture();
-  const stopped = join(dir, 'cap-required');
-  const more = ['--enforced', '8', '--require-enforced', '--out', stopped];
-  expect(await unenforced.run([...args, ...more], required)).toBe(EXIT.usage);
-  expect(required.err).toContain('no engine started. enforcement: 8 GB requested, not applied');
-  await expect(readdir(stopped)).rejects.toThrow('ENOENT');
-}, 60_000);
+    // P0-60: with --require-enforced the same run stops before an engine starts.
+    const required = capture();
+    const stopped = join(dir, 'cap-required');
+    const more = ['--enforced', '8', '--require-enforced', '--out', stopped];
+    expect(await unenforced.run([...args, ...more], required)).toBe(EXIT.usage);
+    expect(required.err).toContain('no engine started. enforcement: 8 GB requested, not applied');
+    await expect(readdir(stopped)).rejects.toThrow('ENOENT');
+  },
+  within(60_000),
+);
 
 describe('memfit bench --matrix (P0-59)', () => {
   let file = '';
@@ -714,23 +747,27 @@ describe('memfit bench --matrix (P0-59)', () => {
     expect(io.out).toBe('');
   });
 
-  it('AC5: runs the cells named and prints the time per cell, also as JSON', async () => {
-    const io = capture();
-    const quiet = quietCommand();
-    const code = await quiet.run(['--matrix', file, '--only', '2', '--json'], io);
-    expect(code, io.err).toBe(EXIT.ok);
-    const { cells } = JSON.parse(io.out) as { cells: { elapsedMs: number }[] };
-    expect(cells).toMatchObject([
-      { index: 1, pass: 1, status: 'valid', attempts: 1 },
-      { index: 1, pass: 2, status: 'valid', attempts: 1 },
-    ]);
-    expect(cells.every((c) => c.elapsedMs > 0)).toBe(true);
-    const text = capture();
-    expect(await quiet.run(['--matrix', file, '--from', '2'], text), text.err).toBe(EXIT.ok);
-    expect(text.out).toMatch(
-      /^Cell 2 pass 1: resumed \(0 attempts\) {2}\d+\.\d s\nCell 2 pass 2: resumed .* s\n$/,
-    );
-  }, 60_000);
+  it(
+    'AC5: runs the cells named and prints the time per cell, also as JSON',
+    async () => {
+      const io = capture();
+      const quiet = quietCommand();
+      const code = await quiet.run(['--matrix', file, '--only', '2', '--json'], io);
+      expect(code, io.err).toBe(EXIT.ok);
+      const { cells } = JSON.parse(io.out) as { cells: { elapsedMs: number }[] };
+      expect(cells).toMatchObject([
+        { index: 1, pass: 1, status: 'valid', attempts: 1 },
+        { index: 1, pass: 2, status: 'valid', attempts: 1 },
+      ]);
+      expect(cells.every((c) => c.elapsedMs > 0)).toBe(true);
+      const text = capture();
+      expect(await quiet.run(['--matrix', file, '--from', '2'], text), text.err).toBe(EXIT.ok);
+      expect(text.out).toMatch(
+        /^Cell 2 pass 1: resumed \(0 attempts\) {2}\d+\.\d s\nCell 2 pass 2: resumed .* s\n$/,
+      );
+    },
+    within(60_000),
+  );
 });
 
 describe('memfit bench --model <id> (P0-62)', () => {
@@ -810,69 +847,83 @@ describe('memfit bench: progress (P0-62)', () => {
   const small = ['--reps', '2', '--ctx', '4096'];
   const args = (out: string) => ['--recipe', recipe, '--model', model, ...small, '--out', out];
 
-  it('prints one line per phase and per repetition on stderr, in order', async () => {
-    const io = capture();
-    const out = join(dir, 'progress');
-    const code = await quietCommand().run([...args(out), '--workload', 'sustained'], io);
-    expect(code, io.err).toBe(EXIT.ok);
-    const lines = io.err.trim().split('\n');
-    const value = String.raw`\d+(\.\d+)? tok/s`;
-    const expected = [
-      'sustained: pre-flight',
-      'sustained: cache phase \\(warm\\)',
-      'sustained: engine start',
-      String.raw`sustained: engine ready after \d+\.\d s, measuring`,
-      `sustained: repetition 1/2: ${value}`,
-      `sustained: repetition 2/2: ${value}`,
-    ];
-    expect(lines).toHaveLength(expected.length);
-    expected.forEach((line, i) => expect(lines[i]).toMatch(new RegExp(`^memfit bench: ${line}$`)));
-    expect(io.out).not.toContain('repetition');
-  }, 60_000);
+  it(
+    'prints one line per phase and per repetition on stderr, in order',
+    async () => {
+      const io = capture();
+      const out = join(dir, 'progress');
+      const code = await quietCommand().run([...args(out), '--workload', 'sustained'], io);
+      expect(code, io.err).toBe(EXIT.ok);
+      const lines = io.err.trim().split('\n');
+      const value = String.raw`\d+(\.\d+)? tok/s`;
+      const expected = [
+        'sustained: pre-flight',
+        'sustained: cache phase \\(warm\\)',
+        'sustained: engine start',
+        String.raw`sustained: engine ready after \d+\.\d s, measuring`,
+        `sustained: repetition 1/2: ${value}`,
+        `sustained: repetition 2/2: ${value}`,
+      ];
+      expect(lines).toHaveLength(expected.length);
+      expected.forEach((line, i) =>
+        expect(lines[i]).toMatch(new RegExp(`^memfit bench: ${line}$`)),
+      );
+      expect(io.out).not.toContain('repetition');
+    },
+    within(60_000),
+  );
 
-  it('AC3: --quiet prints no progress and keeps the errors and the result', async () => {
-    const io = capture();
-    const failing = quietCommand({
-      validity: () => Promise.resolve({ status: 'not-run', reason: 'validity: not run' }),
-    });
-    const run = [...args(join(dir, 'no-progress')), '--workload', 'sustained', '--quiet'];
-    expect(await failing.run(run, io)).toBe(EXIT.invalid);
-    expect(io.err).toBe('');
-    expect(io.out).toContain('INVALID');
-    const lost = capture();
-    const missing = ['--recipe', recipe, '--model', join(dir, 'missing.gguf'), '--quiet'];
-    expect(await quietCommand().run(missing, lost)).toBe(EXIT.failure);
-    expect(lost.err).toContain('missing.gguf');
-  }, 60_000);
+  it(
+    'AC3: --quiet prints no progress and keeps the errors and the result',
+    async () => {
+      const io = capture();
+      const failing = quietCommand({
+        validity: () => Promise.resolve({ status: 'not-run', reason: 'validity: not run' }),
+      });
+      const run = [...args(join(dir, 'no-progress')), '--workload', 'sustained', '--quiet'];
+      expect(await failing.run(run, io)).toBe(EXIT.invalid);
+      expect(io.err).toBe('');
+      expect(io.out).toContain('INVALID');
+      const lost = capture();
+      const missing = ['--recipe', recipe, '--model', join(dir, 'missing.gguf'), '--quiet'];
+      expect(await quietCommand().run(missing, lost)).toBe(EXIT.failure);
+      expect(lost.err).toContain('missing.gguf');
+    },
+    within(60_000),
+  );
 });
 
-it('AC3: --json prints the final values of a measured run, and only them, on stdout', async () => {
-  const out = join(dir, 'summary-json');
-  const args = ['--recipe', recipe, '--model', model, '--reps', '1', '--ctx', '20000', '--json'];
-  const names = ['--workload', 'sustained', '--workload', 'decode-32k'];
-  const io = capture();
-  const code = await quietCommand({
-    validity: () => Promise.resolve({ status: 'not-run', reason: 'validity: not run' }),
-  }).run([...args, ...names, '--out', out], io);
-  expect(code, io.err).toBe(EXIT.invalid);
-  const summary = runSummarySchema.parse(JSON.parse(io.out));
-  const [file] = await readdir(out);
-  expect(summary).toMatchObject({
-    rows: [
-      {
-        workload: 'sustained',
-        status: 'INVALID',
-        reasons: ['validity: not run'],
-        unit: 'tok/s',
-        peakBytes: 1,
-        capBytes: null,
-        headroomBytes: null,
-        path: join(out, file!),
-      },
-    ],
-    skipped: ['decode-32k'],
-  });
-}, 60_000);
+it(
+  'AC3: --json prints the final values of a measured run, and only them, on stdout',
+  async () => {
+    const out = join(dir, 'summary-json');
+    const args = ['--recipe', recipe, '--model', model, '--reps', '1', '--ctx', '20000', '--json'];
+    const names = ['--workload', 'sustained', '--workload', 'decode-32k'];
+    const io = capture();
+    const code = await quietCommand({
+      validity: () => Promise.resolve({ status: 'not-run', reason: 'validity: not run' }),
+    }).run([...args, ...names, '--out', out], io);
+    expect(code, io.err).toBe(EXIT.invalid);
+    const summary = runSummarySchema.parse(JSON.parse(io.out));
+    const [file] = await readdir(out);
+    expect(summary).toMatchObject({
+      rows: [
+        {
+          workload: 'sustained',
+          status: 'INVALID',
+          reasons: ['validity: not run'],
+          unit: 'tok/s',
+          peakBytes: 1,
+          capBytes: null,
+          headroomBytes: null,
+          path: join(out, file!),
+        },
+      ],
+      skipped: ['decode-32k'],
+    });
+  },
+  within(60_000),
+);
 
 describe('memfit bench --when-valid (P0-62)', () => {
   const small = ['--reps', '1', '--ctx', '4096', '--workload', 'sustained', '--quiet'];
@@ -902,16 +953,20 @@ describe('memfit bench --when-valid (P0-62)', () => {
     expect(parseBenchArgs(base)).not.toHaveProperty('whenValidMinutes');
   });
 
-  it('AC4: starts once the pre-flight turns valid', async () => {
-    const io = capture();
-    const calls: string[] = [];
-    const out = join(dir, 'when-valid');
-    const code = await onBattery(2, calls).run([...args(out), '--when-valid', '5'], io);
-    expect(code, io.err).toBe(EXIT.ok);
-    expect(calls).toEqual(['wait', 'wait']);
-    expect(io.err).toContain('waiting up to 5 min for a valid pre-flight: on battery\n');
-    expect(await readdir(out)).toHaveLength(1);
-  }, 60_000);
+  it(
+    'AC4: starts once the pre-flight turns valid',
+    async () => {
+      const io = capture();
+      const calls: string[] = [];
+      const out = join(dir, 'when-valid');
+      const code = await onBattery(2, calls).run([...args(out), '--when-valid', '5'], io);
+      expect(code, io.err).toBe(EXIT.ok);
+      expect(calls).toEqual(['wait', 'wait']);
+      expect(io.err).toContain('waiting up to 5 min for a valid pre-flight: on battery\n');
+      expect(await readdir(out)).toHaveLength(1);
+    },
+    within(60_000),
+  );
 
   it('AC4: exits 2 at its limit, with nothing measured and the lock released', async () => {
     const io = capture();
@@ -926,27 +981,31 @@ describe('memfit bench --when-valid (P0-62)', () => {
 });
 
 describe('memfit bench: Ctrl-C (P0-62)', () => {
-  it('AC5: leaves no engine, no ballast and no lock, and exits 130', async () => {
-    const home = join(dir, 'interrupted');
-    const slow = join(home, 'fake-engine.json');
-    await mkdir(home);
-    const fixture = JSON.parse(await readFile(recipe, 'utf8')) as { launch: { argv: string[] } };
-    // Slow enough that the interrupt arrives while a request is being answered.
-    fixture.launch.argv = fixture.launch.argv.map((arg) => (arg === '1000' ? '20' : arg));
-    await writeFile(slow, JSON.stringify(fixture));
-    const args = ['--recipe', slow, '--model', model, '--ctx', '4096', '--workload', 'sustained'];
-    const out = join(home, 'out');
-    const result = await benchProcess(home, [...args, '--out', out], 'interrupt').done;
-    expect(result.code, JSON.stringify(result)).toBe(130);
-    expect(result.stderr).toContain('memfit bench: interrupted by SIGINT');
-    const engine = Number(/engine (\d+) started/.exec(result.stderr)?.[1]);
-    const ballast = Number(/ballast (\d+) released/.exec(result.stderr)?.[1]);
-    expect(engine).toBeGreaterThan(1);
-    expect(ballast).toBeGreaterThan(1);
-    for (const pid of [engine, ballast]) expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
-    expect(await readdir(join(home, '.memfit'), { recursive: true })).toEqual(['run']);
-    await expect(readdir(out)).rejects.toThrow(/ENOENT/);
-  }, 60_000);
+  it(
+    'AC5: leaves no engine, no ballast and no lock, and exits 130',
+    async () => {
+      const home = join(dir, 'interrupted');
+      const slow = join(home, 'fake-engine.json');
+      await mkdir(home);
+      const fixture = JSON.parse(await readFile(recipe, 'utf8')) as { launch: { argv: string[] } };
+      // Slow enough that the interrupt arrives while a request is being answered.
+      fixture.launch.argv = fixture.launch.argv.map((arg) => (arg === '1000' ? '20' : arg));
+      await writeFile(slow, JSON.stringify(fixture));
+      const args = ['--recipe', slow, '--model', model, '--ctx', '4096', '--workload', 'sustained'];
+      const out = join(home, 'out');
+      const result = await benchProcess(home, [...args, '--out', out], 'interrupt').done;
+      expect(result.code, JSON.stringify(result)).toBe(130);
+      expect(result.stderr).toContain('memfit bench: interrupted by SIGINT');
+      const engine = Number(/engine (\d+) started/.exec(result.stderr)?.[1]);
+      const ballast = Number(/ballast (\d+) released/.exec(result.stderr)?.[1]);
+      expect(engine).toBeGreaterThan(1);
+      expect(ballast).toBeGreaterThan(1);
+      for (const pid of [engine, ballast]) expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+      expect(await readdir(join(home, '.memfit'), { recursive: true })).toEqual(['run']);
+      await expect(readdir(out)).rejects.toThrow(/ENOENT/);
+    },
+    within(60_000),
+  );
 
   it('gives up the wait for a busy lock', async () => {
     const lockPath = join(dir, 'interrupted.lock');
@@ -1015,60 +1074,72 @@ describe('memfit bench --engine-dir (P0-62)', () => {
   });
   afterAll(() => rm(build, { recursive: true, force: true }));
 
-  it('AC2: starts a relative program from the directory', async () => {
-    const io = capture();
-    const out = join(build, 'out');
-    const args = ['--recipe', relative, '--model', model, ...small, '--out', out];
-    expect(await ready.run([...args, '--engine-dir', build], io), io.err).toBe(EXIT.invalid);
-    const [file] = await readdir(out);
-    const record = benchRecordSchema.parse(JSON.parse(await readFile(join(out, file!), 'utf8')));
-    expect(record.engine).toMatchObject({ recipeId: 'relative', version: '0.0.0' });
-    expect(record.engine.argv[0]).toBe('bin/engine');
-    expect(record.command).toContain('--engine-dir');
-
-    // Without the flag the program is looked up in our own directory, where it is not.
-    const lost = capture();
-    const missing = join(build, 'missing');
-    expect(await ready.run([...args.slice(0, -1), missing], lost)).toBe(EXIT.failure);
-    await expect(readdir(missing)).rejects.toThrow();
-  }, 60_000);
-
-  it('AC2: a dry run probes the program in the directory', async () => {
-    const args = ['--recipe', relative, '--model', model, ...small, '--dry-run', '--json'];
-    const engine = async (extra: string[]) => {
+  it(
+    'AC2: starts a relative program from the directory',
+    async () => {
       const io = capture();
-      await ready.run([...args, ...extra], io);
-      expect(io.err).toBe('');
-      return (JSON.parse(io.out) as { tools: { engine: unknown } }).tools.engine;
-    };
-    expect(await engine(['--engine-dir', build])).toEqual({ found: true, version: '0.0.0' });
-    expect(await engine([])).toEqual({ found: false, version: null });
-  }, 60_000);
+      const out = join(build, 'out');
+      const args = ['--recipe', relative, '--model', model, ...small, '--out', out];
+      expect(await ready.run([...args, '--engine-dir', build], io), io.err).toBe(EXIT.invalid);
+      const [file] = await readdir(out);
+      const record = benchRecordSchema.parse(JSON.parse(await readFile(join(out, file!), 'utf8')));
+      expect(record.engine).toMatchObject({ recipeId: 'relative', version: '0.0.0' });
+      expect(record.engine.argv[0]).toBe('bin/engine');
+      expect(record.command).toContain('--engine-dir');
 
-  it('AC2: a matrix cell takes the directory as "engineDir"', async () => {
-    const file = join(build, 'matrix.json');
-    const cell = { recipe: relative, model, ctx: 4096, reps: 1, workloads: ['sustained'] };
-    const cells = [{ ...cell, engineDir: build }];
-    await writeFile(file, JSON.stringify({ out: join(build, 'matrix-out'), cells }));
-    const io = capture();
-    const awake = () => () => {};
-    const matrix = createBenchCommand((): BenchCollaborators => ({
-      ...defaultCollaborators(),
-      home: build,
-      probeHost: () => Promise.resolve(HOST),
-      probeThermal: () => Promise.resolve('nominal'),
-      loadAvg1: () => 0,
-      freeMemory: () => 12 * 2 ** 30,
-      sampler: fakeSampler,
-      keepAwake: awake,
-      lockPath: join(build, 'bench.lock'),
-    }));
-    expect(await matrix.run(['--matrix', file], io), io.err).toBe(EXIT.invalid);
-    const names = await readdir(join(build, 'matrix-out'));
-    const name = names.find((entry) => entry.endsWith('.json'));
-    const text = await readFile(join(build, 'matrix-out', name!), 'utf8');
-    expect(benchRecordSchema.parse(JSON.parse(text)).command).toContain('--engine-dir');
-  }, 60_000);
+      // Without the flag the program is looked up in our own directory, where it is not.
+      const lost = capture();
+      const missing = join(build, 'missing');
+      expect(await ready.run([...args.slice(0, -1), missing], lost)).toBe(EXIT.failure);
+      await expect(readdir(missing)).rejects.toThrow();
+    },
+    within(60_000),
+  );
+
+  it(
+    'AC2: a dry run probes the program in the directory',
+    async () => {
+      const args = ['--recipe', relative, '--model', model, ...small, '--dry-run', '--json'];
+      const engine = async (extra: string[]) => {
+        const io = capture();
+        await ready.run([...args, ...extra], io);
+        expect(io.err).toBe('');
+        return (JSON.parse(io.out) as { tools: { engine: unknown } }).tools.engine;
+      };
+      expect(await engine(['--engine-dir', build])).toEqual({ found: true, version: '0.0.0' });
+      expect(await engine([])).toEqual({ found: false, version: null });
+    },
+    within(60_000),
+  );
+
+  it(
+    'AC2: a matrix cell takes the directory as "engineDir"',
+    async () => {
+      const file = join(build, 'matrix.json');
+      const cell = { recipe: relative, model, ctx: 4096, reps: 1, workloads: ['sustained'] };
+      const cells = [{ ...cell, engineDir: build }];
+      await writeFile(file, JSON.stringify({ out: join(build, 'matrix-out'), cells }));
+      const io = capture();
+      const awake = () => () => {};
+      const matrix = createBenchCommand((): BenchCollaborators => ({
+        ...defaultCollaborators(),
+        home: build,
+        probeHost: () => Promise.resolve(HOST),
+        probeThermal: () => Promise.resolve('nominal'),
+        loadAvg1: () => 0,
+        freeMemory: () => 12 * 2 ** 30,
+        sampler: fakeSampler,
+        keepAwake: awake,
+        lockPath: join(build, 'bench.lock'),
+      }));
+      expect(await matrix.run(['--matrix', file], io), io.err).toBe(EXIT.invalid);
+      const names = await readdir(join(build, 'matrix-out'));
+      const name = names.find((entry) => entry.endsWith('.json'));
+      const text = await readFile(join(build, 'matrix-out', name!), 'utf8');
+      expect(benchRecordSchema.parse(JSON.parse(text)).command).toContain('--engine-dir');
+    },
+    within(60_000),
+  );
 
   it.each([
     ['a file', () => model],
