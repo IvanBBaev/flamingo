@@ -3,7 +3,7 @@
 // extractCode / toToolCalls, the real hidden tests and the results files, and comes out as the
 // expected 2x2 tables. Plus resume after an interrupt and the no-answer policy.
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getTask, type TaskSpec } from '../tasks/index.ts';
@@ -12,6 +12,12 @@ import type { Arm } from './arms.ts';
 import { compareArms, k2Verdict } from './compare.ts';
 import { runArm, type RunArmSummary } from './run.ts';
 import { readArmResult, type ArmResult } from './store.ts';
+
+// The hook and one test run real hidden-test child processes and name their own limits.
+// On a host whose load is above its core count those limits are six times wider; on a quiet
+// host they are unchanged.
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
 
 const CODING = ['str-02-slugify', 'col-01-chunk', 'num-02-ordinal', 'obj-01-get-path'];
 const TOOLS = ['tc-01-read-file', 'tc-05-no-tool-needed'];
@@ -46,7 +52,7 @@ beforeAll(async () => {
     answer: solutionAnswerer(() => 'broken'),
     now: steppingClock(300),
   });
-}, 30_000);
+}, within(30_000));
 
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -104,32 +110,36 @@ describe('runArm with scripted arms', () => {
     expect(verdict.criteria.find((c) => c.id === 'significance')?.met).toBe(false);
   });
 
-  it('resumes after an interrupt without asking for a recorded task again', async () => {
-    const tasks = SUBSET.slice(0, 3);
-    const asked: string[] = [];
-    const reference = solutionAnswerer(() => 'reference');
-    const counting: Answerer = (task, signal) => {
-      asked.push(task.id);
-      return reference(task, signal);
-    };
-    const controller = new AbortController();
-    const arm: Arm = { ...REF, label: 'A-resume' };
-    const first = await runArm({
-      arm,
-      resultsDir: dir,
-      tasks,
-      answer: counting,
-      signal: controller.signal,
-      onTask: (_record, done) => {
-        if (done === 1) controller.abort();
-      },
-    });
-    expect(first).toMatchObject({ ran: 1, skipped: 0, stopped: true });
-    const second = await runArm({ arm, resultsDir: dir, tasks, answer: counting });
-    expect(second).toMatchObject({ ran: 2, skipped: 1, stopped: false });
-    expect(asked).toEqual(tasks.map((task) => task.id));
-    expect(second.result.records.map((r) => r.taskId)).toEqual(tasks.map((task) => task.id));
-  }, 30_000); // three real hidden-test child processes; 5 s is too tight on a loaded host
+  it(
+    'resumes after an interrupt without asking for a recorded task again',
+    async () => {
+      const tasks = SUBSET.slice(0, 3);
+      const asked: string[] = [];
+      const reference = solutionAnswerer(() => 'reference');
+      const counting: Answerer = (task, signal) => {
+        asked.push(task.id);
+        return reference(task, signal);
+      };
+      const controller = new AbortController();
+      const arm: Arm = { ...REF, label: 'A-resume' };
+      const first = await runArm({
+        arm,
+        resultsDir: dir,
+        tasks,
+        answer: counting,
+        signal: controller.signal,
+        onTask: (_record, done) => {
+          if (done === 1) controller.abort();
+        },
+      });
+      expect(first).toMatchObject({ ran: 1, skipped: 0, stopped: true });
+      const second = await runArm({ arm, resultsDir: dir, tasks, answer: counting });
+      expect(second).toMatchObject({ ran: 2, skipped: 1, stopped: false });
+      expect(asked).toEqual(tasks.map((task) => task.id));
+      expect(second.result.records.map((r) => r.taskId)).toEqual(tasks.map((task) => task.id));
+    },
+    within(30_000),
+  ); // three real hidden-test child processes; 5 s is too tight on a loaded host
 
   it('stops on a missing answer by default and records no-answer when told to', async () => {
     const failing: Answerer = () => Promise.reject(new Error('engine went away'));

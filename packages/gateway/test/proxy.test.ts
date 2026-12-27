@@ -1,4 +1,5 @@
 import { createServer, request, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
+import { availableParallelism, loadavg } from 'node:os';
 import { createFakeEngine } from '@memfit/engine-fake';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -261,11 +262,18 @@ describe('silent engine', () => {
     return { gateway, asked, closed: () => closed };
   }
 
-  /** Lets real socket traffic happen; `setImmediate` is not faked. */
+  /**
+   * Lets real socket traffic happen; `setImmediate` is not faked. The bound is real time: 5 s,
+   * and 50 s on a host whose load is above its core count, where 32 MiB through two loopback
+   * sockets can take longer than 5 s.
+   */
   async function until(condition: () => boolean): Promise<void> {
-    const end = performance.now() + 5000;
+    const seconds = (loadavg()[0] ?? 0) > availableParallelism() ? 50 : 5;
+    const end = performance.now() + seconds * 1000;
     while (!condition()) {
-      if (performance.now() > end) throw new Error('the condition was not met in 5 s');
+      if (performance.now() > end) {
+        throw new Error(`the condition was not met in ${seconds} s`);
+      }
       await new Promise((resolve) => setImmediate(resolve));
     }
   }

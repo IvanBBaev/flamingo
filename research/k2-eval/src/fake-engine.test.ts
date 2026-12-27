@@ -3,7 +3,7 @@
 // and ignores tools, so a coding task fails and the no-tool-needed task passes.
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startFakeEngine, type FakeEngineHandle } from '@memfit/engine-fake';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,6 +12,12 @@ import type { Arm } from './arms.ts';
 import { parseCli, runCli } from './cli.ts';
 import { chatCompletion } from './client.ts';
 import { runArm } from './run.ts';
+
+// The hook starts a FakeEngine child process and names its own limit.
+// On a host whose load is above its core count that limit is six times wider; on a quiet host
+// it is unchanged.
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
 
 const ARM: Arm = { label: 'A-fake', role: 'candidate', budgetGb: 8, model: 'fake' };
 const GENERATION = { temperature: 0, maxTokens: 8, seed: 1 } as const;
@@ -22,7 +28,7 @@ let dir: string;
 beforeAll(async () => {
   engine = await startFakeEngine({ decodeRate: 2000, prefillRate: 100_000 }, { spawn });
   dir = await mkdtemp(join(tmpdir(), 'k2-fake-'));
-}, 20_000);
+}, within(20_000));
 
 afterAll(async () => {
   await engine.stop();
