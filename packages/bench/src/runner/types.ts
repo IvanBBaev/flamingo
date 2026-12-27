@@ -29,6 +29,8 @@ export type BenchFlags = {
   readonly workloads?: readonly WorkloadName[];
   /** `--wait`: wait for another running bench instead of failing on its `bench.lock`. */
   readonly wait?: boolean;
+  /** `--when-valid`: minutes to wait for a pre-flight that passes before the run starts. */
+  readonly whenValidMinutes?: number;
   /** `--quiet`: no progress lines; warnings, errors and results are still printed. */
   readonly quiet?: boolean;
 };

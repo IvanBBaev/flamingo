@@ -7,6 +7,8 @@ import {
   BenchLockBusyError,
   EnforcementRequiredError,
   LeftoverEngineError,
+  PreflightTimeoutError,
+  WHEN_VALID_MINUTES,
   DEFAULT_CONTEXT,
   PROFILES,
   CACHE_STATES,
@@ -48,7 +50,7 @@ export function measurementExit(
 /**
  * A refusal, not a failed run: another bench holds bench.lock (ADR 0002 §6), an orphaned
  * ballast process (P0-31) or an engine left by a killed bench (P0-60) could not be ended, or the
- * cap of `--require-enforced` is not in force. A model id that the store does not hold is a
+ * cap of `--require-enforced` is not in force, or `--when-valid` reached its limit. A model id that the store does not hold is a
  * wrong argument. Everything else is an execution error.
  */
 export function refusalExit(error: unknown): ExitCode {
@@ -56,7 +58,8 @@ export function refusalExit(error: unknown): ExitCode {
     error instanceof BenchLockBusyError ||
     error instanceof BallastSweepError ||
     error instanceof LeftoverEngineError ||
-    error instanceof EnforcementRequiredError
+    error instanceof EnforcementRequiredError ||
+    error instanceof PreflightTimeoutError
     ? EXIT.usage
     : EXIT.failure;
 }
@@ -87,6 +90,8 @@ export const BENCH_USAGE = [
   ...BENCH_REPORT_USAGE,
   '  --json             Print a run, dry run, matrix summary, report or comparison as JSON',
   '  --wait             Wait for another running bench instead of exiting 2',
+  '  --when-valid [min] Wait until the pre-flight checks pass, then run; exit 2 at the limit',
+  `                     (default ${WHEN_VALID_MINUTES} minutes)`,
   '  --quiet            No progress lines on stderr; warnings, errors and results stay',
   '  -h, --help         Show this help',
   '',
@@ -139,12 +144,21 @@ function isCacheState(value: string): value is CacheStateName {
   return (CACHE_STATES as readonly string[]).includes(value);
 }
 
+/** `parseArgs` has no optional values: a bare `--when-valid` gets its default here. */
+function withWhenValidDefault(args: readonly string[]): string[] {
+  return args.map((arg, index) =>
+    arg === '--when-valid' && !/^\d/.test(args[index + 1] ?? '')
+      ? `--when-valid=${WHEN_VALID_MINUTES}`
+      : arg,
+  );
+}
+
 /** Parses every `memfit bench` flag up front; throws `BenchUsageError` on any problem. */
 export function parseBenchArgs(args: readonly string[]): BenchFlags {
   let values: Record<string, string | string[] | boolean | undefined>;
   try {
     ({ values } = parseArgs({
-      args: [...args],
+      args: withWhenValidDefault(args),
       strict: true,
       allowPositionals: false,
       options: {
@@ -165,6 +179,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
         json: { type: 'boolean' },
         wait: { type: 'boolean' },
         quiet: { type: 'boolean' },
+        'when-valid': { type: 'string' },
       },
     }));
   } catch (error) {
@@ -175,6 +190,8 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     if (value === '') throw new BenchUsageError(`--${name} must not be empty`);
     return typeof value === 'string' ? value : undefined;
   };
+  if (values['when-valid'] !== undefined && values['dry-run'])
+    throw new BenchUsageError('choose --when-valid or --dry-run');
   const recipe = text('recipe');
   const model = text('model');
   const engineDir = text('engine-dir');
@@ -230,6 +247,11 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     out: text('out') ?? BENCH_DEFAULTS.out,
     ...(values['wait'] === true ? { wait: true } : {}),
     ...(values['quiet'] === true ? { quiet: true } : {}),
+    ...(values['when-valid'] === undefined
+      ? {}
+      : {
+          whenValidMinutes: positiveInteger('when-valid', text('when-valid'), WHEN_VALID_MINUTES),
+        }),
   };
 }
 

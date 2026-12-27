@@ -91,6 +91,7 @@ import { sweepLeftoverEngines } from './leftover.ts';
 import { askServedModel, servedModelReason, UNKNOWN_MODEL } from './served.ts';
 import { sizingPass, type SizeCache } from './sizing.ts';
 import type { BenchFlags, CacheStateName, PhaseContext } from './types.ts';
+import { waitUntilValid } from './when-valid.ts';
 
 export * from './types.ts';
 export {
@@ -105,6 +106,7 @@ export { EnforcementRequiredError };
 export { EngineDeathError, type EngineExit } from './death.ts';
 export { jetsamReader, parseJetsamReport, type JetsamReason } from './jetsam.ts';
 export { formatRunSummary, runSummarySchema, summarizeRun, type RunSummary } from './summary.ts';
+export { PreflightTimeoutError, WHEN_VALID_MINUTES } from './when-valid.ts';
 export { sizingPass, type SizeCache, type SizingDeath, type SizingResult } from './sizing.ts';
 
 /** Values the runner hands to an engine launch (the recipe placeholders it controls). */
@@ -311,6 +313,12 @@ export async function runBench(
     await collaborators.sweepEngines(runDir, collaborators.warn);
     const letSleep = collaborators.keepAwake?.(collaborators.warn);
     try {
+      const { flags, signal } = options;
+      if (flags.whenValidMinutes !== undefined) {
+        const names = flags.workloads ?? DEFAULT_WORKLOADS;
+        const first = names.find((name) => fitsContext(WORKLOADS[name], flags.ctx)) ?? 'sustained';
+        await waitUntilValid(collaborators, flags, first, flags.whenValidMinutes, signal);
+      }
       return await runLocked(options, collaborators);
     } finally {
       letSleep?.();

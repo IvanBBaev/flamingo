@@ -163,6 +163,9 @@ describe('parseBenchArgs', () => {
     [['--recipe', 'r', '--model', 'm', '--enforced', '0'], '--enforced must be a positive'],
     [['--recipe', 'r', '--model', 'm', '--enforced', '-1'], ''],
     [['--recipe', 'r', '--model', 'm', '--require-enforced'], 'requires --enforced'],
+    [['--recipe', 'r', '--model', 'm', '--when-valid', '0'], '--when-valid must be a positive'],
+    [['--recipe', 'r', '--model', 'm', '--when-valid', 'soon'], 'soon'],
+    [['--recipe', 'r', '--model', 'm', '--when-valid', '--dry-run'], 'choose --when-valid or'],
     [['--recipe', 'r', '--model', 'm', '--nope'], "Unknown option '--nope'"],
     [['--recipe', 'r', '--model', 'm', 'extra'], 'extra'],
     [['--recipe', '', '--model', 'm'], '--recipe must not be empty'],
@@ -870,6 +873,57 @@ it('AC3: --json prints the final values of a measured run, and only them, on std
     skipped: ['decode-32k'],
   });
 }, 60_000);
+
+describe('memfit bench --when-valid (P0-62)', () => {
+  const small = ['--reps', '1', '--ctx', '4096', '--workload', 'sustained', '--quiet'];
+  const args = (out: string) => ['--recipe', recipe, '--model', model, ...small, '--out', out];
+  /** A host on battery for the first `polls` probes; only the wait moves the clock. */
+  const onBattery = (polls: number, calls: string[]) => {
+    let probes = 0;
+    let skippedMs = 0;
+    return quietCommand({
+      probeHost: () =>
+        Promise.resolve({ ...HOST, power: probes++ < polls ? 'battery' : HOST.power }),
+      now: () => performance.now() + skippedMs,
+      wait: (ms) => {
+        skippedMs += ms;
+        calls.push('wait');
+        return Promise.resolve();
+      },
+    });
+  };
+
+  it('takes minutes, and 30 without a number', () => {
+    const base = ['--recipe', 'r', '--model', 'm'];
+    expect(parseBenchArgs([...base, '--when-valid', '5']).whenValidMinutes).toBe(5);
+    expect(parseBenchArgs([...base, '--when-valid=7']).whenValidMinutes).toBe(7);
+    expect(parseBenchArgs([...base, '--when-valid']).whenValidMinutes).toBe(30);
+    expect(parseBenchArgs(['--when-valid', ...base]).whenValidMinutes).toBe(30);
+    expect(parseBenchArgs(base)).not.toHaveProperty('whenValidMinutes');
+  });
+
+  it('AC4: starts once the pre-flight turns valid', async () => {
+    const io = capture();
+    const calls: string[] = [];
+    const out = join(dir, 'when-valid');
+    const code = await onBattery(2, calls).run([...args(out), '--when-valid', '5'], io);
+    expect(code, io.err).toBe(EXIT.ok);
+    expect(calls).toEqual(['wait', 'wait']);
+    expect(io.err).toContain('waiting up to 5 min for a valid pre-flight: on battery\n');
+    expect(await readdir(out)).toHaveLength(1);
+  }, 60_000);
+
+  it('AC4: exits 2 at its limit, with nothing measured and the lock released', async () => {
+    const io = capture();
+    const out = join(dir, 'never-valid');
+    const code = await onBattery(Infinity, []).run([...args(out), '--when-valid', '1'], io);
+    expect(code).toBe(EXIT.usage);
+    expect(io.err).toContain('still INVALID after 1 min, nothing was measured: on battery');
+    expect(io.out).toBe('');
+    await expect(readdir(out)).rejects.toThrow('ENOENT');
+    await expect(readFile(join(dir, 'bench.lock'))).rejects.toThrow('ENOENT');
+  });
+});
 
 describe('memfit bench: Ctrl-C (P0-62)', () => {
   it('AC5: leaves no engine, no ballast and no lock, and exits 130', async () => {
