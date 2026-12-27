@@ -23,7 +23,8 @@ export type ValidityPreflight = z.infer<typeof validityPreflightSchema>;
 
 /**
  * Whether a run counts (ADR 0002 §2, data-contracts §3.4). `INVALID` always carries at least
- * one reason, e.g. `on battery`, `low power mode`, `thermal: serious`, `swap delta 312 MiB`.
+ * one reason, e.g. `on battery`, `low power mode`, `thermal: serious`, `swap delta 312 MiB`,
+ * `footprint peak missed between samples: kernel 4396 MiB, sampled 4096 MiB (...)`.
  */
 export const validityReportSchema = z
   .strictObject({

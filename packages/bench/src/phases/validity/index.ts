@@ -36,6 +36,12 @@ export type ValidityThresholds = {
   readonly maxSwapDeltaBytes: number;
   /** The only memory pressure level allowed during a run. */
   readonly inRunPressure: string;
+  /**
+   * How far the kernel's footprint peak may be above the sampled one: the larger of this share
+   * of the sampled peak, in percent, and `footprintPeakToleranceBytes`.
+   */
+  readonly footprintPeakTolerancePct: number;
+  readonly footprintPeakToleranceBytes: number;
   /** Largest A/A spread (two runs of the same recipe) that still counts as calibrated. */
   readonly aaBoundPct: number;
   /** Largest canary deviation from its reference row, in percent. */
@@ -57,6 +63,8 @@ export type ValidityThresholds = {
  *   (P0-08) measures better ones. `minFreeBytes` applies to `HostReport.availableBytes`; the
  *   kernel's free page count (`os.freemem`) excludes the file cache, so it reads low on macOS
  *   and decides only where `availableBytes` is missing.
+ * - `footprintPeakTolerancePct`, `footprintPeakToleranceBytes`: story P0-47, provisional until
+ *   the X1 calibration.
  */
 export const VALIDITY_THRESHOLDS: ValidityThresholds = Object.freeze({
   requireAcPower: true,
@@ -68,6 +76,8 @@ export const VALIDITY_THRESHOLDS: ValidityThresholds = Object.freeze({
   maxLoadPerCore: 0.25,
   maxSwapDeltaBytes: 0,
   inRunPressure: 'normal',
+  footprintPeakTolerancePct: 1,
+  footprintPeakToleranceBytes: 64 * MIB,
   aaBoundPct: 5,
   canaryMaxDeltaPct: 5,
 });
@@ -148,7 +158,31 @@ export const validityPhase: ValidityPhase = (context) =>
 const PRESSURE_RANK = { normal: 0, warn: 1, critical: 2 } as const;
 
 /**
- * The in-run rule (ADR 0002 §2): reasons why a sampled run is INVALID, empty when it is clean.
+ * The reason for a footprint peak the sampler missed, or `null`. Without both peaks there is
+ * nothing to compare and no reason.
+ *
+ * `kernelPeakBytes` adds the lifetime peak of each process, so it is exact for one process and
+ * an upper bound for several. A series does not say how many processes it measured
+ * (`treeChanges` is 0 for a tree that always had two), so the rule cannot tell a missed spike
+ * from processes that peaked at different times. It rejects both, and the reason says what the
+ * kernel value is.
+ */
+function missedPeakReason(memory: MemorySeries, thresholds: ValidityThresholds): string | null {
+  const { kernelPeakBytes: kernel, sampledPeakBytes: sampled } = memory;
+  if (kernel === undefined || sampled === undefined) return null;
+  const tolerance = Math.max(
+    (sampled * thresholds.footprintPeakTolerancePct) / 100,
+    thresholds.footprintPeakToleranceBytes,
+  );
+  if (kernel - sampled <= tolerance) return null;
+  return (
+    `footprint peak missed between samples: kernel ${formatMib(kernel)} MiB, ` +
+    `sampled ${formatMib(sampled)} MiB (kernel adds the peak of each process)`
+  );
+}
+
+/**
+ * The in-run rule (ADR 0002 §2) and the footprint peak check: reasons why a sampled run is INVALID, empty when it is clean.
  * `swapStartBytes` is the swap in use when the run started; every sample is compared with it,
  * so growth during engine start-up counts too. A series without samples cannot prove a clean
  * run and is INVALID.
@@ -182,6 +216,8 @@ export function inRunReasons(
     reasons.push(`swap delta ${formatMib(delta)} MiB`);
   }
   if (worst !== thresholds.inRunPressure) reasons.push(`pressure: ${worst}`);
+  const missedPeak = missedPeakReason(memory, thresholds);
+  if (missedPeak !== null) reasons.push(missedPeak);
   return reasons;
 }
 

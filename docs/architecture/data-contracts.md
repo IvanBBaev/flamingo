@@ -333,6 +333,14 @@ cache and reads low. Each entry of `HostReport.otherEngines` gives the reason
 `another engine holds memory: <name> <n.n> GiB`, an unreadable list (`null`)
 `other engines unreadable`.
 
+`footprint peak missed between samples: kernel <n> MiB, sampled <n> MiB (kernel adds the peak of
+each process)` means that `kernelPeakBytes` (§3.1) is above `sampledPeakBytes` by more than the
+larger of 1 % of the sampled peak and 64 MiB. Both limits are provisional until X1. A series
+without one of the two values gets no such reason. For an engine of one process the kernel value
+is exact. For several it is an upper bound: processes that peak at different times give the same
+reason without a missed spike, and the series cannot show the difference. `paging`,
+`minFreeBytes` and purgeable memory never give a reason.
+
 ### 3.5 `HostReport`
 
 ```ts

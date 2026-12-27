@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   benchRecordSchema,
+  memorySeriesSchema,
   validityReportSchema,
   type BenchRecord,
   type HostReport,
@@ -191,6 +192,90 @@ describe('in-run rule (ADR 0002 §2)', () => {
     expect(VALIDITY_THRESHOLDS.maxSwapDeltaBytes).toBe(0);
     expect(VALIDITY_THRESHOLDS.inRunPressure).toBe('normal');
     expect(Object.isFrozen(VALIDITY_THRESHOLDS)).toBe(true);
+  });
+});
+
+describe('missed footprint peak', () => {
+  const clean = [sample(0, 0, 'normal'), sample(100, 0, 'normal')];
+  const peaks = (sampledMib: number, kernelMib: number, extra: Partial<MemorySeries> = {}) =>
+    memorySeriesSchema.parse({
+      ...series(clean),
+      sampledPeakBytes: sampledMib * MIB,
+      kernelPeakBytes: kernelMib * MIB,
+      ...extra,
+    });
+  const reason = (kernelMib: number, sampledMib: number) =>
+    `footprint peak missed between samples: kernel ${kernelMib} MiB, ` +
+    `sampled ${sampledMib} MiB (kernel adds the peak of each process)`;
+
+  it('AC1: rejects a kernel peak 300 MiB above the sampled one', () => {
+    const reasons = inRunReasons(peaks(4096, 4396), 0);
+    expect(reasons).toEqual([reason(4396, 4096)]);
+    const report = withReasons(checkPreflight(context()), reasons);
+    expect(report.status).toBe('INVALID');
+    expect(validityReportSchema.parse(report)).toEqual(report);
+  });
+
+  it.each([
+    // Below 6400 MiB the 64 MiB decide, above it the 1 %.
+    ['64 MiB', 4096, 4160, 4161],
+    ['1 %', 10_000, 10_100, 10_101],
+  ])('AC1: allows a difference of exactly %s', (_, sampled, allowed, tooHigh) => {
+    expect(inRunReasons(peaks(sampled, allowed), 0)).toEqual([]);
+    expect(inRunReasons(peaks(sampled, tooHigh), 0)).toEqual([reason(tooHigh, sampled)]);
+  });
+
+  it('never rejects a kernel peak below the sampled one', () => {
+    expect(inRunReasons(peaks(4096, 3000), 0)).toEqual([]);
+  });
+
+  it('AC2: gives no reason when either peak is absent', () => {
+    const { kernelPeakBytes, sampledPeakBytes, ...older } = peaks(4096, 4396);
+    expect(inRunReasons(older, 0)).toEqual([]);
+    expect(inRunReasons({ ...older, kernelPeakBytes }, 0)).toEqual([]);
+    expect(inRunReasons({ ...older, sampledPeakBytes }, 0)).toEqual([]);
+  });
+
+  it('stands after the swap and pressure reasons', () => {
+    const memory = peaks(4096, 4396, { samples: [sample(0, 300 * MIB, 'warn')] });
+    expect(inRunReasons(memory, 0)).toEqual([
+      'swap delta 300 MiB',
+      'pressure: warn',
+      reason(4396, 4096),
+    ]);
+  });
+
+  it('accepts a process tree whose processes peak together', () => {
+    // A server of 4000 MiB and a small helper of 96 MiB whose own peak was 20 MiB higher.
+    expect(inRunReasons(peaks(4096, 4000 + 116, { treeChanges: 1 }), 0)).toEqual([]);
+  });
+
+  it('cannot tell a missed spike from processes that peak at different times', () => {
+    // A 500 MiB helper ends before the server grows from 100 to 4000 MiB: every sample is
+    // right, but the kernel sum is 4500 MiB. Known limit: rejected, with or without a change
+    // of the tree, because the series does not hold the number of processes.
+    for (const treeChanges of [2, 0])
+      expect(inRunReasons(peaks(4000, 4500, { treeChanges }), 0)).toEqual([reason(4500, 4000)]);
+  });
+
+  it('keeps paging and purgeable memory as evidence', () => {
+    const memory = peaks(4096, 4096, {
+      paging: { pageIns: 9e6, pageOuts: 9e6, swapIns: 9e6, swapOuts: 9e6 },
+      minFreeBytes: 0,
+      treePurgeablePeakBytes: 8 * GIB,
+    });
+    expect(inRunReasons(memory, 0)).toEqual([]);
+  });
+
+  it('keeps the provisional tolerance with the other thresholds', () => {
+    expect(VALIDITY_THRESHOLDS.footprintPeakTolerancePct).toBe(1);
+    expect(VALIDITY_THRESHOLDS.footprintPeakToleranceBytes).toBe(64 * MIB);
+    const strict = {
+      ...VALIDITY_THRESHOLDS,
+      footprintPeakTolerancePct: 0,
+      footprintPeakToleranceBytes: 0,
+    };
+    expect(inRunReasons(peaks(4096, 4097), 0, strict)).toEqual([reason(4097, 4096)]);
   });
 });
 
