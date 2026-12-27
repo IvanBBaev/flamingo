@@ -1492,7 +1492,7 @@ lose a result: take them first.
 | P0-71 | K1 preparation on the Mac | owner | blocked-owner | P0-70 |
 | P0-72 | Read-only lookups for `memfit status` | H, I | done | P0-64, P0-65 |
 | P0-73 | Gateway tests on a loaded host | H | done | P0-64, P0-72 |
-| P0-74 | Tests that fail only on a loaded host | D, E, F, G | open | P0-51, P0-52, P0-55, P0-61, P0-73 |
+| P0-74 | Tests that fail only on a loaded host | D, E, F, G, H | open | P0-51, P0-52, P0-55, P0-61, P0-73 |
 
 ### Not in this round
 
@@ -2497,9 +2497,9 @@ that knows about load; `packages/gateway` has none.
 
 ### P0-74 — Tests that fail only on a loaded host
 
-**Feature:** F07 · **Wave:** P0 · **Lane:** D, E, F, G · **Deps:** P0-51, P0-52, P0-55, P0-61, P0-73
+**Feature:** F07 · **Wave:** P0 · **Lane:** D, E, F, G, H · **Deps:** P0-51, P0-52, P0-55, P0-61, P0-73
 
-Added on 2026-12-27, while the round was built. Three merge gates in a row failed on a host
+Added on 2026-12-27, while the round was built. Five merge gates in a row failed on a host
 with a load average near 100 and 24 GB of swap in use. Each failed in a different test, and
 none through the story it merged:
 
@@ -2510,6 +2510,10 @@ none through the story it merged:
 - `packages/recipes/test/launch.test.ts`: "waits through 503 until healthy" expects at least
   one 503. The fixture server is ready 300 ms after it starts, so a late first probe sees
   none.
+- `research/k2-eval/src/run.test.ts`: the `beforeAll` hook ran into the 30 s it names.
+- `packages/gateway/test/proxy.test.ts`: "is not blamed for a client that does not read"
+  waits for 32 MiB in a helper with a bound of 5 s of real time. P0-73 widened the test
+  timeout of the package and not this bound.
 
 A limit that a test names replaces the wider one that the package's vitest configuration
 gives on a loaded host.
@@ -2517,12 +2521,16 @@ gives on a loaded host.
 - **Owns:** `packages/bench/src/runner/matrix.test.ts`;
   `packages/bench/src/phases/parity/parity.test.ts`;
   `packages/bench/src/phases/cache/enforcement-run.test.ts`;
-  `packages/recipes/test/launch.test.ts`; `packages/recipes/test/fixtures/health-server.mjs`.
+  `packages/recipes/test/launch.test.ts`; `packages/recipes/test/fixtures/health-server.mjs`;
+  `packages/gateway/test/proxy.test.ts`; `research/k2-eval/src/run.test.ts`;
+  `research/k2-eval/src/fake-engine.test.ts`.
 - **Reads:** `packages/bench/src/runner/runner.test.ts` (`RUN_TIMEOUT_MS`).
 - **Build:**
-  - In the three bench test files every named limit below 60 s is six times wider on a host
-    whose load average is above its core count, as in the other runner tests. On a quiet
-    host nothing changes.
+  - In the three bench test files and the two of `research/k2-eval` every named limit below
+    60 s is six times wider on a host whose load average is above its core count, as in the
+    other runner tests. On a quiet host nothing changes.
+  - The real-time bound of the `until` helper in the gateway proxy tests is 50 s on such a
+    host and 5 s otherwise.
   - The fixture server gets `--min-not-ready <n>`: it answers 503 at least that many times
     before it is ready. The 503 test asks for one.
 - **AC:**
