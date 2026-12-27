@@ -1,7 +1,7 @@
 import { readFileSync, unlinkSync } from 'node:fs';
 import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { uptime } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { runCommand, TOOL_PATHS, type RunCommand } from '@memfit/footprint';
 
 /**
@@ -20,21 +20,29 @@ export type LockHolder = {
   readonly startedAt: string;
 };
 
+/** `PID 42 (node)`, or `PID 42` when the program name is unknown. */
+function holderName(holder: LockHolder, command: string | null): string {
+  return `PID ${holder.pid}${command === null ? '' : ` (${command})`}`;
+}
+
 /** The lock is held by another live process and the caller did not ask to wait. */
 export class BenchLockBusyError extends Error {
   override readonly name = 'BenchLockBusyError';
   readonly path: string;
   /** The holder, or null when the lock file could not be read. */
   readonly holder: LockHolder | null;
-  constructor(path: string, holder: LockHolder | null) {
+  /** Program name of the holder, without path and arguments; null when unknown. */
+  readonly command: string | null;
+  constructor(path: string, holder: LockHolder | null, command: string | null = null) {
     super(
       holder === null
         ? `another bench is running (${path} is held); use --wait to wait for it`
-        : `another bench is running (PID ${holder.pid} since ${holder.startedAt}, ${path}); ` +
-            'use --wait to wait for it',
+        : `another bench is running (${holderName(holder, command)} since ${holder.startedAt}, ` +
+            `${path}); use --wait to wait for it`,
     );
     this.path = path;
     this.holder = holder;
+    this.command = command;
   }
 }
 
@@ -63,6 +71,8 @@ export type AcquireLockOptions = {
   readonly bootTime?: () => number | null;
   /** Epoch ms at which the live process `pid` started, or null when unknown. */
   readonly processStart?: (pid: number) => Promise<number | null>;
+  /** Program name of the live process `pid`, or null when unknown. */
+  readonly processName?: (pid: number) => Promise<string | null>;
   /**
    * Release on SIGINT / SIGTERM and on process exit (default true). With no other listener
    * for the signal, the signal is re-raised after the release so the process still ends.
@@ -118,6 +128,20 @@ export async function psProcessStart(
   if (result.status !== 'ok') return null;
   const elapsed = parseElapsed(result.stdout);
   return elapsed === null ? null : now() - elapsed * 1000;
+}
+
+/**
+ * Program name of `pid`, from `ps -o comm=`; null when `ps` cannot tell. Only the last path
+ * segment is kept: the arguments and the directory of a holder may be private.
+ */
+export async function psProcessName(
+  pid: number,
+  run: RunCommand = runCommand,
+): Promise<string | null> {
+  const result = await run(TOOL_PATHS.ps, ['-o', 'comm=', '-p', String(pid)]);
+  if (result.status !== 'ok') return null;
+  const name = basename(result.stdout.trim()).replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+  return name === '' ? null : name;
 }
 
 /** True while `pid` exists; EPERM means it exists but belongs to another user. */
@@ -279,6 +303,7 @@ export async function acquireBenchLock(options: AcquireLockOptions): Promise<Ben
     bootTime: options.bootTime ?? systemBootTime,
     processStart: options.processStart ?? ((pid) => psProcessStart(pid)),
   };
+  const processName = options.processName ?? ((pid: number) => psProcessName(pid));
   const warn = options.onWarning ?? (() => undefined);
   const pollMs = Math.max(1, options.pollMs ?? DEFAULT_LOCK_POLL_MS);
   await mkdir(dirname(path), { recursive: true });
@@ -303,13 +328,16 @@ export async function acquireBenchLock(options: AcquireLockOptions): Promise<Ben
         continue;
       }
     } else if (options.wait !== true) {
-      throw new BenchLockBusyError(path, seen.holder);
+      const command = seen.holder === null ? null : await processName(seen.holder.pid);
+      throw new BenchLockBusyError(path, seen.holder, command);
     } else if (!announcedWait) {
       announcedWait = true;
       warn(
         seen.holder === null
           ? `waiting for the bench lock ${path}`
-          : `waiting for the bench lock held by PID ${seen.holder.pid} (since ${seen.holder.startedAt})`,
+          : 'waiting for the bench lock held by ' +
+              holderName(seen.holder, await processName(seen.holder.pid)) +
+              ` since ${seen.holder.startedAt}`,
       );
     }
     await sleep(seen.kind === 'stale' ? Math.min(pollMs, 50) : pollMs, options.signal);

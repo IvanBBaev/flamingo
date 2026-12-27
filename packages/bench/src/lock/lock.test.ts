@@ -11,6 +11,7 @@ import {
   parseElapsed,
   parseLockHolder,
   pidIsAlive,
+  psProcessName,
   psProcessStart,
   START_TIME_SLACK_MS,
 } from './index.ts';
@@ -85,6 +86,68 @@ describe('bench.lock', () => {
     expect(lock.holder.pid).toBe(1);
     expect(warnings).toEqual([expect.stringContaining(`held by PID ${process.pid}`)]);
     await lock.release();
+  });
+
+  it('names the holder: pid, program and start time (P0-62)', async () => {
+    const path = lockPath();
+    const first = await acquireBenchLock({
+      path,
+      now: () => new Date('2026-12-02T10:00:00Z'),
+      bootTime: () => null,
+      releaseOnSignals: false,
+    });
+    const asked: number[] = [];
+    const processName = async (pid: number) => {
+      asked.push(pid);
+      return 'node';
+    };
+    const other = { path, pid: 1, bootTime: () => null, processStart: async () => null };
+    const error = await acquireBenchLock({ ...other, processName }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BenchLockBusyError);
+    expect((error as BenchLockBusyError).command).toBe('node');
+    expect((error as BenchLockBusyError).message).toBe(
+      `another bench is running (PID ${process.pid} (node) since 2026-12-02T10:00:00.000Z, ` +
+        `${path}); use --wait to wait for it`,
+    );
+
+    const warnings: string[] = [];
+    const controller = new AbortController();
+    const waiting = acquireBenchLock({
+      ...other,
+      processName,
+      wait: true,
+      pollMs: 10,
+      signal: controller.signal,
+      onWarning: (message) => {
+        warnings.push(message);
+        controller.abort(new Error('seen'));
+      },
+    });
+    await expect(waiting).rejects.toThrow('seen');
+    expect(warnings).toEqual([
+      `waiting for the bench lock held by PID ${process.pid} (node) since 2026-12-02T10:00:00.000Z`,
+    ]);
+    expect(asked).toEqual([process.pid, process.pid]);
+
+    const unnamed = await acquireBenchLock({ ...other, processName: async () => null }).catch(
+      (e: unknown) => e,
+    );
+    expect((unnamed as Error).message).toContain(`(PID ${process.pid} since `);
+    await first.release();
+  });
+
+  it('reads only the program name of the holder from ps (P0-62)', async () => {
+    const calls: string[][] = [];
+    const answer = (stdout: string) => async (file: string, args: readonly string[]) => {
+      calls.push([file, ...args]);
+      return { status: 'ok' as const, stdout, detail: '' };
+    };
+    expect(await psProcessName(42, answer('/Users/someone/.tools/bin/node\n'))).toBe('node');
+    expect(calls).toEqual([['/bin/ps', '-o', 'comm=', '-p', '42']]);
+    expect(await psProcessName(42, answer('no\u001b[31mde\n'))).toBe('no[31mde');
+    expect(await psProcessName(42, answer('\n'))).toBeNull();
+    const missing = async () => ({ status: 'failed' as const, stdout: '', detail: 'gone' });
+    expect(await psProcessName(42, missing)).toBeNull();
   });
 
   it('stops waiting when the signal aborts', async () => {
