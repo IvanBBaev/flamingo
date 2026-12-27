@@ -115,7 +115,6 @@ describe('memfit net log', () => {
   it('sends no control character of a log line to the terminal', async () => {
     await fileLog(defaultLogPath(home)).append(call(1, { path: '/a\x1b[2J\x9bb' }));
     for (const args of [['log'], ['log', '--json']]) {
-      // eslint-disable-next-line no-control-regex
       expect((await run(...args)).out).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
     }
   });
