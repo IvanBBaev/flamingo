@@ -104,6 +104,7 @@ export { preventSleep, type ClockPair, type KeepAwake, type ReadClocks };
 export { EnforcementRequiredError };
 export { EngineDeathError, type EngineExit } from './death.ts';
 export { jetsamReader, parseJetsamReport, type JetsamReason } from './jetsam.ts';
+export { formatRunSummary, runSummarySchema, summarizeRun, type RunSummary } from './summary.ts';
 export { sizingPass, type SizeCache, type SizingDeath, type SizingResult } from './sizing.ts';
 
 /** Values the runner hands to an engine launch (the recipe placeholders it controls). */

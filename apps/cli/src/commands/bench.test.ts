@@ -19,6 +19,7 @@ import {
   createCachePhase,
   defaultCollaborators,
   fakeSampler,
+  runSummarySchema,
   type BallastTools,
   type BenchCollaborators,
 } from '@memfit/bench';
@@ -243,7 +244,8 @@ describe('memfit bench', () => {
         ).toBe(false);
       }
       expect(names.sort()).toEqual(Object.keys(expected).sort());
-      expect(io.out.trim().split('\n')).toHaveLength(5);
+      expect(io.out.match(/^\S.*$/gm)).toHaveLength(5);
+      expect(io.out).toContain('\n  - in-run: no memory samples, swap and pressure unverified\n');
     },
   );
 
@@ -840,6 +842,34 @@ describe('memfit bench: progress (P0-62)', () => {
     expect(lost.err).toContain('missing.gguf');
   }, 60_000);
 });
+
+it('AC3: --json prints the final values of a measured run, and only them, on stdout', async () => {
+  const out = join(dir, 'summary-json');
+  const args = ['--recipe', recipe, '--model', model, '--reps', '1', '--ctx', '20000', '--json'];
+  const names = ['--workload', 'sustained', '--workload', 'decode-32k'];
+  const io = capture();
+  const code = await quietCommand({
+    validity: () => Promise.resolve({ status: 'not-run', reason: 'validity: not run' }),
+  }).run([...args, ...names, '--out', out], io);
+  expect(code, io.err).toBe(EXIT.invalid);
+  const summary = runSummarySchema.parse(JSON.parse(io.out));
+  const [file] = await readdir(out);
+  expect(summary).toMatchObject({
+    rows: [
+      {
+        workload: 'sustained',
+        status: 'INVALID',
+        reasons: ['validity: not run'],
+        unit: 'tok/s',
+        peakBytes: 1,
+        capBytes: null,
+        headroomBytes: null,
+        path: join(out, file!),
+      },
+    ],
+    skipped: ['decode-32k'],
+  });
+}, 60_000);
 
 describe('memfit bench: Ctrl-C (P0-62)', () => {
   it('AC5: leaves no engine, no ballast and no lock, and exits 130', async () => {

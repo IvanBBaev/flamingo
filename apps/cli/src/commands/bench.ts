@@ -20,6 +20,8 @@ import {
   previewMatrix,
   dryRun,
   formatDryRun,
+  formatRunSummary,
+  summarizeRun,
   DEFAULT_WORKLOADS,
   WORKLOAD_NAMES,
   WORKLOADS,
@@ -83,7 +85,7 @@ export const BENCH_USAGE = [
   `  --out <dir>        Directory for the records (default ${BENCH_DEFAULTS.out})`,
   '  --dry-run          Preview checks and workload estimates without launching an engine',
   ...BENCH_REPORT_USAGE,
-  '  --json             Print a dry run, matrix summary, report or comparison as JSON',
+  '  --json             Print a run, dry run, matrix summary, report or comparison as JSON',
   '  --wait             Wait for another running bench instead of exiting 2',
   '  --quiet            No progress lines on stderr; warnings, errors and results stay',
   '  -h, --help         Show this help',
@@ -173,7 +175,6 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     if (value === '') throw new BenchUsageError(`--${name} must not be empty`);
     return typeof value === 'string' ? value : undefined;
   };
-  if (values['json'] && !values['dry-run']) throw new BenchUsageError('--json requires --dry-run');
   const recipe = text('recipe');
   const model = text('model');
   const engineDir = text('engine-dir');
@@ -211,7 +212,8 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
   if (values['require-enforced'] && enforcedGb === undefined)
     throw new BenchUsageError('--require-enforced requires --enforced');
   return {
-    ...(values['dry-run'] ? { dryRun: true, json: values['json'] === true } : {}),
+    ...(values['dry-run'] === true ? { dryRun: true } : {}),
+    ...(values['json'] === true ? { json: true } : {}),
     recipe,
     model,
     ...(engineDir === undefined ? {} : { engineDir }),
@@ -419,18 +421,11 @@ export function createBenchCommand(
         for (const name of run.skipped) {
           io.stderr(`memfit bench: skipped ${name}, it does not fit --ctx ${flags.ctx}\n`);
         }
-        run.records.forEach((record, index) => {
-          const { median, spreadPct, unit } = record.results;
-          const status = String(record.validity['status'] ?? 'unknown');
-          io.stdout(
-            `${record.workload.name}  median ${median} ${unit}  spread ${spreadPct} %  ` +
-              `${status}  ${run.paths[index] ?? ''}\n`,
-          );
-        });
-        for (const { document, path } of run.failures) {
-          io.stdout(
-            `${document.configuration.workload}  no result  ${document.reasons[0] ?? ''}  ${path}\n`,
-          );
+        const summary = summarizeRun(run);
+        io.stdout(
+          flags.json === true ? JSON.stringify(summary, null, 2) + '\n' : formatRunSummary(summary),
+        );
+        for (const { document } of run.failures) {
           if (document.stderrTail !== undefined) {
             io.stderr(`memfit bench: last engine output:\n${document.stderrTail}\n`);
           }
