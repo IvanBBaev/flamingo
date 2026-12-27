@@ -49,8 +49,10 @@ describe('launchRecipe (AC3)', () => {
   it('waits through 503 until healthy, then stops cleanly', async () => {
     const port = await freePort();
     let spawned: number | undefined;
+    // The first answer is a 503 however late the first probe comes on a loaded host.
+    const recipe = await fixture();
     const engine = await launchRecipe(
-      await fixture(),
+      withLaunch(recipe, [...recipe.launch.argv, '--min-not-ready', '1']),
       { model: 'none', port, ctx: 4096 },
       {
         cwd: FIXTURES,

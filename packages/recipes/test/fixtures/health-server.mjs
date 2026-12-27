@@ -1,8 +1,10 @@
 // Test fixture for launchRecipe: a tiny loopback server whose /health answers 503 until it is
 // ready and 200 afterwards, like an engine that is still loading its model.
 //
-//   node health-server.mjs --port N [--model PATH] [--ready-after-ms MS] [--never-ready]
-//     [--exit-code N] [--noise]
+//   node health-server.mjs --port N [--model PATH] [--ready-after-ms MS] [--min-not-ready N]
+//     [--never-ready] [--exit-code N] [--noise]
+// `--min-not-ready N` keeps /health at 503 until it has answered 503 N times, however late the
+// first probe comes.
 // `--model` is ignored. `--noise` writes to stdout and more than 4 KiB to stderr once healthy.
 //   node health-server.mjs --version
 import { createServer } from 'node:http';
@@ -14,6 +16,7 @@ const { values } = parseArgs({
     model: { type: 'string' },
     noise: { type: 'boolean', default: false },
     'ready-after-ms': { type: 'string', default: '300' },
+    'min-not-ready': { type: 'string', default: '0' },
     'never-ready': { type: 'boolean', default: false },
     'exit-code': { type: 'string' },
     version: { type: 'boolean', default: false },
@@ -30,11 +33,12 @@ if (values['exit-code'] !== undefined) {
 }
 
 const readyAt = Date.now() + Number(values['ready-after-ms']);
+const minNotReady = Number(values['min-not-ready']);
 let notReadyAnswers = 0;
 
 const server = createServer((request, response) => {
   if (request.url === '/health') {
-    const ready = !values['never-ready'] && Date.now() >= readyAt;
+    const ready = !values['never-ready'] && Date.now() >= readyAt && notReadyAnswers >= minNotReady;
     if (!ready) notReadyAnswers += 1;
     response.writeHead(ready ? 200 : 503, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ status: ready ? 'ok' : 'loading' }));

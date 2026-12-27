@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { benchRecordSchema, type HostReport } from '@memfit/contracts';
@@ -34,6 +34,12 @@ import {
   type ParityContext,
   type ParityOutcome,
 } from './index.ts';
+
+// The reference history test runs several benches against FakeEngine and names its own limit.
+// On a host whose load is above its core count that limit is six times wider, as in the runner
+// tests; on a quiet host it is unchanged.
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
 
 const HOST: HostReport = {
   schema: 'memfit.host-report/0',
@@ -459,55 +465,59 @@ describe('parity in the runner', () => {
   });
 });
 
-it('preserves the active reference on invalid, capped or unknown builds and archives on replacement', async () => {
-  const storeDir = join(dir, 'history-test');
-  const defaults = collaborators(storeDir, { seed: 7 });
-  const run = async (
-    overrides: Partial<BenchCollaborators> = {},
-    extra: Partial<BenchFlags> = {},
-  ) => {
-    const result = await runBench(
-      {
-        flags: benchFlags(join(dir, 'history-rows'), {
-          parity: true,
-          cache: 'reference',
-          ...extra,
-        }),
-        command: ['memfit', 'bench'],
-      },
-      { ...defaults, ...overrides },
-    );
-    return result.records[0]!;
-  };
-  const initial = await run();
-  expect(initial.validity.status).toBe('valid');
-  const key = {
-    recipeId: initial.engine.recipeId,
-    modelSha256: initial.model.sha256,
-    ctx: 32768,
-    promptSha256: PARITY_PROMPT_SHA256,
-  };
-  const unknown: OpenEngine = async (path) => ({
-    ...(await defaults.openEngine(path)),
-    version: null,
-  });
-  const incompatible: OpenEngine = async (path) => ({
-    ...(await defaults.openEngine(path)),
-    version: 'another-build',
-  });
-  for (const rejected of [
-    await run({ probeThermal: async () => 'warning-1' }),
-    await run({ openEngine: unknown }),
-    await run({}, { capMib: 8192 }),
-    await run({ openEngine: incompatible }, { cache: 'warm' }),
-  ])
-    expect(rejected.validity.status).toBe('INVALID');
-  expect((await loadReference(storeDir, key))?.recordId).toBe(initial.id);
-  expect(await readdir(storeDir)).toHaveLength(1);
-  const replacement = await run();
-  expect((await loadReference(storeDir, key))?.recordId).toBe(replacement.id);
-  const history = join(storeDir, 'history');
-  const archive = join(history, (await readdir(history))[0]!);
-  const file = join(archive, (await readdir(archive))[0]!);
-  expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ recordId: initial.id });
-}, 20000);
+it(
+  'preserves the active reference on invalid, capped or unknown builds and archives on replacement',
+  async () => {
+    const storeDir = join(dir, 'history-test');
+    const defaults = collaborators(storeDir, { seed: 7 });
+    const run = async (
+      overrides: Partial<BenchCollaborators> = {},
+      extra: Partial<BenchFlags> = {},
+    ) => {
+      const result = await runBench(
+        {
+          flags: benchFlags(join(dir, 'history-rows'), {
+            parity: true,
+            cache: 'reference',
+            ...extra,
+          }),
+          command: ['memfit', 'bench'],
+        },
+        { ...defaults, ...overrides },
+      );
+      return result.records[0]!;
+    };
+    const initial = await run();
+    expect(initial.validity.status).toBe('valid');
+    const key = {
+      recipeId: initial.engine.recipeId,
+      modelSha256: initial.model.sha256,
+      ctx: 32768,
+      promptSha256: PARITY_PROMPT_SHA256,
+    };
+    const unknown: OpenEngine = async (path) => ({
+      ...(await defaults.openEngine(path)),
+      version: null,
+    });
+    const incompatible: OpenEngine = async (path) => ({
+      ...(await defaults.openEngine(path)),
+      version: 'another-build',
+    });
+    for (const rejected of [
+      await run({ probeThermal: async () => 'warning-1' }),
+      await run({ openEngine: unknown }),
+      await run({}, { capMib: 8192 }),
+      await run({ openEngine: incompatible }, { cache: 'warm' }),
+    ])
+      expect(rejected.validity.status).toBe('INVALID');
+    expect((await loadReference(storeDir, key))?.recordId).toBe(initial.id);
+    expect(await readdir(storeDir)).toHaveLength(1);
+    const replacement = await run();
+    expect((await loadReference(storeDir, key))?.recordId).toBe(replacement.id);
+    const history = join(storeDir, 'history');
+    const archive = join(history, (await readdir(history))[0]!);
+    const file = join(archive, (await readdir(archive))[0]!);
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ recordId: initial.id });
+  },
+  within(20000),
+);

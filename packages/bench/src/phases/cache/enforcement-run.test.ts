@@ -1,7 +1,7 @@
 // `--enforced` through the whole runner with the FakeEngine and fake ballast tools: the cache
 // phase alone decides whether the record of a run is INVALID. No memory is allocated or wired.
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { benchRecordSchema, type EnforcementReport } from '@memfit/contracts';
@@ -14,6 +14,12 @@ import { GIB, MIB } from './ballast-size.ts';
 import type { BallastTools } from './ballast.ts';
 import { fakeBallastTools, vmStatText } from './fakes.ts';
 import { createCachePhase } from './index.ts';
+
+// These tests run whole benches against FakeEngine and name their own limit. On a host whose
+// load is above its core count those limits are six times wider, as in the runner tests; on a
+// quiet host they are unchanged.
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
 
 const PAGE = 16_384;
 const BASELINE = 2_000 * PAGE;
@@ -99,57 +105,69 @@ async function bench(extra: Partial<BenchFlags>, tools: () => BallastTools) {
 }
 
 describe('--enforced through the runner', () => {
-  it('writes only INVALID, unenforced records when the ballast tools fail', async () => {
-    const records = await bench({ enforcedGb: 1 }, () => ballastTools(false, []));
-    const why = 'the ballast could not be wired (vmtouch -l: vmtouch is not available)';
-    // `memfit bench` exits with 4 (no valid measurement) when no record of the run is VALID.
-    for (const record of records) {
-      expect(record.validity).toMatchObject({
-        status: 'INVALID',
-        reasons: [`enforcement: 1 GB requested, not applied: ${why}`],
-      });
-      expect(record.labels).toContain('unenforced');
-      expect(record.labels).not.toContain('enforced');
-      expect(record.enforcement).toMatchObject({
-        mode: 'unenforced',
-        requestedBytes: GIB,
-        reason: why,
-      });
-    }
-  }, 30_000);
+  it(
+    'writes only INVALID, unenforced records when the ballast tools fail',
+    async () => {
+      const records = await bench({ enforcedGb: 1 }, () => ballastTools(false, []));
+      const why = 'the ballast could not be wired (vmtouch -l: vmtouch is not available)';
+      // `memfit bench` exits with 4 (no valid measurement) when no record of the run is VALID.
+      for (const record of records) {
+        expect(record.validity).toMatchObject({
+          status: 'INVALID',
+          reasons: [`enforcement: 1 GB requested, not applied: ${why}`],
+        });
+        expect(record.labels).toContain('unenforced');
+        expect(record.labels).not.toContain('enforced');
+        expect(record.enforcement).toMatchObject({
+          mode: 'unenforced',
+          requestedBytes: GIB,
+          reason: why,
+        });
+      }
+    },
+    within(30_000),
+  );
 
-  it('records the details of a verified ballast in every cold trial', async () => {
-    const log: string[] = [];
-    const records = await bench({ enforcedGb: 1, cache: 'cold', reps: 2 }, () =>
-      ballastTools(true, log),
-    );
-    const enforcement: EnforcementReport = {
-      mode: 'enforced',
-      capBytes: GIB,
-      ballastBytes: expect.any(Number) as number,
-      wiredVerified: true,
-      baselineBytes: BASELINE,
-      starter: 'vmtouch -l',
-      userWireLimitBytes: MEM,
-    };
-    for (const record of records) {
-      expect(record.validity.reasons).toEqual([]);
-      expect(record.validity.status).toBe('valid');
-      expect(record.enforcement).toEqual(enforcement);
-      const trials = record.timing?.coldTrials ?? [];
-      expect(trials.length).toBeGreaterThanOrEqual(2);
-      for (const trial of trials) expect(trial.enforcement).toEqual(enforcement);
-    }
-    expect(log.filter((l) => l === 'stop')).toHaveLength(log.filter((l) => l === 'start').length);
-  }, 30_000);
+  it(
+    'records the details of a verified ballast in every cold trial',
+    async () => {
+      const log: string[] = [];
+      const records = await bench({ enforcedGb: 1, cache: 'cold', reps: 2 }, () =>
+        ballastTools(true, log),
+      );
+      const enforcement: EnforcementReport = {
+        mode: 'enforced',
+        capBytes: GIB,
+        ballastBytes: expect.any(Number) as number,
+        wiredVerified: true,
+        baselineBytes: BASELINE,
+        starter: 'vmtouch -l',
+        userWireLimitBytes: MEM,
+      };
+      for (const record of records) {
+        expect(record.validity.reasons).toEqual([]);
+        expect(record.validity.status).toBe('valid');
+        expect(record.enforcement).toEqual(enforcement);
+        const trials = record.timing?.coldTrials ?? [];
+        expect(trials.length).toBeGreaterThanOrEqual(2);
+        for (const trial of trials) expect(trial.enforcement).toEqual(enforcement);
+      }
+      expect(log.filter((l) => l === 'stop')).toHaveLength(log.filter((l) => l === 'start').length);
+    },
+    within(30_000),
+  );
 
-  it('leaves a run without --enforced as it was', async () => {
-    const records = await bench({}, () => {
-      throw new Error('no ballast tools without --enforced');
-    });
-    for (const record of records) {
-      expect(record.validity.reasons).toEqual([]);
-      expect(record.enforcement).toEqual({ mode: 'unenforced', freeBytes: 8 * GIB });
-    }
-  }, 30_000);
+  it(
+    'leaves a run without --enforced as it was',
+    async () => {
+      const records = await bench({}, () => {
+        throw new Error('no ballast tools without --enforced');
+      });
+      for (const record of records) {
+        expect(record.validity.reasons).toEqual([]);
+        expect(record.enforcement).toEqual({ mode: 'unenforced', freeBytes: 8 * GIB });
+      }
+    },
+    within(30_000),
+  );
 });
