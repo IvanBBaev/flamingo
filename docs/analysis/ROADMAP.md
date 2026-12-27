@@ -1461,7 +1461,7 @@ lose a result: take them first.
 | P0-40 | Reasoning tokens and answer checks † | A | done | P0-38, P0-39 |
 | P0-41 | Prompt-cache reuse check and the engine's own counters † | A | done | P0-40 |
 | P0-42 | Prompts from real text and code † | A | done | P0-41 |
-| P0-43 | The missing sized workloads † | A | open | P0-42 |
+| P0-43 | The missing sized workloads † | A | done | P0-42 |
 | P0-44 | Agent-session workload | A | blocked-owner | P0-43 |
 | P0-45 | Low Power Mode, thermal source and host facts † | B | done | P0-38 |
 | P0-46 | Quiet-machine pre-flight | B | done | P0-45 |
