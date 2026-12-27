@@ -85,6 +85,7 @@ export const BENCH_USAGE = [
   ...BENCH_REPORT_USAGE,
   '  --json             Print a dry run, matrix summary, report or comparison as JSON',
   '  --wait             Wait for another running bench instead of exiting 2',
+  '  --quiet            No progress lines on stderr; warnings, errors and results stay',
   '  -h, --help         Show this help',
   '',
   'Measurement exits: 0 all valid or resumed, 1 execution error, 2 usage or refusal,',
@@ -161,6 +162,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
         'dry-run': { type: 'boolean' },
         json: { type: 'boolean' },
         wait: { type: 'boolean' },
+        quiet: { type: 'boolean' },
       },
     }));
   } catch (error) {
@@ -225,6 +227,7 @@ export function parseBenchArgs(args: readonly string[]): BenchFlags {
     parity: values['parity'] === true,
     out: text('out') ?? BENCH_DEFAULTS.out,
     ...(values['wait'] === true ? { wait: true } : {}),
+    ...(values['quiet'] === true ? { quiet: true } : {}),
   };
 }
 
@@ -407,10 +410,11 @@ export function createBenchCommand(
       const interrupt = interrupts();
       let interruptedBy: NodeJS.Signals | undefined;
       interrupt.onInterrupt((name) => (interruptedBy ??= name));
+      const tell = (message: string) => io.stderr(`memfit bench: ${message}\n`);
       try {
         const run = await runBench(
           { flags, command: ['memfit', 'bench', ...args], signal: interrupt.signal },
-          { ...c, warn: (message) => io.stderr(`memfit bench: ${message}\n`) },
+          { ...c, warn: tell, ...(flags.quiet === true ? {} : { progress: tell }) },
         );
         for (const name of run.skipped) {
           io.stderr(`memfit bench: skipped ${name}, it does not fit --ctx ${flags.ctx}\n`);

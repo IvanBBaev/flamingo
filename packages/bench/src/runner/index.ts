@@ -185,6 +185,11 @@ export type BenchCollaborators = {
   /** Warnings that do not stop the run (stale lock taken over, waiting for the lock). */
   readonly warn: (message: string) => void;
   /**
+   * One line per phase and per repetition; absent where nobody reads them (a matrix, `--quiet`).
+   * Never called between the start and the end of a measured request.
+   */
+  readonly progress?: (message: string) => void;
+  /**
    * Ends and removes orphaned ballast in `runDir` (P0-31). Called once the lock is held and
    * before the first pre-flight; throws when an orphan cannot be ended.
    */
@@ -405,9 +410,10 @@ export async function runLocked(
     requireEnforcement(flags, outcome);
   };
   const sizing = await sizingPass({
-    ...(flags.requireEnforced === true && flags.enforcedGb !== undefined
-      ? { beforeLaunch: tryEnforcement }
-      : {}),
+    beforeLaunch: async () => {
+      c.progress?.('sizing pass');
+      if (flags.requireEnforced === true && flags.enforcedGb !== undefined) await tryEnforcement();
+    },
     observe: sample,
     session,
     values: launchValues,
@@ -440,6 +446,7 @@ export async function runLocked(
       });
       continue;
     }
+    c.progress?.(`${name}: pre-flight`);
     // A no-sample run is already invalid. Avoid waiting on ambient load in that mode.
     const { host, loadAvg1, settleMs } =
       c.sampler === fakeSampler && c.wait === waitForPoll
@@ -457,11 +464,16 @@ export async function runLocked(
     const clocks = await c.clocks();
 
     const validity = await c.validity({ ...context, freeBytes, loadAvg1, settleMs });
+    if (validity.status === 'done' && validity.report.status !== 'valid')
+      c.progress?.(`${name}: pre-flight INVALID: ${validity.report.reasons.join('; ')}`);
     const cold = cacheState === 'cold';
     const count = cold ? flags.reps : 1;
     const runCycle = async (index: number) => {
       signal?.throwIfAborted();
+      const say = (message: string) =>
+        c.progress?.(`${name}${count > 1 ? ` launch ${index + 1}/${count}` : ''}: ${message}`);
       const available = index === 0 ? freeBytes : c.freeMemory();
+      say(`cache phase (${cacheState})`);
       const cache = await c.cache({ ...context, freeBytes: available, warn: c.warn });
       // The `--enforced` ballast goes after the engine, however the launch or the run ends.
       const releaseBallast = cache.status === 'done' ? cache.report.release : undefined;
@@ -472,6 +484,7 @@ export async function runLocked(
         throw error;
       }
 
+      say('engine start');
       const stopThermal = monitorThermal(c.probeThermal);
       let launchStart = c.now();
       const stopSampling = new AbortController();
@@ -525,6 +538,7 @@ export async function runLocked(
           throw died('launch', error.exit, error.argv, memory, error.stderrTail);
         });
       const engineStartMs = c.now() - launchStart;
+      say(`engine ready after ${(engineStartMs / 1000).toFixed(1)} s, measuring`);
 
       let inRun;
       const apiBase = joinUrl(engine.baseUrl, session.basePath);
@@ -535,9 +549,9 @@ export async function runLocked(
       try {
         sampled ??= observe(engine.pid);
         // After readiness and before the workload starts its clock: no timing includes it.
-        const name = await c.servedModel(apiBase, modelPath, signal);
-        const reason = await servedModelReason(name, modelPath);
-        served = { name: name ?? UNKNOWN_MODEL, ...(reason === undefined ? {} : { reason }) };
+        const reported = await c.servedModel(apiBase, modelPath, signal);
+        const reason = await servedModelReason(reported, modelPath);
+        served = { name: reported ?? UNKNOWN_MODEL, ...(reason === undefined ? {} : { reason }) };
         const requests = watchRequests(spec, c.now);
         let failed: { readonly error: unknown } | undefined;
         run = await runWorkload(requests.spec, {
@@ -573,8 +587,13 @@ export async function runLocked(
           const phase = cacheState === 'warm' && !requests.measuring() ? 'warm-up' : 'measure';
           throw died(phase, exit, engine.argv, memory, await lastOutput(engine, c.home));
         }
+        // Printed only now: a line between two repetitions could disturb the second one.
+        run.results.perRep.forEach((value, i) =>
+          c.progress?.(`${name}: repetition ${index + i + 1}/${flags.reps}: ${value} ${spec.unit}`),
+        );
         // Without --parity the comparison is not requested: no call, no reason, no parity field.
         if (flags.parity && index === count - 1) {
+          say('parity phase');
           let parityError: { readonly error: unknown } | undefined;
           parity = await c
             .parity({

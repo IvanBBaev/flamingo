@@ -134,6 +134,7 @@ describe('parseBenchArgs', () => {
         '--out',
         'o',
         '--wait',
+        '--quiet',
       ]),
     ).toEqual({
       recipe: 'r.json',
@@ -146,6 +147,7 @@ describe('parseBenchArgs', () => {
       parity: true,
       out: 'o',
       wait: true,
+      quiet: true,
     });
   });
 
@@ -205,7 +207,7 @@ describe('memfit bench', () => {
       ac1Attempt += 1;
       const out = join(dir, `out-${ac1Attempt}`);
       const io = capture();
-      const args = ['--recipe', recipe, '--model', model, '--reps', '3', '--out', out];
+      const args = ['--recipe', recipe, '--model', model, '--reps', '3', '--out', out, '--quiet'];
       expect(await command.run(args, io)).toBe(EXIT.invalid);
       expect(io.err).toBe('');
 
@@ -797,6 +799,46 @@ describe('memfit bench --model <id> (P0-62)', () => {
     expect(record.engine.argv.some((arg) => arg.endsWith('tiny-q4/tiny.gguf'))).toBe(true);
     expect(record.command).toContain('tiny-q4');
   });
+});
+
+describe('memfit bench: progress (P0-62)', () => {
+  const small = ['--reps', '2', '--ctx', '4096'];
+  const args = (out: string) => ['--recipe', recipe, '--model', model, ...small, '--out', out];
+
+  it('prints one line per phase and per repetition on stderr, in order', async () => {
+    const io = capture();
+    const out = join(dir, 'progress');
+    const code = await quietCommand().run([...args(out), '--workload', 'sustained'], io);
+    expect(code, io.err).toBe(EXIT.ok);
+    const lines = io.err.trim().split('\n');
+    const value = String.raw`\d+(\.\d+)? tok/s`;
+    const expected = [
+      'sustained: pre-flight',
+      'sustained: cache phase \\(warm\\)',
+      'sustained: engine start',
+      String.raw`sustained: engine ready after \d+\.\d s, measuring`,
+      `sustained: repetition 1/2: ${value}`,
+      `sustained: repetition 2/2: ${value}`,
+    ];
+    expect(lines).toHaveLength(expected.length);
+    expected.forEach((line, i) => expect(lines[i]).toMatch(new RegExp(`^memfit bench: ${line}$`)));
+    expect(io.out).not.toContain('repetition');
+  }, 60_000);
+
+  it('AC3: --quiet prints no progress and keeps the errors and the result', async () => {
+    const io = capture();
+    const failing = quietCommand({
+      validity: () => Promise.resolve({ status: 'not-run', reason: 'validity: not run' }),
+    });
+    const run = [...args(join(dir, 'no-progress')), '--workload', 'sustained', '--quiet'];
+    expect(await failing.run(run, io)).toBe(EXIT.invalid);
+    expect(io.err).toBe('');
+    expect(io.out).toContain('INVALID');
+    const lost = capture();
+    const missing = ['--recipe', recipe, '--model', join(dir, 'missing.gguf'), '--quiet'];
+    expect(await quietCommand().run(missing, lost)).toBe(EXIT.failure);
+    expect(lost.err).toContain('missing.gguf');
+  }, 60_000);
 });
 
 describe('memfit bench: Ctrl-C (P0-62)', () => {

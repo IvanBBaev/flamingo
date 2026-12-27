@@ -29,6 +29,8 @@ export type BenchFlags = {
   readonly workloads?: readonly WorkloadName[];
   /** `--wait`: wait for another running bench instead of failing on its `bench.lock`. */
   readonly wait?: boolean;
+  /** `--quiet`: no progress lines; warnings, errors and results are still printed. */
+  readonly quiet?: boolean;
 };
 
 /** What a phase hook returns: either it ran and produced its report, or why it did not run. */
