@@ -262,13 +262,15 @@ describe('silent engine', () => {
     return { gateway, asked, closed: () => closed };
   }
 
+  const loaded = (): boolean => (loadavg()[0] ?? 0) > availableParallelism();
+
   /**
    * Lets real socket traffic happen; `setImmediate` is not faked. The bound is real time: 5 s,
    * and 50 s on a host whose load is above its core count, where 32 MiB through two loopback
    * sockets can take longer than 5 s.
    */
   async function until(condition: () => boolean): Promise<void> {
-    const seconds = (loadavg()[0] ?? 0) > availableParallelism() ? 50 : 5;
+    const seconds = loaded() ? 50 : 5;
     const end = performance.now() + seconds * 1000;
     while (!condition()) {
       if (performance.now() > end) {
@@ -325,10 +327,12 @@ describe('silent engine', () => {
     const size = 32 * 1024 * 1024;
     let received = 0;
     let ended = false;
+    let answered = false;
     let start = (): void => {};
     const req = request(
       { host: '127.0.0.1', port: gateway.port, headers: AUTH, path: '/v1/models' },
       (res) => {
+        answered = true;
         start = () => {
           res.on('data', (data: Buffer) => {
             received += data.length;
@@ -342,8 +346,11 @@ describe('silent engine', () => {
     req.end();
     const engine = await asked;
     engine.end(Buffer.alloc(size, 'x'));
-    // Real time for the buffers on the way to fill up.
-    const filled = performance.now() + 200;
+    // The gateway keeps the connection only while its answer to the client waits for room.
+    // So the answer must be on its way before the idle time passes: first its head reaches
+    // the client, then real time for the buffers on the way to fill up.
+    await until(() => answered);
+    const filled = performance.now() + (loaded() ? 5000 : 200);
     await until(() => performance.now() > filled);
     vi.advanceTimersByTime(40 * MINUTE);
     await new Promise((resolve) => setImmediate(resolve));
