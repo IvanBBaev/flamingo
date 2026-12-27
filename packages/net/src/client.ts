@@ -9,6 +9,7 @@ import {
   NetRequestError,
 } from './errors.ts';
 import { fileLog, type NetLog } from './log.ts';
+import { isForcedOffline } from './offline.ts';
 
 /** Bodies up to this size are buffered when the request has no `receive`. */
 export const DEFAULT_MAX_BUFFERED_BYTES = 1024 * 1024;
@@ -67,7 +68,10 @@ export type NetResponse = NetResponseHead & {
 };
 
 export type NetClientOptions = {
-  /** `--offline`: every call is refused before a connection is opened. */
+  /**
+   * `--offline`: every call is refused before a connection is opened. `false` does not
+   * override `forceOffline()`.
+   */
   readonly offline: boolean;
   /** The calls this client may make; default `OUTBOUND_CALLS`. */
   readonly calls?: readonly OutboundCall[];
@@ -147,7 +151,7 @@ export function createNetClient(options: NetClientOptions): NetClient {
 
   /** Refuses or passes one hop. A refusal is logged where the URL allows a log line. */
   const admit = async (attempt: Attempt): Promise<void> => {
-    if (options.offline) {
+    if (options.offline || isForcedOffline()) {
       const call = await record(attempt, 'refused-offline', null, 0);
       throw new NetOfflineError(`offline (--offline): refused ${describe(attempt)}`, call);
     }

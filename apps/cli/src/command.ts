@@ -9,7 +9,12 @@ export const EXIT = {
   invalid: 4,
 } as const;
 
-export type ExitCode = (typeof EXIT)[keyof typeof EXIT];
+/**
+ * The status a command ends with: an integer from 0 to 255, usually one of `EXIT`. A command
+ * that passes on the status of a child process may return any of them; `runCli` rejects a
+ * value outside the range.
+ */
+export type ExitCode = number;
 
 export type CliIo = {
   readonly stdout: (text: string) => void;

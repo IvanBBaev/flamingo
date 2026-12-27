@@ -8,3 +8,4 @@ export * from './calls.ts';
 export * from './client.ts';
 export * from './errors.ts';
 export * from './log.ts';
+export * from './offline.ts';

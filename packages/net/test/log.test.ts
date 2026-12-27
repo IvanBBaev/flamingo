@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NetCall } from '@memfit/contracts';
-import { defaultLogPath, fileLog, memoryLog } from '../src/index.ts';
+import { defaultLogPath, fileLog, memoryLog, readCallLog } from '../src/index.ts';
 
 const CALL: NetCall = {
   schema: 'memfit.net-call/1',
@@ -68,6 +68,27 @@ describe('fileLog', () => {
     const blocker = join(dir, 'file');
     await fileLog(blocker).append(CALL);
     await expect(fileLog(join(blocker, 'logs', 'net.jsonl')).open()).rejects.toThrow();
+  });
+});
+
+describe('readCallLog', () => {
+  it('returns the calls in order and the numbers of the lines that are not one', async () => {
+    const path = defaultLogPath(await home());
+    const second = { ...CALL, outcome: 'refused-offline', status: null } as const;
+    await fileLog(path).append(CALL);
+    await appendFile(path, `not json\n${JSON.stringify({ ...CALL, headers: {} })}\n`);
+    await fileLog(path).append(second);
+    expect(await readCallLog(path)).toEqual({ calls: [CALL, second], invalidLines: [2, 3] });
+  });
+
+  it('treats a missing file as an empty log and does not create it', async () => {
+    const path = defaultLogPath(await home());
+    expect(await readCallLog(path)).toEqual({ calls: [], invalidLines: [] });
+    await expect(stat(path)).rejects.toThrow();
+  });
+
+  it('fails when the log cannot be read', async () => {
+    await expect(readCallLog(await home())).rejects.toThrow();
   });
 });
 

@@ -1,4 +1,4 @@
-import { appendFile, mkdir } from 'node:fs/promises';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { netCallSchema, type NetCall } from '@memfit/contracts';
@@ -30,6 +30,40 @@ export function fileLog(path: string = defaultLogPath()): NetLog {
       await write(`${JSON.stringify(netCallSchema.parse(call))}\n`);
     },
   };
+}
+
+/** What `readCallLog` found. */
+export type CallLog = {
+  /** The calls in the order they were written. */
+  readonly calls: readonly NetCall[];
+  /** 1-based numbers of the lines that are not a `NetCall`. Their text is not returned. */
+  readonly invalidLines: readonly number[];
+};
+
+/** Reads the call log at `path` and changes nothing. A missing file is an empty log. */
+export async function readCallLog(path: string = defaultLogPath()): Promise<CallLog> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { calls: [], invalidLines: [] };
+    throw error;
+  }
+  const calls: NetCall[] = [];
+  const invalidLines: number[] = [];
+  for (const [index, line] of text.split('\n').entries()) {
+    if (line === '') continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      // Not JSON; `undefined` fails the check below.
+    }
+    const call = netCallSchema.safeParse(value);
+    if (call.success) calls.push(call.data);
+    else invalidLines.push(index + 1);
+  }
+  return { calls, invalidLines };
 }
 
 /** Keeps the lines in memory; for tests and for callers that show the calls themselves. */

@@ -54,8 +54,21 @@ offline (--offline): refused GET https://huggingface.co/<repository>/resolve/<re
 A refusal is still written to the call log. `bench`, `plan` and every other command that
 needs no download work the same with and without `--offline`.
 
-The switch is in the `net` module. `memfit pull --offline` uses it: nothing is downloaded,
-and the command ends with the refusal above and exit code 2.
+There are three ways to turn it on:
+
+- `memfit --offline <command>`: before the command name, for every command.
+- `MEMFIT_OFFLINE=1` in the environment: for every memfit command that sees the variable.
+- `memfit pull --offline`: the option of the one command that downloads.
+
+All three do the same: nothing is downloaded, and `memfit pull` ends with the refusal above
+and exit code 2. `MEMFIT_OFFLINE` is read once, when memfit starts. Unset, empty and `0` leave
+memfit online, unless `--offline` is given. Any other value, such as `true`, is an error: memfit
+exits with code 2 and runs no command.
+
+The switch is in the `net` module, the only module of memfit that may open a connection to
+another machine. Once it is on, nothing in the same process can turn it off. It does not cover
+connections inside your Mac (§5), and it does not reach into other programs: the engine that
+memfit starts, or a command you run with `memfit hold`, can make its own connections.
 
 ## 4. The call log
 
@@ -71,11 +84,20 @@ number of body bytes sent and received, and the duration. The exact shape is `Ne
 A line never holds the query string of the URL, a header or a body. The query string is
 left out because a download host may put a signature in it.
 
-To see what memfit contacted:
+To see what memfit contacted, oldest call first:
 
 ```sh
-cat ~/.memfit/logs/net.jsonl
+memfit net log              # every call
+memfit net log --tail 20    # the last 20 calls
+memfit net log --json       # {"calls": [...], "invalidLines": [...]}
 ```
+
+`memfit net log` only reads the file and works offline. It shows every field of a line except
+the schema name, with the duration rounded to a millisecond; `--json` prints each line
+unchanged as an element of `calls`. A line that is not a valid `NetCall` is not shown: its line
+number is reported, in `invalidLines` too, and the command exits with code 1, so an incomplete
+list is never taken for a complete one. A log that does not exist yet is an empty list. The file is plain text, so
+`cat ~/.memfit/logs/net.jsonl` shows the same calls.
 
 ## 5. Connections on your Mac
 
