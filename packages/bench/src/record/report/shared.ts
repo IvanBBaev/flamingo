@@ -1,8 +1,9 @@
 import type { BenchRecord } from '@memfit/contracts';
 
 export const GIB = 2 ** 30;
-export const byId = (a: BenchRecord, b: BenchRecord) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-export const short = (r: BenchRecord) => r.id.slice(0, 12);
+type WithId = Pick<BenchRecord, 'id'>;
+export const byId = (a: WithId, b: WithId) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+export const short = (r: WithId) => r.id.slice(0, 12);
 
 export function groups(rows: readonly BenchRecord[], key: (r: BenchRecord) => unknown[]) {
   const map = new Map<string, BenchRecord[]>();

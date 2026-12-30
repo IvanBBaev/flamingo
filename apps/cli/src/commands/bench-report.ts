@@ -30,7 +30,10 @@ export const BENCH_REPORT_USAGE: readonly string[] = [
   '                     {"checks": [...], "peakCapGib": 8}; exits 1 when a check fails or',
   '                     has no row',
   '  --compare <a> <b>  Compare records or directories',
-  '  --comparison <mode>  strict (default), cross-build, cross-machine or cross-budget',
+  '  --comparison <mode>  strict (default), cross-build, cross-machine, cross-budget,',
+  '                     cross-engine (another recipe, the same model file) or cross-quant',
+  '                     (another file of the same model, the same engine build); a run that',
+  '                     did not fit fails its pair',
   '  --tolerance <pct>  Largest change of the result, and growth of a latency, in a comparison',
   `                     (default ${COMPARE_TOLERANCES.resultPct})`,
   `  --memory-tolerance <pct>  Largest growth of the memory peak (default ${COMPARE_TOLERANCES.memoryPct}, provisional)`,
@@ -47,6 +50,11 @@ function percent(value: string | undefined, fallback: number): number | null {
   if (value === undefined) return fallback;
   const pct = value.trim() === '' ? NaN : Number(value);
   return Number.isFinite(pct) && pct >= 0 ? pct : null;
+}
+
+/** A damaged failure document says that a run did not fit, but not which one. */
+function warnUnreadable(paths: readonly string[], io: CliIo): void {
+  for (const path of paths) io.stderr(`memfit bench: damaged failure document ${path}\n`);
 }
 
 /** `memfit bench --report`, `--compare` and the parity store: never starts an engine. */
@@ -114,9 +122,12 @@ export async function runBenchReport(
   try {
     const { values, positionals, tolerance, memoryTolerance } = request;
     if (values.report) {
-      const { records, skipped } = await readReportInputs(positionals);
+      const { records, skipped, failures, unreadableFailures } =
+        await readReportInputs(positionals);
+      warnUnreadable(unreadableFailures, io);
       const report = makeReport(records, values.k1, {
         skipped,
+        failures,
         ...(request.filter ? { filter: request.filter } : {}),
         ...(values.sort === undefined ? {} : { sort: values.sort }),
         ...(request.thresholds ? { thresholds: request.thresholds } : {}),
@@ -131,7 +142,12 @@ export async function runBenchReport(
     }
     const before = await readReportInputs([positionals[0]!]);
     const after = await readReportInputs([positionals[1]!]);
-    const skipped = before.skipped.length + after.skipped.length;
+    // A failure document is a side of a pair here, not a file that was passed over.
+    const skipped = [before, after].reduce(
+      (n, side) => n + side.skipped.filter((f) => f.kind !== 'failure').length,
+      0,
+    );
+    for (const side of [before, after]) warnUnreadable(side.unreadableFailures, io);
     if (skipped > 0)
       io.stderr(`memfit bench: skipped ${skipped} JSON files that are not bench records\n`);
     const result = compareRecords(
@@ -140,6 +156,7 @@ export async function runBenchReport(
       tolerance,
       request.comparison,
       memoryTolerance,
+      { before: before.failures, after: after.failures },
     );
     io.stdout(values.json ? JSON.stringify(result) + '\n' : compareMarkdown(result));
     return result.pass ? EXIT.ok : EXIT.failure;

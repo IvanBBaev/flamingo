@@ -500,3 +500,40 @@ it('permits only the explicitly selected comparison dimension', () => {
     );
   }
 });
+
+it('drops only the engine or only the model file in the two modes of P0-57', () => {
+  const a = record(100);
+  const model = { ...a.model, arch: 'x', experts: null };
+  const base = { ...a, model } as BenchRecord;
+  const changed = (patch: object, configuration: object = {}): BenchRecord => ({
+    ...base,
+    ...patch,
+    configuration: { ...base.configuration!, ...configuration },
+  });
+  const engine = changed(
+    { engine: { recipeId: 'other', version: '2', argv: [] } },
+    { recipeSha256: 'd'.repeat(64), executableSha256: 'd'.repeat(64), batch: 1, kvK: 'q8_0' },
+  );
+  const file = changed({ model: { ...model, sha256: 'd'.repeat(64) } });
+  expect(() => assertComparable(base, engine, 'compare', 'cross-engine')).not.toThrow();
+  expect(() => assertComparable(base, engine, 'compare', 'cross-quant')).toThrow(/recipe/);
+  expect(() => assertComparable(base, file, 'compare', 'cross-quant')).not.toThrow();
+  expect(() => assertComparable(base, file, 'compare', 'cross-engine')).toThrow(/model/);
+
+  for (const mode of ['cross-engine', 'cross-quant'] as const)
+    for (const [key, patch] of [
+      ['ctx', { ctx: 8192 }],
+      ['machine', { machineSha256: 'd'.repeat(64) }],
+      ['engine cap', { capMib: 8192 }],
+      ['enforcement', { enforcedGb: 8 }],
+      ['policy', { cache: 'cold' }],
+      ['prompt', { promptSha256: 'd'.repeat(64) }],
+    ] as const)
+      expect(() => assertComparable(base, changed({}, patch), 'compare', mode)).toThrow(
+        `the records differ in ${key}`,
+      );
+
+  // Another model is not another quantisation.
+  const other = changed({ model: { ...model, sha256: 'd'.repeat(64), arch: 'y' } });
+  expect(() => assertComparable(base, other, 'compare', 'cross-quant')).toThrow(/architecture/);
+});

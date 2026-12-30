@@ -1,8 +1,10 @@
-import type { BenchRecord } from '@memfit/contracts';
+import type { BenchFailure, BenchRecord } from '@memfit/contracts';
 import { distribution } from '../workloads/statistics.ts';
 import { comparisonKey } from '../phases/validity/index.ts';
 import { cells, COLUMNS, fields } from './report/columns.ts';
+import { didNotFitMarkdown, failureFields } from './report/did-not-fit.ts';
 import { k1Markdown, k1Prefill4k, k1Table } from './report/k1.ts';
+import { missedPeaks, missedPeaksMarkdown } from './report/missed-peak.ts';
 import { SKIPPED_KINDS, type SkippedFile, type SkippedKind } from './report/read.ts';
 import { sortRows, type ReportFilter } from './report/select.ts';
 import { byId, groups, short, table } from './report/shared.ts';
@@ -12,6 +14,7 @@ export * from './report/compare.ts';
 export * from './report/read.ts';
 export * from './report/record.ts';
 export * from './report/select.ts';
+export type { FailureRow } from './report/did-not-fit.ts';
 export { DEFAULT_CONTEXT } from './report/columns.ts';
 export {
   parseThresholds,
@@ -40,6 +43,8 @@ export type ReportOptions = {
   readonly sort?: string;
   /** The files `readReportInputs` skipped, to be counted in the report. */
   readonly skipped?: readonly SkippedFile[];
+  /** Failure documents: listed as rows that did not fit, never counted as records. */
+  readonly failures?: readonly BenchFailure[];
   /** Checks for the valid rows; the report then carries `thresholds.pass`. */
   readonly thresholds?: Thresholds;
 };
@@ -47,7 +52,7 @@ export type ReportOptions = {
 export function makeReport(
   records: readonly BenchRecord[],
   k1 = false,
-  { filter = {}, sort = 'id', skipped, thresholds }: ReportOptions = {},
+  { filter = {}, sort = 'id', skipped, failures = [], thresholds }: ReportOptions = {},
 ) {
   // The status only hides rows: the share and the reasons of INVALID rows keep their base.
   const rows = [...records]
@@ -63,6 +68,17 @@ export function makeReport(
     valid: filter.status === 'INVALID' ? [] : valid,
     invalid: filter.status === 'valid' ? [] : invalid,
   };
+  // A failure is neither valid nor INVALID, so a filter on the status leaves it out.
+  const didNotFit = [...failures]
+    .sort(byId)
+    .filter(
+      (f) =>
+        filter.status === undefined &&
+        (filter.recipe === undefined || f.engine.recipeId === filter.recipe) &&
+        (filter.workload === undefined || f.configuration.workload === filter.workload),
+    )
+    .map(failureFields);
+  const missed = missedPeaks(shown.invalid);
   return {
     runs: [...groups(shown.valid, (r) => [comparisonKey(r)]).values()].map((group) => {
       const unique = [...new Map(group.map((r) => [r.executionId ?? r.id, r])).values()];
@@ -90,6 +106,8 @@ export function makeReport(
       shown.invalid.map((r) => ({ ...fields(r), reasons: r.validity.reasons })),
       sort,
     ),
+    ...(didNotFit.length > 0 ? { didNotFit } : {}),
+    ...(missed.length > 0 ? { missedPeaks: missed } : {}),
     ...(k1 ? { k1: k1Table(valid), k1Prefill4k: k1Prefill4k(valid) } : {}),
     ...(thresholds ? { thresholds: thresholdResults(valid, thresholds) } : {}),
   };
@@ -182,6 +200,8 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
         report.invalidByReason.map((r) => [r.reason, r.rows]),
       ),
     );
+  if (report.missedPeaks) parts.push(...missedPeaksMarkdown(report.missedPeaks));
+  if (report.didNotFit) parts.push(...didNotFitMarkdown(report.didNotFit));
   if (report.k1) parts.push(...k1Markdown(report.k1, report.k1Prefill4k ?? []));
   if (report.thresholds) parts.push(thresholdsMarkdown(report.thresholds));
   return parts.join('\n\n') + '\n';

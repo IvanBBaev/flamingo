@@ -1,4 +1,4 @@
-import type { BenchRecord, MemorySeries, ValidityReport } from '@memfit/contracts';
+import type { BenchFailure, BenchRecord, MemorySeries, ValidityReport } from '@memfit/contracts';
 import type { PhaseContext, PhaseOutcome } from '../../runner/types.ts';
 
 /** Context of the validity phase: the preflight numbers the runner already collected. */
@@ -230,8 +230,31 @@ export function withReasons(report: ValidityReport, reasons: readonly string[]):
 export type AaCalibration = NonNullable<ValidityReport['aa']>;
 export type CanaryCheck = NonNullable<ValidityReport['canary']>;
 
-export const COMPARISONS = ['strict', 'cross-build', 'cross-machine', 'cross-budget'] as const;
+export const COMPARISONS = [
+  'strict',
+  'cross-build',
+  'cross-machine',
+  'cross-budget',
+  'cross-engine',
+  'cross-quant',
+] as const;
 export type Comparison = (typeof COMPARISONS)[number];
+
+/** What the recipe decides: the build, and the settings `configuration` reads from its argv. */
+const ENGINE_KEYS = [
+  'recipe',
+  'version',
+  'recipe digest',
+  'executable',
+  'scripts',
+  'batch',
+  'microbatch',
+  'kvK',
+  'kvV',
+  'offload',
+] as const;
+/** The digest of the model file; a GGUF embeds its tokenizer, so both are that digest. */
+const MODEL_FILE_KEYS = ['model', 'tokenizer'] as const;
 
 /** Vary one dimension at a time. A/A and canary always use strict matching. */
 export function comparisonKey(r: BenchRecord, mode: Comparison = 'strict') {
@@ -281,8 +304,50 @@ export function comparisonKey(r: BenchRecord, mode: Comparison = 'strict') {
     fields['engine cap'] = c?.capMib;
     fields['enforcement'] = c?.enforcedGb;
   }
+  if (mode === 'cross-engine' || mode === 'cross-quant') {
+    for (const key of mode === 'cross-engine' ? ENGINE_KEYS : MODEL_FILE_KEYS) delete fields[key];
+    // The sizing pass fits the prompts to each engine and model file, so the digest of the sent
+    // prompts differs. The nominal prompts and the token target have to be the same.
+    fields['prompt'] = c?.promptSha256;
+  }
+  if (mode === 'cross-quant') {
+    // A record does not name its model. These come from the metadata, whatever the quantisation:
+    // a difference proves another model, equality does not prove the same one.
+    const { arch, experts, estimate } = r.model;
+    fields['architecture'] = arch;
+    fields['experts'] = experts ? [experts.count, experts.usedPerToken] : null;
+    fields['KV cache size'] = estimate?.kvBytes ?? null;
+  }
   return fields;
 }
+
+/**
+ * The part of `comparisonKey` that a failure document has too, so that it can be matched with a
+ * record or another failure. `null` for a row without a structured configuration. The applied
+ * cap and the cache state are left out: an engine that ended in the sizing pass had neither.
+ * The requested ones stay, in `enforcement` and `policy`.
+ */
+export function failureKey(r: BenchRecord | BenchFailure, mode: Comparison = 'strict') {
+  const c = r.configuration;
+  if (!c) return null;
+  const fields = comparisonKey(
+    {
+      ...r,
+      workload: {
+        name: c.workload,
+        promptSha256: c.promptSha256,
+        maxTokens: c.maxTokens,
+        repetitions: c.repetitions,
+      },
+      results: {},
+    } as unknown as BenchRecord,
+    mode,
+  );
+  for (const key of ['unit', 'budget', 'cache']) delete fields[key];
+  fields['target'] = c.promptTarget ?? null;
+  return fields;
+}
+
 function legacyContext(r: BenchRecord) {
   let ctx = 32768;
   r.command.forEach((arg, i) => {

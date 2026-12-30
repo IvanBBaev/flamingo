@@ -1,16 +1,18 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PARITY_REFERENCE_SCHEMA_ID,
+  buildFailure,
   buildRecord,
   saveReference,
+  writeFailure,
   writeRecord,
   type CompareResult,
   type RecordInput,
 } from '@memfit/bench';
-import type { MemorySeries } from '@memfit/contracts';
+import { canonicalSha256, type MemorySeries } from '@memfit/contracts';
 import { EXIT } from '../command.ts';
 import { runBenchReport } from './bench-report.ts';
 import { benchCommand } from './bench.ts';
@@ -288,5 +290,90 @@ describe('memfit bench --parity-refs and --parity-forget (P0-55)', () => {
     ])
       expect((await run(...args)).code).toBe(EXIT.usage);
     expect((await run('--help')).out).toContain('--parity-forget <id>');
+  });
+});
+
+describe('memfit bench: runs that did not fit (P0-57)', () => {
+  const fields = {
+    method: 'bench/3',
+    machineSha256: 'c'.repeat(64),
+    recipeId: 'fake',
+    version: '1.0.0',
+    recipeSha256: null,
+    executableSha256: null,
+    scripts: [],
+    modelSha256: 'a'.repeat(64),
+    tokenizerSha256: 'a'.repeat(64),
+    ctx: 32768,
+    batch: 'engine-default',
+    microbatch: 'engine-default',
+    kvK: 'engine-default',
+    kvV: 'engine-default',
+    offload: 'engine-default',
+    cache: 'warm' as const,
+    capMib: null,
+    enforcedGb: 8,
+    workload: 'decode-8k' as const,
+    maxTokens: 256,
+    repetitions: 3,
+    parity: false,
+    promptSha256: 'b'.repeat(64),
+  };
+  const configuration = (change: Partial<typeof fields>) => ({
+    ...fields,
+    ...change,
+    id: canonicalSha256({ ...fields, ...change }),
+  });
+  const { host, model, cache, enforcement, command, createdAt } = ROW;
+  let fits = '';
+  let died = '';
+  beforeAll(async () => {
+    fits = join(dir, 'fits');
+    died = join(dir, 'died');
+    await writeRecord(fits, buildRecord({ ...ROW, configuration: configuration({}) }));
+    await writeFailure(
+      died,
+      buildFailure({
+        executionId: '00000000-0000-4000-8000-000000000001',
+        configuration: configuration({ recipeId: 'other' }),
+        engine: { ...ROW.engine, recipeId: 'other' },
+        memory: memory(7 * GIB),
+        phase: 'measure',
+        exit: { class: 'signal', signal: 'SIGKILL' },
+        reasons: ['engine ended'],
+        ...{ host, model, cache, enforcement, command, createdAt },
+      }),
+    );
+  });
+
+  it('AC3: lists the failure in the report with its phase, exit and last footprint', async () => {
+    const { code, out } = await run('--report', died);
+    expect(code).toBe(EXIT.ok);
+    expect(out).toContain('## Did not fit');
+    expect(out).toMatch(/\| measure \| signal: .*SIGKILL.* \| 7(\.0+)? \| engine ended \|/);
+    const json = JSON.parse((await run('--report', died, '--json')).out);
+    expect(json.didNotFit).toMatchObject([
+      { recipe: 'other', phase: 'measure', lastFootprintBytes: 7 * GIB },
+    ]);
+  });
+
+  it('AC3: exits 1 when a side of the comparison did not fit', async () => {
+    const { code, out, err } = await run('--compare', fits, died, '--comparison', 'cross-engine');
+    expect(code).toBe(EXIT.failure);
+    expect(out).toContain('did not fit (measure, signal: ');
+    // The failure document was used, so it is not reported as skipped.
+    expect(err).toBe('');
+  });
+
+  it('names a damaged failure document, and lists the modes in the help', async () => {
+    const damaged = join(dir, 'damaged.d');
+    await mkdir(damaged);
+    await writeFile(join(damaged, 'f.json'), '{"schema":"memfit.bench-failure/0"}');
+    expect((await run('--report', damaged)).err).toContain(
+      `damaged failure document ${join(damaged, 'f.json')}`,
+    );
+    const help = (await run('--help')).out;
+    expect(help).toContain('cross-engine');
+    expect(help).toContain('cross-quant');
   });
 });

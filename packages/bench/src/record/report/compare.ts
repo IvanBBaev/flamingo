@@ -1,6 +1,12 @@
-import type { BenchRecord } from '@memfit/contracts';
-import { assertComparable, comparisonKey, type Comparison } from '../../phases/validity/index.ts';
+import type { BenchFailure, BenchRecord } from '@memfit/contracts';
+import {
+  assertComparable,
+  comparisonKey,
+  failureKey,
+  type Comparison,
+} from '../../phases/validity/index.ts';
 import { distribution } from '../../workloads/statistics.ts';
+import { exitText, failureFields, type FailureRow } from './did-not-fit.ts';
 import { byId, GIB, groups, short, table } from './shared.ts';
 
 /**
@@ -37,15 +43,33 @@ export type ComparedQuantity = {
   readonly status: QuantityStatus;
 };
 
-/** Why a pair failed. `unpaired`: a row or a repetition has no counterpart. */
+/**
+ * Why a pair failed. `unpaired`: a row or a repetition has no measured counterpart; when that is
+ * because a side did not fit, `didNotFit` of the pair names it.
+ */
 export type CompareFailure = 'unpaired' | 'speed' | 'memory' | 'ttft' | 'inter-token';
+
+/** What a side of a pair ran, for the modes in which that is the difference. */
+export type ComparedSide = {
+  readonly recipe: string;
+  readonly version: string;
+  readonly model: string;
+  readonly quant: string;
+};
 
 export type ComparedPair = {
   readonly pairedDelta: ReturnType<typeof distribution> | null;
   readonly unit: BenchRecord['results']['unit'] | undefined;
   readonly workload: BenchRecord['workload']['name'] | undefined;
+  /** The short id of the record or of the failure document. */
   readonly before: string | null;
   readonly after: string | null;
+  /** The sides that are failure documents; absent when both are records. */
+  readonly didNotFit?: { readonly before: FailureRow | null; readonly after: FailureRow | null };
+  /** Only in `cross-engine` and `cross-quant`. */
+  readonly sides?: { readonly before: ComparedSide | null; readonly after: ComparedSide | null };
+  /** Only in `cross-quant`: the architecture is unknown, so the files may be of two models. */
+  readonly modelUnverified?: true;
   /** Change of the median result (`unit`), not of a latency. */
   readonly deltaPct: number | null;
   readonly peakCp6Bytes: ComparedQuantity;
@@ -63,6 +87,16 @@ export type CompareResult = {
   readonly pairs: readonly ComparedPair[];
   readonly pass: boolean;
 };
+
+const sideOf = (e: Entry | undefined): ComparedSide | null =>
+  e
+    ? {
+        recipe: e.engine.recipeId,
+        version: e.engine.version,
+        model: e.model.file,
+        quant: e.model.quant,
+      }
+    : null;
 
 function changePct(before: number, after: number): number | null {
   if (before === 0) return after === 0 ? 0 : null;
@@ -96,11 +130,73 @@ function comparePeak(
     : { ...peak, deltaPct: null, status: 'not-comparable' };
 }
 
+type Entry = BenchRecord | BenchFailure;
+type Slot = { x?: Entry; y?: Entry };
+/** The failure documents of the two sides of a comparison. */
+export type CompareFailures = {
+  readonly before?: readonly BenchFailure[];
+  readonly after?: readonly BenchFailure[];
+};
+
+const isRecord = (e: Entry | undefined): e is BenchRecord => e !== undefined && 'results' in e;
+const oldestFirst = (a: Entry, b: Entry) =>
+  Date.parse(a.createdAt) - Date.parse(b.createdAt) || byId(a, b);
+
+/** Puts each failure next to a row of the other side that still has no counterpart. */
+function placeFailures(
+  slots: Slot[],
+  side: 'x' | 'y',
+  failures: readonly BenchFailure[],
+  mode: Comparison,
+) {
+  const other = side === 'x' ? 'y' : 'x';
+  const key = (e: Entry) => JSON.stringify(failureKey(e, mode));
+  for (const failure of [...failures].sort(oldestFirst)) {
+    const open = slots.find((slot) => {
+      const counterpart = slot[other];
+      return !slot[side] && counterpart !== undefined && key(counterpart) === key(failure);
+    });
+    if (open) open[side] = failure;
+    else slots.push({ [side]: failure });
+  }
+}
+
+/**
+ * A mode that ignores the engine or the model file cannot pair a side that holds two of them:
+ * which one meets which would depend on their dates.
+ */
+function assertOneSubject(rows: readonly Entry[], mode: Comparison, side: string) {
+  if (mode !== 'cross-engine' && mode !== 'cross-quant') return;
+  const subjects = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const key = JSON.stringify(failureKey(r, mode));
+    const c = r.configuration;
+    const subject =
+      mode === 'cross-engine'
+        ? JSON.stringify([
+            r.engine.recipeId,
+            r.engine.version,
+            c?.recipeSha256,
+            c?.executableSha256,
+          ])
+        : r.model.sha256;
+    const seen = subjects.get(key) ?? new Set();
+    subjects.set(key, seen.add(subject));
+    if (seen.size > 1)
+      throw new Error(
+        `${mode}: the ${side} side holds more than one ` +
+          (mode === 'cross-engine' ? 'engine build' : 'model file') +
+          ' for one configuration; compare one at a time',
+      );
+  }
+}
+
 /**
  * Pairs the valid rows of two sets by their comparison key, oldest first, and judges each
  * pair. The result may move by `tolerance` percent either way; the CP6 peak may grow by
  * `memoryTolerance` percent, and the p50 time to first token and (decode only) the median
  * time between tokens by `tolerance`. A drop in memory or latency never fails.
+ * A failure document takes the place of the row it has no numbers for, and fails its pair.
  */
 export function compareRecords(
   left: readonly BenchRecord[],
@@ -108,19 +204,24 @@ export function compareRecords(
   tolerance: number = COMPARE_TOLERANCES.resultPct,
   mode: Comparison = 'strict',
   memoryTolerance: number = COMPARE_TOLERANCES.memoryPct,
+  failures: CompareFailures = {},
 ): CompareResult {
   for (const pct of [tolerance, memoryTolerance])
     if (!Number.isFinite(pct) || pct < 0) throw new Error('invalid tolerance');
   const valid = (rows: readonly BenchRecord[]) =>
-    groups(
-      rows
-        .filter((r) => r.validity.status === 'valid')
-        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || byId(a, b)),
-      (r) => [comparisonKey(r, mode)],
-    );
-  const comparePair = (x: BenchRecord | undefined, y: BenchRecord | undefined): ComparedPair => {
+    groups(rows.filter((r) => r.validity.status === 'valid').sort(oldestFirst), (r) => [
+      comparisonKey(r, mode),
+    ]);
+  const comparePair = ({ x: left, y: right }: Slot): ComparedPair => {
+    const x = isRecord(left) ? left : undefined;
+    const y = isRecord(right) ? right : undefined;
     if (x && y) assertComparable(x, y, 'compare', mode);
-    const workload = (x ?? y)?.workload.name;
+    const workload = (x ?? y)?.workload.name ?? (left ?? right)?.configuration?.workload;
+    const dead = {
+      before: left && !isRecord(left) ? failureFields(left) : null,
+      after: right && !isRecord(right) ? failureFields(right) : null,
+    };
+    const didNotFit = dead.before !== null || dead.after !== null;
     const deltaPct = x && y ? changePct(x.results.median, y.results.median) : null;
     const pairedDelta =
       x && y && x.results.perRep.length === y.results.perRep.length
@@ -149,8 +250,15 @@ export function compareRecords(
       pairedDelta,
       unit: (x ?? y)?.results.unit,
       workload,
-      before: x ? short(x) : null,
-      after: y ? short(y) : null,
+      before: left ? short(left) : null,
+      after: right ? short(right) : null,
+      ...(didNotFit ? { didNotFit: dead } : {}),
+      ...(mode === 'cross-engine' || mode === 'cross-quant'
+        ? { sides: { before: sideOf(left), after: sideOf(right) } }
+        : {}),
+      ...(mode === 'cross-quant' && (left ?? right)?.model.arch === 'unknown'
+        ? { modelUnverified: true as const }
+        : {}),
       deltaPct,
       peakCp6Bytes,
       ttftP50Ms,
@@ -159,15 +267,24 @@ export function compareRecords(
       pass: failed.length === 0,
     };
   };
+  const { before: failedLeft = [], after: failedRight = [] } = failures;
   const a = valid(left),
     b = valid(right);
-  const pairs: ComparedPair[] = [];
+  assertOneSubject([...[...a.values()].flat(), ...failedLeft], mode, 'first');
+  assertOneSubject([...[...b.values()].flat(), ...failedRight], mode, 'second');
+  const slots: Slot[] = [];
   for (const k of [...new Set([...a.keys(), ...b.keys()])].sort()) {
     const before = a.get(k) ?? [],
       after = b.get(k) ?? [];
     for (let i = 0; i < Math.max(before.length, after.length); i++)
-      pairs.push(comparePair(before[i], after[i]));
+      slots.push({
+        ...(before[i] ? { x: before[i] } : {}),
+        ...(after[i] ? { y: after[i] } : {}),
+      });
   }
+  placeFailures(slots, 'x', failedLeft, mode);
+  placeFailures(slots, 'y', failedRight, mode);
+  const pairs = slots.map(comparePair);
   const failureRate = (rows: readonly BenchRecord[]) =>
     rows.length ? rows.filter((r) => r.validity.status !== 'valid').length / rows.length : null;
   return {
@@ -188,6 +305,14 @@ const FAILURE_NAMES: Record<CompareFailure, string> = {
   'inter-token': 'time between tokens',
 };
 
+/** A side that did not fit is no missing counterpart: the run is there, its numbers are not. */
+function failedOn(p: ComparedPair): string {
+  const names = p.failed
+    .filter((f) => f !== 'unpaired' || !p.didNotFit || p.before === null || p.after === null)
+    .map((f) => FAILURE_NAMES[f]);
+  return [...(p.didNotFit ? ['did not fit'] : []), ...names].join(', ');
+}
+
 /** `before → after (change)`; `?` for what a row does not hold. */
 function quantityCell(q: ComparedQuantity, scale = 1): string {
   if (q.status === 'not-applicable') return 'n/a';
@@ -196,6 +321,20 @@ function quantityCell(q: ComparedQuantity, scale = 1): string {
   const change =
     q.deltaPct === null ? '?' : (q.deltaPct > 0 ? '+' : '') + q.deltaPct.toFixed(2) + '%';
   return `${value(q.before)} → ${value(q.after)} (${change})`;
+}
+
+/** One side of a pair: its id, what it ran where that differs, and how it ended. */
+function sideCell(p: ComparedPair, side: 'before' | 'after', mode: Comparison): string {
+  const id = p[side];
+  if (id === null) return 'missing';
+  const ran = p.sides?.[side];
+  const name = ran
+    ? mode === 'cross-engine'
+      ? `${ran.recipe} ${ran.version} `
+      : `${ran.model} (${ran.quant}) `
+    : '';
+  const dead = p.didNotFit?.[side];
+  return name + id + (dead ? `: did not fit (${dead.phase}, ${exitText(dead.exit)})` : '');
 }
 
 export function compareMarkdown(result: CompareResult): string {
@@ -230,8 +369,8 @@ export function compareMarkdown(result: CompareResult): string {
         'Failed on',
       ],
       result.pairs.map((p) => [
-        p.before ?? 'missing',
-        p.after ?? 'missing',
+        sideCell(p, 'before', result.mode),
+        sideCell(p, 'after', result.mode),
         p.workload ?? '?',
         p.deltaPct?.toFixed(2) ?? 'unknown',
         p.pairedDelta ? String(p.pairedDelta.median) + ' ' + p.unit : '?',
@@ -242,7 +381,7 @@ export function compareMarkdown(result: CompareResult): string {
         quantityCell(p.ttftP50Ms),
         quantityCell(p.interTokenMedianMs),
         p.pass ? 'PASS' : 'FAIL',
-        p.failed.map((f) => FAILURE_NAMES[f]).join(', '),
+        failedOn(p),
       ]),
     ),
   ];
@@ -250,6 +389,10 @@ export function compareMarkdown(result: CompareResult): string {
   if (mixed)
     parts.push(
       `Memory was not compared in ${mixed} pair(s): the peaks were measured with different tools.`,
+    );
+  if (result.pairs.some((p) => p.modelUnverified))
+    parts.push(
+      'The architecture of a model file is unknown: the records cannot show that the files are of one model.',
     );
   return parts.join('\n\n') + '\n';
 }

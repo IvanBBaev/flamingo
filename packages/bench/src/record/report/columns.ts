@@ -66,8 +66,8 @@ export function fields(r: BenchRecord) {
 }
 export type Row = ReturnType<typeof fields>;
 
-const NOT_RECORDED = 'not recorded';
-const gib = (bytes: number | null) => (bytes === null ? null : (bytes / GIB).toFixed(3));
+export const NOT_RECORDED = 'not recorded';
+export const gib = (bytes: number | null) => (bytes === null ? null : (bytes / GIB).toFixed(3));
 
 function enforcement(e: EnforcementReport): string {
   if (e.mode === 'enforced') return e.wiredVerified ? 'verified' : 'NOT verified';
