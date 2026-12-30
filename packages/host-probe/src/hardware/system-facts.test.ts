@@ -1,3 +1,4 @@
+import { availableParallelism, loadavg } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import {
   createThermalProbe,
@@ -7,6 +8,9 @@ import {
   type RunResult,
 } from './index.ts';
 import { parseSystemFacts } from './parse.ts';
+
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
 
 const ok = (stdout: string): RunResult => ({ status: 'ok', stdout, detail: '' });
 const failed: RunResult = { status: 'failed', stdout: '', detail: 'timed out' };
@@ -153,5 +157,5 @@ it.skipIf(process.env.MEMFIT_REAL_TOOLS !== '1')(
     expect(report.notes?.join('\n')).not.toMatch(/Low Power|thermal|Metal/);
     expect(await createThermalProbe()()).toBe(report.thermal);
   },
-  30_000,
+  within(30_000),
 );

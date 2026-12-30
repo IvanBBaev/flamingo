@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { benchRecordSchema, canonicalSha256, verifySeal, type HostReport } from '@memfit/contracts';
@@ -32,6 +32,9 @@ import {
   WORKLOADS,
   type WorkloadName,
 } from './index.ts';
+
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
 
 /** The workloads that only run when they are named (P0-43), with context, target and metric. */
 const BY_NAME = [
@@ -221,7 +224,7 @@ describe('a workload that runs by name', () => {
       expect(record.workload.prompt?.tokensMin).toBeGreaterThanOrEqual(band.min);
       expect(record.workload.prompt?.tokensMax).toBeLessThanOrEqual(band.max);
     },
-    30_000,
+    within(30_000),
   );
 
   it.each(BY_NAME)(
@@ -237,7 +240,7 @@ describe('a workload that runs by name', () => {
       expect(run.skipped).toEqual([name]);
       expect(run.records.map((record) => record.workload.name)).toEqual(['sustained']);
     },
-    30_000,
+    within(30_000),
   );
 
   it.each(NAMES)('%s has no prompts that share more than the start of their label', (name) => {

@@ -1,5 +1,5 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { RunCommand } from '@memfit/footprint';
@@ -8,6 +8,9 @@ import { mustForward, startCommand } from './command.ts';
 import { MIB } from '../phases/cache/ballast-size.ts';
 import { sampleHoldMemory, worsePressure } from './report.ts';
 import { interruptSignal } from './index.ts';
+
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
 
 const node = (script: string, ...args: string[]) => [process.execPath, '-e', script, ...args];
 
@@ -93,7 +96,7 @@ it('keeps awake with a helper that it stops, and only on macOS', async () => {
   const warnings: string[] = [];
   // A missing helper is a warning; the hold goes on. No test starts the real caffeinate.
   const stop = keepAwake((m) => void warnings.push(m), join(dir, 'caffeinate'), 'darwin');
-  await vi.waitFor(() => expect(warnings).toHaveLength(1), { timeout: 20_000 });
+  await vi.waitFor(() => expect(warnings).toHaveLength(1), { timeout: within(20_000) });
   expect(warnings[0]).toMatch(/^caffeinate: .*ENOENT/);
   stop();
   keepAwake((m) => void warnings.push(m), join(dir, 'caffeinate'), 'linux')();
