@@ -12,7 +12,7 @@ import {
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   BallastSweepError,
   LeftoverEngineError,
@@ -22,6 +22,7 @@ import {
   runSummarySchema,
   type BallastTools,
   type BenchCollaborators,
+  type RecheckResult,
 } from '@memfit/bench';
 import { benchFailureSchema, benchRecordSchema, type HostReport } from '@memfit/contracts';
 import { FAKE_ENGINE_BIN, FAKE_ENGINE_RECIPE } from '@memfit/engine-fake';
@@ -32,6 +33,7 @@ import {
   benchCommand,
   createBenchCommand,
   parseBenchArgs,
+  recheckExit,
   resolveModel,
 } from './bench.ts';
 
@@ -768,6 +770,154 @@ describe('memfit bench --matrix (P0-59)', () => {
     },
     within(60_000),
   );
+});
+
+describe('memfit bench --recheck (P0-63)', () => {
+  let home: string;
+  let engine: string;
+  /** Installs FakeEngine at `version`; its recipe is the one the rows name. */
+  async function install(version: string) {
+    const fixture = JSON.parse(await readFile(recipe, 'utf8')) as {
+      versionProbe: { argv: string[] };
+    };
+    fixture.versionProbe.argv.push('--engine-version', version);
+    await writeFile(engine, JSON.stringify(fixture));
+  }
+  const bench = (peak = 1) => {
+    // A clock that ticks once per call: equal builds give equal rows on any host.
+    let tick = 0;
+    return quietCommand({
+      home,
+      lockPath: join(home, 'bench.lock'),
+      now: () => ++tick,
+      keepAwake: () => () => {},
+      sampler: async (pid, options) => ({
+        ...(await fakeSampler(pid, options)),
+        samples: [
+          {
+            tMs: 0,
+            footprintBytes: peak,
+            modelResidentBytes: null,
+            swapUsedBytes: 0,
+            compressedBytes: 0,
+            pressure: 'normal',
+          },
+        ],
+        peakCp6Bytes: peak,
+      }),
+    });
+  };
+  const recheck = async (args: string[], peak?: number) => {
+    const io = capture();
+    const code = await bench(peak).run(['--recheck', join(home, 'rows'), ...args], io);
+    return { code, out: io.out, err: io.err };
+  };
+  /** One row at 1.0.0 of a model that is then in the store, or only at `file`. */
+  async function measure(file: string) {
+    const args = ['--recipe', engine, '--model', file, '--ctx', '2048', '--reps', '1', '--quiet'];
+    const io = capture();
+    const more = ['--workload', 'sustained', '--out', join(home, 'rows')];
+    expect(await bench().run([...args, ...more], io), io.err).toBe(EXIT.ok);
+  }
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'memfit-cli-recheck-'));
+    engine = join(home, 'fake-engine.json');
+    await mkdir(join(home, '.memfit', 'models', 'tiny-q4'), { recursive: true });
+    await writeFile(join(home, '.memfit', 'models', 'tiny-q4', 'tiny.gguf'), 'the stored model\n');
+    await install('1.0.0');
+  });
+  afterEach(() => rm(home, { recursive: true, force: true }));
+
+  it(
+    'AC1, AC2: measures again only after an update, and exits 1 for a larger build',
+    async () => {
+      await measure('tiny-q4');
+      const current = await recheck([]);
+      expect(current.code, current.err).toBe(EXIT.ok);
+      expect(current.out).toMatch(/^current: fake-engine tiny\.gguf .* 1\.0\.0 /);
+      expect(await readdir(join(home, 'rows'))).toHaveLength(1);
+
+      await install('2.0.0');
+      const dry = await recheck(['--dry-run']);
+      expect(dry.code, dry.err).toBe(EXIT.ok);
+      expect(dry.out).toMatch(/^would run: .* 1\.0\.0 → 2\.0\.0 .*\nConfigurations: 1 to run\n$/);
+      const other = ['--out', join(home, 'larger')];
+      const larger = await recheck([...other, '--json'], 2);
+      expect(larger.code, larger.err).toBe(EXIT.failure);
+      expect(JSON.parse(larger.out)).toMatchObject({
+        rows: [
+          {
+            status: 'regression',
+            workload: 'sustained',
+            was: { version: '1.0.0' },
+            now: { version: '2.0.0' },
+            reasons: ['peak memory +100.0%'],
+          },
+        ],
+      });
+      const same = await recheck([]);
+      expect(same.code, same.err).toBe(EXIT.ok);
+      expect(same.out).toMatch(/^no regression: .* 1\.0\.0 → 2\.0\.0 /);
+      expect((await recheck([])).out).toContain('Configurations: 1 current');
+    },
+    within(90_000),
+  );
+
+  it(
+    'AC3: reports a model that is not in the store, runs the others, and takes it from --model',
+    async () => {
+      const file = join(home, 'elsewhere.gguf');
+      await writeFile(file, 'a model beside the store\n');
+      await measure(file);
+      await install('2.0.0');
+      const none = await recheck([]);
+      expect(none.code, none.err).toBe(EXIT.invalid);
+      expect(none.out).toMatch(/^SKIPPED: .*elsewhere\.gguf .*not in the store.*--model/);
+      const given = await recheck(['--dry-run', '--model', file]);
+      expect(given.code, given.err).toBe(EXIT.ok);
+      expect(given.out).toContain('Configurations: 1 to run');
+
+      await install('1.0.0');
+      await measure('tiny-q4');
+      await install('2.0.0');
+      const mixed = await recheck([]);
+      expect(mixed.code, mixed.err).toBe(EXIT.ok);
+      expect(mixed.out).toContain('Configurations: 1 without a regression, 1 skipped');
+    },
+    within(90_000),
+  );
+
+  it.each([
+    [['--recheck', 'missing-dir'], '--recheck is not a directory: missing-dir'],
+    [['--recheck'], 'argument missing'],
+    [['--recheck', tmpdir(), '--ctx', '4096'], "Unknown option '--ctx'"],
+    [['--recheck', tmpdir(), '--engine-dir', 'missing-dir'], '--engine-dir is not a directory'],
+    [['--recheck', tmpdir(), '--model', 'unknown'], "in the store is called 'unknown'"],
+    [['--recheck', tmpdir(), '--model', './missing.gguf'], '--model does not exist'],
+  ])('exits 2 for %j', async (args, message) => {
+    const io = capture();
+    expect(await bench().run(args, io)).toBe(EXIT.usage);
+    expect(io.err).toContain(message);
+    expect(io.out).toBe('');
+  });
+
+  it('chooses the exit code from the worst row that has an answer', () => {
+    const exit = (...rows: Partial<RecheckResult>[]) => recheckExit(rows as RecheckResult[]);
+    const dead = { status: 'not-measured', failed: true } as const;
+    expect(exit()).toBe(EXIT.invalid);
+    expect(exit({ status: 'current' })).toBe(EXIT.ok);
+    expect(exit({ status: 'ok' }, { status: 'not-measured' }, { status: 'skipped' })).toBe(EXIT.ok);
+    expect(exit({ status: 'ok' }, { status: 'regression' })).toBe(EXIT.failure);
+    expect(exit({ status: 'ok' }, dead)).toBe(EXIT.failure);
+    expect(exit({ status: 'current' }, dead)).toBe(EXIT.invalid);
+    expect(exit({ status: 'skipped' })).toBe(EXIT.invalid);
+  });
+
+  it('is in the help', async () => {
+    const io = capture();
+    await bench().run(['--help'], io);
+    expect(io.out).toContain('\n  --recheck <dir>');
+  });
 });
 
 describe('memfit bench --model <id> (P0-62)', () => {

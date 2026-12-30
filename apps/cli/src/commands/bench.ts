@@ -21,6 +21,10 @@ import {
   selectCells,
   previewMatrix,
   dryRun,
+  planRecheck,
+  previewRecheck,
+  runRecheck,
+  formatRecheck,
   formatBusiest,
   formatDryRun,
   formatThresholds,
@@ -33,6 +37,8 @@ import {
   type BenchCollaborators,
   type BenchFlags,
   type CacheStateName,
+  type RecheckOptions,
+  type RecheckResult,
 } from '@memfit/bench';
 import { catalogueEntrySchema } from '@memfit/contracts';
 import { listModels } from '@memfit/models';
@@ -67,6 +73,20 @@ export function refusalExit(error: unknown): ExitCode {
     : EXIT.failure;
 }
 
+/**
+ * The exit code of `--recheck`: 1 for a regression, 4 when a row needed a new measurement and none
+ * is valid, 1 when a cell or its engine failed next to valid ones, and 0 otherwise. A row that was
+ * skipped or came out INVALID is reported and does not change the answer of the others.
+ */
+export function recheckExit(results: readonly RecheckResult[]): ExitCode {
+  const has = (...statuses: RecheckResult['status'][]) =>
+    results.some((r) => statuses.includes(r.status));
+  if (has('regression')) return EXIT.failure;
+  if (!has('ok', 'planned'))
+    return results.length > 0 && !has('skipped', 'not-measured') ? EXIT.ok : EXIT.invalid;
+  return results.some((r) => r.failed) ? EXIT.failure : EXIT.ok;
+}
+
 export const BENCH_USAGE = [
   'Usage: memfit bench --recipe <file> --model <file|id> [options]',
   '',
@@ -87,6 +107,8 @@ export const BENCH_USAGE = [
   '  --from <n>         Run the matrix cells from this one on',
   '  --redo-invalid     Retry invalid matrix cells once at the end',
   '  --retry-crashed    Run the matrix cells in which the bench or the Mac stopped, not skip them',
+  '  --recheck <dir>    Measure the rows of <dir> again that another engine build measured, and',
+  '                     compare old and new, memory included; new rows go to <dir> or --out',
   '  --parity           Run the parity phase',
   `  --out <dir>        Directory for the records (default ${BENCH_DEFAULTS.out})`,
   '  --dry-run          Preview checks and workload estimates without launching an engine',
@@ -101,6 +123,15 @@ export const BENCH_USAGE = [
   'Measurement exits: 0 all valid or resumed, 1 execution error, 2 usage or refusal,',
   '                   3 mixed valid and invalid, 4 no valid measurements, 130 Ctrl-C.',
   'Invalid records are retained. Failed dry-run preflight exits 2.',
+  '',
+  'Recheck: takes the newest valid row of each configuration in <dir>. A row whose engine version',
+  '  and executable are the installed ones is current and does not run. With --recheck, --model',
+  '  (repeatable) adds model files or ids to the store, where models are found by digest; --recipe',
+  '  (repeatable) and --engine-dir replace the files that the rows name; --out, --dry-run, --json,',
+  '  --wait and --retry-crashed work as above, and nothing else is accepted. A row that cannot be',
+  '  measured again is reported and the others still run.',
+  '  Exits: 0 no regression, 1 a regression or a failed cell, 2 usage or refusal,',
+  '         4 no valid new measurement, 130 Ctrl-C.',
   '',
   'Matrix file example:',
   '  {"out":"results/local","aa":true,"cells":[{"recipe":"recipes/llama-cpp-brew.json","model":"model.gguf"}]}',
@@ -307,6 +338,116 @@ export async function resolveModel(model: string, modelsDir: string): Promise<st
   return realpath(found.path);
 }
 
+/**
+ * Finds the model of a row by its digest: first in `given` (files or ids), then in the store. Only
+ * files of the right size are hashed, each once.
+ */
+async function modelFinder(
+  given: readonly string[],
+  modelsDir: string,
+  describeModel: BenchCollaborators['describeModel'],
+): Promise<RecheckOptions['findModel']> {
+  const files: { path: string; bytes?: number }[] = [];
+  for (const model of given) {
+    const path = await resolveModel(model, modelsDir);
+    const found = await stat(path).catch(() => null);
+    if (!found) throw new BenchUsageError(`--model does not exist: ${path}`);
+    // The size of a directory is known only after its files were read.
+    files.push({ path, ...(found.isFile() ? { bytes: found.size } : {}) });
+  }
+  for (const stored of await listModels(modelsDir))
+    if (!stored.broken) files.push({ path: await realpath(stored.path), bytes: stored.bytes });
+  const digests = new Map<string, string>();
+  return async (wanted) => {
+    for (const { path, bytes } of files) {
+      if (bytes !== undefined && bytes !== wanted.sizeBytes) continue;
+      const digest = digests.get(path) ?? (await describeModel(path)).sha256;
+      digests.set(path, digest);
+      if (digest === wanted.sha256) return path;
+    }
+    return null;
+  };
+}
+
+/** `memfit bench --recheck <dir>`: do the rows of `<dir>` hold with the installed engines? */
+async function runBenchRecheck(
+  args: readonly string[],
+  io: CliIo,
+  collaborators: () => BenchCollaborators,
+  interrupts: typeof interruptSignal,
+): Promise<ExitCode> {
+  const tell = (message: string) => io.stderr(`memfit bench: ${message}\n`);
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: [...args],
+      allowPositionals: false,
+      strict: true,
+      options: {
+        recheck: { type: 'string' },
+        model: { type: 'string', multiple: true },
+        recipe: { type: 'string', multiple: true },
+        'engine-dir': { type: 'string' },
+        out: { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        json: { type: 'boolean' },
+        wait: { type: 'boolean' },
+        'retry-crashed': { type: 'boolean' },
+      },
+    }));
+  } catch (error) {
+    tell((error as Error).message);
+    return EXIT.usage;
+  }
+  const dir = values.recheck;
+  const print = (results: readonly RecheckResult[]) =>
+    io.stdout(
+      values.json ? JSON.stringify({ rows: results }, null, 2) + '\n' : formatRecheck(results),
+    );
+  let interruptedBy: NodeJS.Signals | undefined;
+  let interrupt: ReturnType<typeof interruptSignal> | undefined;
+  try {
+    const found = dir ? await stat(dir).catch(() => null) : null;
+    if (!dir || !found?.isDirectory())
+      throw new BenchUsageError(`--recheck is not a directory: ${dir}`);
+    if (values.out === '') throw new BenchUsageError('--out requires a directory');
+    await requireEngineDir(values['engine-dir']);
+    const c = { ...collaborators(), warn: tell };
+    const modelsDir = join(c.home, '.memfit', 'models');
+    const plan = await planRecheck(
+      {
+        dir,
+        ...(values.out === undefined ? {} : { out: values.out }),
+        ...(values['engine-dir'] === undefined ? {} : { engineDir: values['engine-dir'] }),
+        recipes: values.recipe ?? [],
+        findModel: await modelFinder(values.model ?? [], modelsDir, c.describeModel),
+      },
+      c,
+    );
+    if (values['dry-run']) {
+      const preview = previewRecheck(plan);
+      print(preview);
+      return recheckExit(preview);
+    }
+    // Only from here on is there an engine to end in order; planning stops at once.
+    interrupt = interrupts();
+    interrupt.onInterrupt((name) => (interruptedBy ??= name));
+    const results = await runRecheck(plan, c, {
+      signal: interrupt.signal,
+      wait: values.wait ?? false,
+      retryCrashed: values['retry-crashed'] ?? false,
+    });
+    print(results);
+    return interruptedBy === undefined ? recheckExit(results) : interrupted(io, interruptedBy);
+  } catch (error) {
+    if (interruptedBy !== undefined) return interrupted(io, interruptedBy);
+    tell((error as Error).message);
+    return refusalExit(error);
+  } finally {
+    interrupt?.dispose();
+  }
+}
+
 /** Says why the run stopped; the status is the one of a program that a signal ended (SIGINT 130). */
 function interrupted(io: CliIo, name: NodeJS.Signals): ExitCode {
   io.stderr(`memfit bench: interrupted by ${name}\n`);
@@ -411,6 +552,8 @@ export function createBenchCommand(
           return refusalExit(error);
         }
       }
+      if (args.some((arg) => arg === '--recheck' || arg.startsWith('--recheck=')))
+        return runBenchRecheck(args, io, collaborators, interrupts);
       let flags: BenchFlags;
       try {
         flags = parseBenchArgs(args);

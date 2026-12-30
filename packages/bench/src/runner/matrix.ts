@@ -53,6 +53,7 @@ export {
   type MatrixOrder,
   type MatrixStep,
 } from './order.ts';
+export * from './recheck.ts';
 
 const path = z.string().trim().min(1);
 const cellSchema = z
@@ -234,6 +235,8 @@ type Options = CellSelection & {
   redoInvalid?: boolean;
   /** Runs the cells an earlier run stopped in, instead of skipping them. */
   retryCrashed?: boolean;
+  /** Measures every selected cell, also one with stored valid rows or a known engine death. */
+  fresh?: boolean;
   signal?: AbortSignal;
   keepAwake?: KeepAwake;
   /** The timer behind `maxCellMinutes`. */
@@ -381,6 +384,7 @@ async function executeMatrix(
     const expected = new Map<keyof typeof WORKLOADS, string>();
     if (
       !buffer &&
+      !options.fresh &&
       (history.length || deaths.length) &&
       session.build?.executableSha256 &&
       session.version
