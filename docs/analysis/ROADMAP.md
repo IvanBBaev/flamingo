@@ -1474,7 +1474,7 @@ lose a result: take them first.
 | P0-53 | Recipes for mlx-lm, Ollama and LM Studio | E | blocked-owner | P0-52 |
 | P0-54 | Compare memory and latency, not only speed † | F | done | P0-38 |
 | P0-55 | Report content | F | done | P0-54 |
-| P0-56 | Thresholds from a file, and the 4K prefill line | F | open | P0-55, P0-43 |
+| P0-56 | Thresholds from a file, and the 4K prefill line | F | done | P0-55, P0-43 |
 | P0-57 | Compare across engines and quantisations; rows that did not fit | F | open | P0-56, P0-47, P0-58 |
 | P0-58 | A record when the engine dies under the cap † | G | done | P0-38, P0-39 |
 | P0-59 | Matrix order, wall cap and crash journal † | G | done | P0-58 |
