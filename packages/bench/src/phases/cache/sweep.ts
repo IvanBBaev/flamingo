@@ -206,6 +206,13 @@ export function parseProcessList(stdout: string): ListedProcess[] {
   return processes;
 }
 
+/** Every process of the machine with its full command line. Changes nothing. */
+export async function listProcesses(run: RunCommand = runCommand): Promise<ListedProcess[]> {
+  const result = await run(TOOL_PATHS.ps, ['-A', '-ww', '-o', 'pid=', '-o', 'command=']);
+  if (result.status !== 'ok') throw new Error(`cannot list processes: ${result.detail}`);
+  return parseProcessList(result.stdout);
+}
+
 async function listFillerFiles(dir: string): Promise<{ name: string; bytes: number }[]> {
   let names: string[];
   try {
@@ -227,14 +234,10 @@ async function listFillerFiles(dir: string): Promise<{ name: string; bytes: numb
 export function realSweepTools(
   options: { readonly warn?: (message: string) => void; readonly run?: RunCommand } = {},
 ): SweepTools {
-  const run = options.run ?? runCommand;
+  const { run } = options;
   return {
     listFiles: listFillerFiles,
-    listProcesses: async () => {
-      const result = await run(TOOL_PATHS.ps, ['-A', '-ww', '-o', 'pid=', '-o', 'command=']);
-      if (result.status !== 'ok') throw new Error(`cannot list processes: ${result.detail}`);
-      return parseProcessList(result.stdout);
-    },
+    listProcesses: () => listProcesses(run),
     kill: (pid, signal) => {
       process.kill(pid, signal);
     },

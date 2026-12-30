@@ -127,12 +127,13 @@ memfit does not contain or install these tools. It starts the copy that is on th
 
 | Tool | Source | Used for |
 |---|---|---|
-| `footprint`, `top`, `ps` | macOS | Memory of the engine processes |
-| `sysctl`, `vm_stat` | macOS | Swap, memory pressure, compressed and wired memory, hardware facts |
-| `sw_vers`, `ioreg`, `pmset` | macOS | macOS version, GPU, power source and thermal state |
-| `caffeinate` | macOS | Keeps the Mac awake during a benchmark matrix |
+| `footprint`, `top`, `ps` | macOS | Memory of the engine processes. `top` also reads their purgeable memory; `ps` also finds other model servers, processes that a stopped bench left behind and the busiest processes |
+| `sysctl`, `vm_stat` | macOS | Swap, memory pressure, compressed, wired and available memory, paging, hardware facts, and whether the Mac slept |
+| `sw_vers`, `ioreg`, `pmset` | macOS | macOS version, GPU, power source, and the thermal state when `osascript` cannot give it |
+| `osascript` | macOS | Thermal state, Low Power Mode and the GPU's memory limit, read with a fixed script (JavaScript for Automation) that controls no other app |
+| `caffeinate` | macOS | Keeps the Mac awake during a benchmark run, a matrix and `memfit hold` |
 | `security` | macOS | Keeps the gateway token in the Keychain |
-| `vmtouch` | installed by the user | Page-cache residency and eviction, locked ballast memory |
+| `vmtouch` | installed by the user | Page-cache residency and eviction, locked ballast memory. The ballast can also be held by the user's `llama-server`, see below |
 
 ## Engines
 

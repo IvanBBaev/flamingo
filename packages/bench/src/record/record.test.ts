@@ -85,7 +85,7 @@ function input(createdAt: string): RecordInput {
       settleMs: 0,
       loadAvg1: 1.5,
     }),
-    labels: deriveLabels({ mode: 'unenforced', freeBytes: 1024 }, MEMORY),
+    labels: deriveLabels({ mode: 'unenforced', freeBytes: 1024 }, MEMORY, HOST),
   };
 }
 
@@ -111,7 +111,7 @@ describe('record', () => {
   });
 
   it('derives labels in contract order', () => {
-    expect(deriveLabels({ mode: 'unenforced', freeBytes: 1 }, MEMORY)).toEqual([
+    expect(deriveLabels({ mode: 'unenforced', freeBytes: 1 }, MEMORY, HOST)).toEqual([
       'unenforced',
       'rss-proxy',
       'residency-unknown',
@@ -121,8 +121,31 @@ describe('record', () => {
       deriveLabels(
         { mode: 'enforced', capBytes: 1, ballastBytes: 1, wiredVerified: true },
         { ...MEMORY, source: 'footprint', residency: 'vmtouch' },
+        HOST,
       ),
     ).toEqual(['enforced', 'phase0']);
+  });
+
+  it('P0-70 AC3: only a verified 16 GB cap on a larger Mac is labelled simulated-16GB', () => {
+    const labels = (capGb: number, memGb: number, wiredVerified = true) =>
+      deriveLabels(
+        { mode: 'enforced', capBytes: capGb * 2 ** 30, ballastBytes: 1, wiredVerified },
+        { ...MEMORY, source: 'footprint', residency: 'vmtouch' },
+        { memBytes: memGb * 2 ** 30 },
+      );
+    expect(labels(16, 24)).toEqual(['enforced', 'simulated-16GB', 'phase0']);
+    expect(labels(16, 64)).toContain('simulated-16GB');
+    expect(labels(16, 16)).toEqual(['enforced', 'phase0']);
+    expect(labels(12, 24)).toEqual(['enforced', 'phase0']);
+    expect(labels(20, 64)).toEqual(['enforced', 'phase0']);
+    expect(labels(16, 24, false)).not.toContain('simulated-16GB');
+    expect(
+      deriveLabels(
+        { mode: 'unenforced', freeBytes: 1, requestedBytes: 16 * 2 ** 30, reason: 'no ballast' },
+        MEMORY,
+        { memBytes: 24 * 2 ** 30 },
+      ),
+    ).not.toContain('simulated-16GB');
   });
 
   it('seals a valid record whose id ignores createdAt and whose hash does not', () => {

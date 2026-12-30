@@ -6,17 +6,30 @@ import { runCommand, TOOL_PATHS, type RunCommand } from '@memfit/footprint';
 /** Keeps the Mac awake until the returned function is called. */
 export type KeepAwake = (warn: (message: string) => void) => () => void;
 
-/** `caffeinate -i`, which also ends when this process does. */
-export const preventSleep: KeepAwake = (warn) => {
-  if (process.platform !== 'darwin') return () => undefined;
-  const child = spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], {
+export type CaffeinateOptions = {
+  /** Gives the helper its own process group, out of reach of a Ctrl-C in the terminal. */
+  readonly detached?: boolean;
+  readonly tool?: string;
+  readonly platform?: NodeJS.Platform;
+};
+
+/** Starts `caffeinate -i`, which also ends when this process does; returns what stops it. */
+export function startCaffeinate(
+  warn: (message: string) => void,
+  options: CaffeinateOptions = {},
+): () => void {
+  if ((options.platform ?? process.platform) !== 'darwin') return () => undefined;
+  const child = spawn(options.tool ?? '/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], {
+    detached: options.detached ?? false,
     stdio: 'ignore',
   });
   child.on('error', (error) => warn(`caffeinate: ${error.message}`));
   return () => {
     child.kill();
   };
-};
+}
+
+export const preventSleep: KeepAwake = (warn) => startCaffeinate(warn);
 
 /** Two clocks read together. `awakeMs` stands still while the system sleeps; null: unreadable. */
 export type ClockPair = { readonly wallMs: number; readonly awakeMs: number | null };

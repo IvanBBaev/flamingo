@@ -1,6 +1,5 @@
 import type { BenchFailure, MemorySeries } from '@memfit/contracts';
-import { getStatus, type Clock } from '../client/index.ts';
-import type { WorkloadSpec } from '../workloads/index.ts';
+import { getStatus } from '../client/index.ts';
 import type { LaunchedEngine } from './index.ts';
 
 /** How an engine ended: the `exit` field of a failure document. */
@@ -95,32 +94,4 @@ export async function engineDeath(
   if ((await getStatus(engine.baseUrl, { timeoutMs: PROBE_TIMEOUT_MS })) !== 0) return null;
   const late = engine.exited === undefined ? null : await within(engine.exited, EXIT_GRACE_MS);
   return classify(late ?? { class: 'refused' });
-}
-
-/**
- * Tells a death during the warm-up from one during a measured request. `runWorkload` reads the
- * clock when it sends its first request, and takes `maxTokens` from the spec again for every
- * measured one; the warm-up has a size of its own. Pass it the `spec` and `now` returned here.
- */
-export function watchRequests(
-  spec: WorkloadSpec,
-  now: Clock,
-): { readonly spec: WorkloadSpec; readonly now: Clock; measuring(): boolean } {
-  const { maxTokens } = spec;
-  let sent = false;
-  let measuring = false;
-  return {
-    spec: Object.defineProperty({ ...spec }, 'maxTokens', {
-      enumerable: true,
-      get: () => {
-        measuring ||= sent;
-        return maxTokens;
-      },
-    }),
-    now: () => {
-      sent = true;
-      return now();
-    },
-    measuring: () => measuring,
-  };
 }

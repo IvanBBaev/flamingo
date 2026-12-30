@@ -185,7 +185,7 @@ type BenchRecord = {
   enforcement: EnforcementReport;  // enforced N GB | unenforced, N GB free
   results: BenchResults;
   latency?: BenchLatency;
-  requests?: RequestEvidence;      // reserved; no record carries it yet
+  requests?: RequestEvidence;      // what the measured requests saw; absent before round 4
   timing: { engineStartMs: number; workloadMs: number; sizingMs?: number;
             coldTrials?: { cache: CacheState; enforcement: EnforcementReport;
                            engineStartMs: number; loadMs: number | null;
@@ -199,7 +199,7 @@ type BenchRecord = {
 };
 type Configuration = {
   id: string;                      // sha256 of the canonical configuration without `id`
-  method: string;                  // "bench/3": the version of the measurement method
+  method: string;                  // "bench/4": the version of the measurement method
   machineSha256: string;           // chip, cores, memory, wire limit and macOS; no host name
   recipeId: string; version: string;
   recipeSha256: string | null; executableSha256: string | null;
@@ -625,9 +625,36 @@ the v1 freeze decides each of them.
 3. Fields added after the first Phase 0 records are optional, so older rows still parse:
    `executionId`, `configuration`, `engine.versionCheck`, `workload.prompt`, `latency`,
    `timing.sizingMs`, `timing.coldTrials`, and `treeChanges`, `startupCovered` and `quality`
-   of the memory series. v1 decides which of them become required.
+   of the memory series, with `residentHz` and `residentMaxGapMs` in it, and
+   `configuration.promptTarget`. v1 decides which of them become required.
 4. `configuration.method` is a free string and `tokenizerSha256` equals `modelSha256`,
    because the GGUF embeds the tokenizer.
 5. The thresholds that decide validity live in the bench code, not in a contract.
 6. A recipe's `versions` may be a description that no code checks.
 7. The results checker is a skeleton until W1-10 and recomputes nothing yet.
+8. Round 4 (P0-38 to P0-70) added the fields below. All are optional, so rows of `bench/3` and
+   before still parse. v1 decides for each whether it stays and whether it becomes required.
+   - `MemorySample`: `systemPurgeableBytes`.
+   - `MemorySeries`: `sampledPeakBytes`, `kernelPeakBytes`, `paging` (`pageIns`, `pageOuts`,
+     `swapIns`, `swapOuts`), `minFreeBytes`, `treePurgeablePeakBytes`, `notes`. The series does
+     not say how many processes it measured, so the footprint peak check cannot tell a missed
+     spike from processes that peaked at different times.
+   - `HostReport`: `model`, `gpuWorkingSetBytes`, `availableBytes`, `otherEngines` (`name`,
+     `residentBytes`), `lowPowerMode`, `notes`.
+   - `ValidityReport.preflight`: `lowPowerMode`, `availableBytes`.
+   - `EnforcementReport`, enforced: `baselineBytes`, `starter`, `userWireLimitBytes`;
+     unenforced: `requestedBytes`, `reason`.
+   - `BenchRecord.engine`: `servedModel`.
+   - `BenchRecord.model`: `experts` (`count`, `usedPerToken`, `bytes`) and `estimate` (`rule`,
+     `ctx`, `weightsBytes`, `expertBytes`, `kvBytes`, `kvElementBytes`, `computeBytes`,
+     `totalBytes`).
+   - `BenchRecord.requests`: `reasoningEvents` (`min`, `max`), `firstAnswerMedianMs`,
+     `cachedTokensMax`, `engineDecode` and `enginePrefill` (`medianTps`, `maxDiffPct`),
+     `corpusSha256`, `tokensPerWord`, `templateTokens`.
+9. Round 4 also added four values of `WorkloadName` (`prefill-cold-4k`, `prefill-cold-16k`,
+   `ttft-warm-8k`, `ttft-warm-32k`) and the document `BenchFailure`
+   (`memfit.bench-failure/0`, §3.3) with its own fields `phase`, `exit` (`class`, `code`,
+   `signal`, `reason`), `stderrTail` and `reasons`. v1 decides whether a failure document is
+   frozen with the record.
+10. The label `simulated-16GB` was reserved from the start and is set since `bench/4`: a wired
+    cap of exactly 16 GB on a Mac with more memory.

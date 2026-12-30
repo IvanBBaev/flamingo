@@ -18,6 +18,7 @@ import {
   type MemorySeries,
   type ValidityReport,
 } from '@memfit/contracts';
+import { capBytesOf } from '../phases/cache/ballast-size.ts';
 
 export {
   describeModel,
@@ -46,10 +47,29 @@ export function buildRecord(input: RecordInput): BenchRecord {
   return benchRecordSchema.parse(sealed);
 }
 
-/** Labels that follow from the record's own fields, in contract order, always with `phase0`. */
-export function deriveLabels(enforcement: EnforcementReport, memory: MemorySeries): BenchLabel[] {
+/** What `--enforced 16` caps a run at. */
+const SIMULATED_16GB_CAP = capBytesOf(16);
+
+/**
+ * Labels that follow from the record's own fields, in contract order, always with `phase0`.
+ * `simulated-16GB` needs a verified cap of exactly 16 GB on a Mac with more memory than that
+ * (method §3): on a 16 GB Mac nothing is simulated, and an unverified cap simulates nothing.
+ */
+export function deriveLabels(
+  enforcement: EnforcementReport,
+  memory: MemorySeries,
+  host: { readonly memBytes: number },
+): BenchLabel[] {
   const labels = new Set<BenchLabel>(['phase0']);
-  labels.add(enforcement['mode'] === 'enforced' ? 'enforced' : 'unenforced');
+  labels.add(enforcement.mode === 'enforced' ? 'enforced' : 'unenforced');
+  if (
+    enforcement.mode === 'enforced' &&
+    enforcement.wiredVerified &&
+    enforcement.capBytes === SIMULATED_16GB_CAP &&
+    host.memBytes > SIMULATED_16GB_CAP
+  ) {
+    labels.add('simulated-16GB');
+  }
   if (memory.source === 'rss-proxy') labels.add('rss-proxy');
   if (memory.residency !== 'vmtouch') labels.add('residency-unknown');
   return benchLabelSchema.options.filter((label) => labels.has(label));

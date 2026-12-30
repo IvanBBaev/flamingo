@@ -452,7 +452,7 @@ async function runBenchRecheck(
 function interrupted(io: CliIo, name: NodeJS.Signals): ExitCode {
   io.stderr(`memfit bench: interrupted by ${name}\n`);
   // Outside memfit's own exit codes, like the status of a command under `memfit hold`.
-  return (128 + constants.signals[name]) as ExitCode;
+  return 128 + constants.signals[name];
 }
 
 /**

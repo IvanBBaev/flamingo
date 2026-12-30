@@ -171,7 +171,7 @@ describe('sizing pass in the runner', () => {
       });
       expect(record.workload.prompt!.tokensMin).toBeGreaterThanOrEqual(band.min);
       expect(record.workload.prompt!.tokensMax).toBeLessThanOrEqual(band.max);
-      expect(record.configuration).toMatchObject({ method: 'bench/3', promptTarget: 7872 });
+      expect(record.configuration).toMatchObject({ method: 'bench/4', promptTarget: 7872 });
       expect(sizeReasons(record)).toEqual([]);
       expect(record.timing.sizingMs).toBeGreaterThan(0);
       expect(record.results.perRep).toHaveLength(3);

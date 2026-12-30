@@ -181,16 +181,28 @@ type Observed =
   | { readonly kind: 'live'; readonly holder: LockHolder | null }
   | { readonly kind: 'stale'; readonly text: string; readonly why: string };
 
-type Liveness = {
+/** How the staleness rule asks about processes; tests inject fakes. */
+export type HolderLiveness = {
   readonly ownPid: number;
-  readonly now: () => Date;
   readonly isAlive: (pid: number) => boolean;
   readonly bootTime: () => number | null;
   readonly processStart: (pid: number) => Promise<number | null>;
 };
 
-/** Why a parsed holder is stale, or null while it still runs. */
-async function staleness(holder: LockHolder, live: Liveness): Promise<string | null> {
+type Liveness = HolderLiveness & { readonly now: () => Date };
+
+const thisSystem: HolderLiveness = {
+  ownPid: process.pid,
+  isAlive: pidIsAlive,
+  bootTime: systemBootTime,
+  processStart: (pid) => psProcessStart(pid),
+};
+
+/** Why a parsed holder is stale, or null while it still runs. Changes nothing. */
+export async function lockStaleness(
+  holder: LockHolder,
+  live: HolderLiveness = thisSystem,
+): Promise<string | null> {
   const since = `(since ${holder.startedAt})`;
   const started = Date.parse(holder.startedAt);
   const boot = live.bootTime();
@@ -230,7 +242,7 @@ async function observe(path: string, live: Liveness): Promise<Observed> {
     if (now().getTime() - mtimeMs < LOCK_WRITE_GRACE_MS) return { kind: 'live', holder: null };
     return { kind: 'stale', text, why: 'an unreadable lock file' };
   }
-  const why = await staleness(holder, live);
+  const why = await lockStaleness(holder, live);
   return why === null ? { kind: 'live', holder } : { kind: 'stale', text, why };
 }
 
@@ -299,9 +311,9 @@ export async function acquireBenchLock(options: AcquireLockOptions): Promise<Ben
   const live: Liveness = {
     ownPid,
     now,
-    isAlive: options.isAlive ?? pidIsAlive,
-    bootTime: options.bootTime ?? systemBootTime,
-    processStart: options.processStart ?? ((pid) => psProcessStart(pid)),
+    isAlive: options.isAlive ?? thisSystem.isAlive,
+    bootTime: options.bootTime ?? thisSystem.bootTime,
+    processStart: options.processStart ?? thisSystem.processStart,
   };
   const processName = options.processName ?? ((pid: number) => psProcessName(pid));
   const warn = options.onWarning ?? (() => undefined);

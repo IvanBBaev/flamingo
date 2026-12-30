@@ -2,6 +2,7 @@ import type { BenchFailure, BenchRecord } from '@memfit/contracts';
 import { distribution } from '../workloads/statistics.ts';
 import { comparisonKey } from '../phases/validity/index.ts';
 import { cells, COLUMNS, fields } from './report/columns.ts';
+import { evidence, evidenceMarkdown } from './report/evidence.ts';
 import { didNotFitMarkdown, failureFields } from './report/did-not-fit.ts';
 import { k1Markdown, k1Prefill4k, k1Table } from './report/k1.ts';
 import { missedPeaks, missedPeaksMarkdown } from './report/missed-peak.ts';
@@ -79,6 +80,12 @@ export function makeReport(
     )
     .map(failureFields);
   const missed = missedPeaks(shown.invalid);
+  const validRows = sortRows(shown.valid.map(fields), sort);
+  const invalidRows = sortRows(
+    shown.invalid.map((r) => ({ ...fields(r), reasons: r.validity.reasons })),
+    sort,
+  );
+  const evidenceOf = new Map(rows.map((r) => [short(r), evidence(r)]));
   return {
     runs: [...groups(shown.valid, (r) => [comparisonKey(r)]).values()].map((group) => {
       const unique = [...new Map(group.map((r) => [r.executionId ?? r.id, r])).values()];
@@ -101,11 +108,10 @@ export function makeReport(
         }
       : {}),
     ...(skipped ? { skipped: countSkipped(skipped) } : {}),
-    valid: sortRows(shown.valid.map(fields), sort),
-    invalid: sortRows(
-      shown.invalid.map((r) => ({ ...fields(r), reasons: r.validity.reasons })),
-      sort,
-    ),
+    valid: validRows,
+    invalid: invalidRows,
+    /** One block per row, in the order of the tables. */
+    evidence: [...validRows, ...invalidRows].flatMap((row) => evidenceOf.get(row.id) ?? []),
     ...(didNotFit.length > 0 ? { didNotFit } : {}),
     ...(missed.length > 0 ? { missedPeaks: missed } : {}),
     ...(k1 ? { k1: k1Table(valid), k1Prefill4k: k1Prefill4k(valid) } : {}),
@@ -200,6 +206,7 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
         report.invalidByReason.map((r) => [r.reason, r.rows]),
       ),
     );
+  if (report.evidence.length) parts.push(...evidenceMarkdown(report.evidence));
   if (report.missedPeaks) parts.push(...missedPeaksMarkdown(report.missedPeaks));
   if (report.didNotFit) parts.push(...didNotFitMarkdown(report.didNotFit));
   if (report.k1) parts.push(...k1Markdown(report.k1, report.k1Prefill4k ?? []));

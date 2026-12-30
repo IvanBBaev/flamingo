@@ -113,7 +113,9 @@ documentation if that matters to you.
 
 | Where | What |
 |---|---|
-| The `--out` directory of `bench` (for example `results/local/`) | One record per run: the host report (chip, core counts, memory, macOS version, power and thermal state, the paths of `vmtouch` and `llama-server`), the engine and its arguments, the model file's name, size and SHA-256, the measurements and the memory samples |
+| The `--out` directory of `bench` (for example `results/local/`) | One record per run: the host report (chip, Mac model, core counts, memory, available memory, the GPU's memory limit, macOS version, power state, Low Power Mode and thermal state, the paths of `vmtouch` and `llama-server`, the names and memory sizes of other model servers that hold more than 1 GiB, and a note for each value that could not be read), the engine and its arguments, the model file's name, size and SHA-256, the measurements and the memory samples |
+| `failures/` in the `--out` directory | One document per run whose engine ended without a result: the same host report, engine and model facts, how the engine ended, the memory samples and the last lines the engine printed to its error output |
+| `journal/matrix-journal.json` and `matrix-log.jsonl` in the `--out` directory | Which matrix cells ran, in which order, and their errors |
 | `~/.memfit/bench.lock` | The process id and start time of the running `bench` or `hold` |
 | `~/.memfit/run/` | Filler files of the memory ballast, removed when the run or the `hold` ends. While a bench runs an engine, `engine-<pid>.json` with the engine's process id, start time and command line, removed when the engine is gone |
 | `~/.memfit/parity/` | The reference output of an engine for memfit's fixed parity prompts |
@@ -125,6 +127,11 @@ documentation if that matters to you.
   every field of a record, the paths of `vmtouch`, `llama-server` and the engines included.
   Records written before 2026-12-24 can still hold the full path of a tool: look
   at `host.tools` before you share one.
+- Other model servers are looked up by a fixed list of program names. A record holds the
+  listed name and the size, never a path, an argument, a process id or a user. A program that is
+  not on the list is never written.
+- The last lines of a failed engine are its own text, with your home directory written as `~`.
+  Read them before you share a failure document: an engine can print a file name or a prompt.
 - `memfit import --from ollama|lmstudio|hf` reads the model directory of that tool, and only
   when you run it. It looks for GGUF files, reads each one it imports to compute its
   SHA-256, and puts a symbolic link and the digest into the models directory. It copies

@@ -37,14 +37,14 @@ afterEach(async () => {
 const ok = (stdout: string) => Promise.resolve({ status: 'ok' as const, stdout, detail: '' });
 
 /** Ballast tools on a readable system; `vmtouch -l` wires the filler when `wires` is set. */
-function ballastTools(wires: boolean, log: string[]): BallastTools {
+function ballastTools(wires: boolean, log: string[], memBytes = MEM): BallastTools {
   let wired = false;
   const run: RunCommand = (file, args) => {
     if (file === '/fake/vm_stat')
       return ok(vmStatText({ wired: 1_000 + (wired ? 1_000 : 0), anonymous: 1_000 }));
     if (args.includes('vm.swapusage'))
       return ok('total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)');
-    return ok(String(MEM));
+    return ok(String(memBytes));
   };
   return fakeBallastTools({
     run,
@@ -68,7 +68,10 @@ function ballastTools(wires: boolean, log: string[]): BallastTools {
 }
 
 /** Collaborators of an otherwise valid run, with the real cache phase over fake tools. */
-async function collaborators(tools: () => BallastTools): Promise<BenchCollaborators> {
+async function collaborators(
+  tools: () => BallastTools,
+  memBytes: number,
+): Promise<BenchCollaborators> {
   const c = matrixFakes(out);
   const host = await c.probeHost();
   return {
@@ -76,7 +79,7 @@ async function collaborators(tools: () => BallastTools): Promise<BenchCollaborat
     probeHost: () =>
       Promise.resolve({
         ...host,
-        memBytes: MEM,
+        memBytes,
         tools: { ...host.tools, vmtouch: '/fake/vmtouch' },
       }),
     cache: createCachePhase({ run: () => ok('Resident Pages: 0/100  0/1M  0%'), ballast: tools }),
@@ -94,10 +97,10 @@ const flags = (extra: Partial<BenchFlags>): BenchFlags => ({
   ...extra,
 });
 
-async function bench(extra: Partial<BenchFlags>, tools: () => BallastTools) {
+async function bench(extra: Partial<BenchFlags>, tools: () => BallastTools, memBytes = MEM) {
   const run = await runBench(
     { flags: flags(extra), command: ['memfit', 'bench'] },
-    await collaborators(tools),
+    await collaborators(tools, memBytes),
   );
   expect(run.records.length).toBeGreaterThan(0);
   for (const record of run.records) benchRecordSchema.parse(record);
@@ -169,5 +172,24 @@ describe('--enforced through the runner', () => {
       }
     },
     within(30_000),
+  );
+
+  it(
+    'P0-70 AC3: a verified 16 GB cap on a larger Mac is labelled simulated-16GB, a 1 GB cap is not',
+    async () => {
+      // Room for the same small filler above the cap; the fake tools wire nothing.
+      const larger = 16 * GIB + BASELINE + 2 * MIB;
+      const at16 = await bench({ enforcedGb: 16 }, () => ballastTools(true, [], larger), larger);
+      for (const record of at16) {
+        expect(record.enforcement).toMatchObject({ capBytes: 16 * GIB, wiredVerified: true });
+        expect(record.labels).toEqual(expect.arrayContaining(['enforced', 'simulated-16GB']));
+      }
+      const at1 = await bench({ enforcedGb: 1 }, () => ballastTools(true, []));
+      for (const record of at1) {
+        expect(record.labels).toContain('enforced');
+        expect(record.labels).not.toContain('simulated-16GB');
+      }
+    },
+    within(60_000),
   );
 });

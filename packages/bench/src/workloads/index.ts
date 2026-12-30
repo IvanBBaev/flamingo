@@ -263,6 +263,8 @@ export type WorkloadRunOptions = {
   readonly requestTimeoutMs?: number;
   /** The sizing pass's result for a sized workload; without it the prompt is nominal. */
   readonly size?: PromptSize;
+  /** Called before each request is sent: tells the warm-up from the measured ones. */
+  readonly onRequest?: (kind: 'warm-up' | 'measured') => void;
 };
 
 /** A rate the engine reported for one request, next to memfit's own for the same request. */
@@ -423,6 +425,7 @@ export async function runWorkload(
     ...(options.requestTimeoutMs === undefined ? {} : { timeoutMs: options.requestTimeoutMs }),
   };
   if (prompts.warmup !== null) {
+    options.onRequest?.('warm-up');
     await chatCompletion(
       options.apiBase,
       { prompt: prompts.warmup, maxTokens: WARMUP.maxTokens },
@@ -435,6 +438,7 @@ export async function runWorkload(
   const perRep: number[] = [];
   const counts: number[] = [];
   for (const [rep, prompt] of prompts.reps.entries()) {
+    options.onRequest?.('measured');
     const result = await chatCompletion(
       options.apiBase,
       { prompt, maxTokens: spec.maxTokens },

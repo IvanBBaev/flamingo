@@ -72,7 +72,6 @@ import {
   engineDeath,
   EngineDeathError,
   NO_SAMPLES,
-  watchRequests,
   type EngineExit,
   type FailurePhase,
 } from './death.ts';
@@ -568,14 +567,17 @@ export async function runLocked(
         const reported = await c.servedModel(apiBase, modelPath, signal);
         const reason = await servedModelReason(reported, modelPath);
         served = { name: reported ?? UNKNOWN_MODEL, ...(reason === undefined ? {} : { reason }) };
-        const requests = watchRequests(spec, c.now);
+        let measuring = false;
         let failed: { readonly error: unknown } | undefined;
-        run = await runWorkload(requests.spec, {
+        run = await runWorkload(spec, {
           apiBase,
           reps: cold ? 1 : flags.reps,
           offset: index,
           cache: cacheState,
-          now: requests.now,
+          now: c.now,
+          onRequest: (kind) => {
+            measuring = kind === 'measured';
+          },
           requestTimeoutMs: c.requestTimeoutMs,
           ...(size === undefined ? {} : { size }),
           ...(signal === undefined ? {} : { signal }),
@@ -600,7 +602,7 @@ export async function runLocked(
             throw signal?.aborted ? error : await withOutput(error, engine, c.home);
           }
           // The warm-up is the first request, and only a `warm` run sends one.
-          const phase = cacheState === 'warm' && !requests.measuring() ? 'warm-up' : 'measure';
+          const phase = cacheState === 'warm' && !measuring ? 'warm-up' : 'measure';
           throw died(phase, exit, engine.argv, memory, await lastOutput(engine, c.home));
         }
         // Printed only now: a line between two repetitions could disturb the second one.
@@ -828,7 +830,7 @@ export async function runLocked(
       ...(requests === undefined ? {} : { requests }),
       timing,
       validity: { ...validityReport, inRun },
-      labels: deriveLabels(cacheReport.enforcement, memory),
+      labels: deriveLabels(cacheReport.enforcement, memory, host),
     };
     const record = buildRecord(redactHomeDeep(input, c.home));
     records.push(record);

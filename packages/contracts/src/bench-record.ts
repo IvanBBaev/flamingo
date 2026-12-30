@@ -127,7 +127,7 @@ export const benchRecordSchema = z.strictObject({
   enforcement: enforcementReportSchema,
   results: benchResultsSchema,
   latency: benchLatencySchema.optional(),
-  /** What each measured request saw. Reserved in P0-38; no row carries it yet. */
+  /** What the measured requests saw. Absent on rows before round 4 (P0-40 to P0-42). */
   requests: requestEvidenceSchema.optional(),
   timing: z.strictObject({
     engineStartMs: nonNegative,

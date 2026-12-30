@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { Recipe } from '@memfit/contracts';
 import { runCommand, TOOL_PATHS } from '@memfit/footprint';
-import { launchRecipe, loadRecipe } from '@memfit/recipes';
+import { launchRecipe, loadRecipe, type EngineGuard } from '@memfit/recipes';
 import { freeLoopbackPort } from '../../runner/engine.ts';
 import type { BallastProcess, BallastTools } from './ballast.ts';
 import { DEFAULT_FILLER_SHAPE, writeFillerFile } from './gguf-filler.ts';
@@ -68,18 +68,27 @@ export function ballastRecipeCandidates(
   return [...new Set(candidates)];
 }
 
-async function startLlama(
+/**
+ * Starts the `llama-server` that wires the filler. Without a `guard` an interrupt of this
+ * process ends it at once; `hold` passes a guard that lets it outlive one.
+ */
+export async function startLlama(
   recipeFlag: string | undefined,
   llamaServer: string,
   filler: string,
   signal: AbortSignal,
+  guard?: EngineGuard,
 ): Promise<BallastProcess> {
   const path = ballastRecipeCandidates(recipeFlag).find((candidate) => existsSync(candidate));
   if (path === undefined) throw new Error(`${BALLAST_RECIPE_FILE} not found`);
   const help = await runCommand(llamaServer, ['--help']);
   const recipe = ballastRecipe(await loadRecipe(path), llamaServer, help.stdout);
   const port = await freeLoopbackPort();
-  const engine = await launchRecipe(recipe, { model: filler, port, ctx: BALLAST_CTX }, { signal });
+  const engine = await launchRecipe(
+    recipe,
+    { model: filler, port, ctx: BALLAST_CTX },
+    { signal, ...(guard === undefined ? {} : { guard }) },
+  );
   return { pid: engine.pid, stop: engine.stop };
 }
 

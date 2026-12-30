@@ -62,7 +62,7 @@ export function configuration(
   const cache = flags.cache ?? spec.defaultCache;
   const argv = session.build?.argv ?? [];
   const fields = {
-    method: 'bench/3',
+    method: 'bench/4',
     machineSha256: canonicalSha256({ chip, cores, memBytes, wireLimitBytes, macos }),
     recipeId: session.recipeId,
     version: session.version ?? 'unknown',

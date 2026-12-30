@@ -173,17 +173,28 @@ describe('a run without --workload', () => {
 
   it('AC2: keeps the configuration of each default workload', async () => {
     const session = await fakeOpener()('');
-    const ids = DEFAULT_WORKLOADS.map((name) => [
-      name,
-      configuration(flags('id', { reps: 3 }), session, HOST, DIGEST, name).id,
+    const configurations = DEFAULT_WORKLOADS.map((name) =>
+      configuration(flags('id', { reps: 3 }), session, HOST, DIGEST, name),
+    );
+    // Pinned from the commit before P0-43, when the method was bench/3: nothing else changed.
+    const before = configurations.map(({ id: _, ...fields }) => [
+      fields.workload,
+      canonicalSha256({ ...fields, method: 'bench/3' }),
     ]);
-    // Pinned from the commit before P0-43. A new method version changes them.
-    expect(ids).toEqual([
+    expect(before).toEqual([
       ['decode-8k', '15350338f07a5f9964842284eab15f4ab4ada4325aa973923bb8831053ad04c7'],
       ['decode-32k', '2e45610196a8f29cd06cfcd37004609f0b63e840ef9fa655287df6ec76221416'],
       ['prefill-cold-12k', '34829c9ca6e483b2f206048a734a0c8fc76110ec0a9299e7e3fba27995f60e5e'],
       ['ttft-warm-16k', '662e99a2a128b10c3c8a2f9bc1a60a803b37e1722add5516c34a4e73573327ab'],
       ['sustained', 'c2a3ec7e2f5f11fc48993ba11dab45275d92b60fc49bbae0a71cf677a5c5316d'],
+    ]);
+    // Pinned under bench/4. A new method version changes them.
+    expect(configurations.map(({ workload, id }) => [workload, id])).toEqual([
+      ['decode-8k', 'cf6836ae125dbe8e571602fa3887bc4e2aeef134302ee1a3741e253ee1b5899c'],
+      ['decode-32k', 'e6afeffd37eb976cde50ca0c4989c038bcd0ae2f6c72f888a5623247e326294f'],
+      ['prefill-cold-12k', '5a2011f16cf299028997cc98b942bac512aa20949726957f1fae1b301b2d2589'],
+      ['ttft-warm-16k', 'af342b8649967b0f2da8acbad91f9dd8018cbb31c2c848173dad7b04dc41a5ff'],
+      ['sustained', 'b391e5a34d507e947e3a2074037afad60e4877f7fdc2b9cb6d0b88831dfa71a3'],
     ]);
   });
 });

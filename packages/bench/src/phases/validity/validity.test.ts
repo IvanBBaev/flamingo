@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -32,6 +32,10 @@ import {
   withReasons,
   type ValidityContext,
 } from './index.ts';
+
+// On a host whose load is above its core count the limits of whole runs are six times wider.
+const LOADED = (loadavg()[0] ?? 0) > availableParallelism();
+const within = (ms: number): number => (LOADED ? ms * 6 : ms);
 
 const MIB = 2 ** 20;
 const GIB = 2 ** 30;
@@ -414,28 +418,32 @@ describe('runner wiring', () => {
     expect(clean.validity.inRun.thermalSamples).toBeGreaterThan(0);
   });
 
-  it('round-trips the new host facts and keeps machineSha256', async () => {
-    const samples = [sample(0, 0, 'normal')];
-    const before = await runWith(samples);
-    const host: HostReport = {
-      ...HOST,
-      model: 'Mac17,2',
-      gpuWorkingSetBytes: 17 * GIB,
-      lowPowerMode: false,
-      availableBytes: 12 * GIB,
-      otherEngines: [],
-      notes: ['iogpu.wired_limit_mb unset; using the estimated default 1 bytes'],
-    };
-    const after = await runWith(samples, { probeHost: () => Promise.resolve(host) });
-    const read = benchRecordSchema.parse(JSON.parse(JSON.stringify(after)));
-    expect(read).toEqual(after);
-    expect(read.host).toEqual(host);
-    expect(read.validity.status).toBe('valid');
-    expect(read.validity.preflight.lowPowerMode).toBe(false);
-    expect(read.validity.preflight.availableBytes).toBe(12 * GIB);
-    expect(read.configuration?.machineSha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(read.configuration?.machineSha256).toBe(before.configuration?.machineSha256);
-  }, 30_000);
+  it(
+    'round-trips the new host facts and keeps machineSha256',
+    async () => {
+      const samples = [sample(0, 0, 'normal')];
+      const before = await runWith(samples);
+      const host: HostReport = {
+        ...HOST,
+        model: 'Mac17,2',
+        gpuWorkingSetBytes: 17 * GIB,
+        lowPowerMode: false,
+        availableBytes: 12 * GIB,
+        otherEngines: [],
+        notes: ['iogpu.wired_limit_mb unset; using the estimated default 1 bytes'],
+      };
+      const after = await runWith(samples, { probeHost: () => Promise.resolve(host) });
+      const read = benchRecordSchema.parse(JSON.parse(JSON.stringify(after)));
+      expect(read).toEqual(after);
+      expect(read.host).toEqual(host);
+      expect(read.validity.status).toBe('valid');
+      expect(read.validity.preflight.lowPowerMode).toBe(false);
+      expect(read.validity.preflight.availableBytes).toBe(12 * GIB);
+      expect(read.configuration?.machineSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(read.configuration?.machineSha256).toBe(before.configuration?.machineSha256);
+    },
+    within(30_000),
+  );
 
   it.each([10_000, Infinity])(
     'settles before launching or invalidates after 180 seconds (quiet at %s)',
@@ -464,20 +472,24 @@ describe('runner wiring', () => {
     },
   );
 
-  it('AC3: swap growth during the run makes the record INVALID with a swap delta reason', async () => {
-    const grown = await runWith([sample(0, 0, 'normal'), sample(100, 300 * MIB, 'normal')]);
-    expect(grown.validity).toMatchObject({
-      status: 'INVALID',
-      reasons: expect.arrayContaining(['swap delta 300 MiB']) as string[],
-      preflight: { swapStartBytes: 0 },
-    });
-    expect(grown.validity.reasons.filter((reason) => reason.startsWith('swap'))).toEqual([
-      'swap delta 300 MiB',
-    ]);
+  it(
+    'AC3: swap growth during the run makes the record INVALID with a swap delta reason',
+    async () => {
+      const grown = await runWith([sample(0, 0, 'normal'), sample(100, 300 * MIB, 'normal')]);
+      expect(grown.validity).toMatchObject({
+        status: 'INVALID',
+        reasons: expect.arrayContaining(['swap delta 300 MiB']) as string[],
+        preflight: { swapStartBytes: 0 },
+      });
+      expect(grown.validity.reasons.filter((reason) => reason.startsWith('swap'))).toEqual([
+        'swap delta 300 MiB',
+      ]);
 
-    const clean = await runWith([sample(0, 0, 'normal'), sample(100, 0, 'normal')]);
-    expect(clean.validity.reasons.filter((reason) => reason.startsWith('swap'))).toEqual([]);
-  }, 30_000);
+      const clean = await runWith([sample(0, 0, 'normal'), sample(100, 0, 'normal')]);
+      expect(clean.validity.reasons.filter((reason) => reason.startsWith('swap'))).toEqual([]);
+    },
+    within(30_000),
+  );
 });
 
 it('permits only the explicitly selected comparison dimension', () => {
