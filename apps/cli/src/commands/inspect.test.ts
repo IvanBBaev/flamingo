@@ -165,6 +165,24 @@ describe('memfit inspect', { timeout: 60_000 }, () => {
     });
   });
 
+  it('names the tensor types as the GGUF specification does', async () => {
+    // `enum ggml_type` of the specification, by code; `-` is a code it has removed.
+    const names =
+      'F32 F16 Q4_0 Q4_1 - - Q5_0 Q5_1 Q8_0 Q8_1 Q2_K Q3_K Q4_K Q5_K Q6_K Q8_K IQ2_XXS IQ2_XS ' +
+      'IQ3_XXS IQ1_S IQ4_NL IQ3_S IQ2_S IQ4_XS I8 I16 I32 I64 F64 IQ1_M BF16 - - - TQ1_0 TQ2_0 ' +
+      '- - - MXFP4 NVFP4 Q1_0 Q2_0 F8_E4M3';
+    const expected = names.split(' ').map((name, type) => (name === '-' ? `type ${type}` : name));
+    // One tensor of every code, told apart by its number of elements.
+    const tensors = expected.map((_, type): Tensor => [`t${type}.weight`, [type + 1], type, 512]);
+    await writeFile(file, gguf(shape('llama'), tensors));
+    const { code, stdout } = await run(file, '--json');
+    expect(code).toBe(EXIT.ok);
+    const groups = [...(JSON.parse(stdout) as Inspection).tensors];
+    expect(groups.sort((a, b) => a.parameters - b.parameters).map(({ type }) => type)).toEqual(
+      expected,
+    );
+  });
+
   it('describes a dense model that names little, at the contexts asked for', async () => {
     await writeFile(file, DENSE);
     const { code, stdout } = await run(file, '--ctx', '8192', '--ctx', '100', '--ctx', '8192');

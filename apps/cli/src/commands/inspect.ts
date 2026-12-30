@@ -104,8 +104,8 @@ const TENSOR_TYPES: Readonly<Record<number, string>> = {
   19: 'IQ1_S',
   20: 'IQ4_NL',
   21: 'IQ3_S',
-  22: 'IQ3_M',
-  23: 'IQ2_S',
+  22: 'IQ2_S',
+  23: 'IQ4_XS',
   24: 'I8',
   25: 'I16',
   26: 'I32',
@@ -116,6 +116,10 @@ const TENSOR_TYPES: Readonly<Record<number, string>> = {
   34: 'TQ1_0',
   35: 'TQ2_0',
   39: 'MXFP4',
+  40: 'NVFP4',
+  41: 'Q1_0',
+  42: 'Q2_0',
+  43: 'F8_E4M3',
 };
 
 function parseInspectArgs(args: readonly string[]) {
