@@ -1,109 +1,24 @@
 import type { BenchRecord } from '@memfit/contracts';
 import { distribution } from '../workloads/statistics.ts';
 import { comparisonKey } from '../phases/validity/index.ts';
-import { budget, cap, cells, COLUMNS, context, fields } from './report/columns.ts';
+import { cells, COLUMNS, fields } from './report/columns.ts';
+import { k1Markdown, k1Prefill4k, k1Table } from './report/k1.ts';
 import { SKIPPED_KINDS, type SkippedFile, type SkippedKind } from './report/read.ts';
 import { sortRows, type ReportFilter } from './report/select.ts';
-import { byId, GIB, groups, short, table } from './report/shared.ts';
+import { byId, groups, short, table } from './report/shared.ts';
+import { thresholdResults, thresholdsMarkdown, type Thresholds } from './report/thresholds.ts';
 
 export * from './report/compare.ts';
 export * from './report/read.ts';
 export * from './report/record.ts';
 export * from './report/select.ts';
 export { DEFAULT_CONTEXT } from './report/columns.ts';
-
-/**
- * K1 performance thresholds only. Never combine builds, models, host classes or budgets, and
- * never accept a row whose engine version lies outside its recipe's range (P0-30).
- */
-function k1Table(rows: BenchRecord[]) {
-  const accepted = rows.filter((r) => r.engine.versionCheck !== 'out-of-range');
-  const grouped = groups(accepted, (r) => [
-    r.engine.recipeId,
-    r.engine.version,
-    r.model.sha256,
-    r.host.macClass,
-    r.configuration?.machineSha256,
-    r.configuration?.recipeSha256,
-    r.configuration?.executableSha256,
-    r.configuration?.scripts,
-    context(r),
-    r.configuration?.capMib,
-    r.configuration?.method,
-    cap(r),
-  ]);
-  return [...grouped.values()].map((group) => {
-    const first = group[0]!;
-    const check = (
-      name: BenchRecord['workload']['name'],
-      metric: 'min' | 'median',
-      threshold: number,
-    ) => {
-      const candidates = group.filter(
-        (r) =>
-          r.workload.name === name &&
-          r.results.unit === 'tok/s' &&
-          (name !== 'prefill-cold-12k' || r.cache.state === 'cold'),
-      );
-      const worst = candidates.sort((a, b) => a.results[metric] - b.results[metric])[0];
-      return worst
-        ? {
-            id: short(worst),
-            value: worst.results[metric],
-            pass: worst.results[metric] >= threshold,
-          }
-        : null;
-    };
-    const peak = group.reduce((a, b) => (a.memory.peakCp6Bytes >= b.memory.peakCp6Bytes ? a : b));
-    const limit = cap(peak);
-    const checks = {
-      decode8: check('decode-8k', 'median', 15),
-      minimum8: check('decode-8k', 'min', 13.5),
-      decode32: check('decode-32k', 'median', 10),
-      prefill: check('prefill-cold-12k', 'median', 100),
-      peak: {
-        id: short(peak),
-        value: peak.memory.peakCp6Bytes / GIB,
-        pass:
-          limit === 8 * GIB &&
-          peak.memory.peakCp6Bytes <= limit &&
-          group.every(
-            (r) =>
-              r.enforcement.mode === 'enforced' &&
-              r.enforcement.wiredVerified &&
-              r.memory.source === 'footprint' &&
-              r.memory.samples.length >= 2 &&
-              r.memory.startupCovered === true &&
-              r.memory.quality?.missingSamples === 0 &&
-              r.memory.quality.maxGapMs <= 200 &&
-              r.memory.quality.polls > 0 &&
-              r.memory.quality.residentPolls === r.memory.quality.polls &&
-              r.memory.quality.residentMaxGapMs !== undefined &&
-              r.memory.quality.residentMaxGapMs <= 200 &&
-              (r.enforcement.ballastBytes === 0 || r.memory.quality.ballastVerified === true) &&
-              r.memory.samples.every(
-                (s) =>
-                  s.modelResidentBytes !== null &&
-                  s.swapUsedBytes !== null &&
-                  s.pressure === 'normal' &&
-                  s.compressedBytes !== null,
-              ) &&
-              r.memory.hz >= 10 &&
-              r.memory.residency === 'vmtouch',
-          ),
-      },
-    };
-    return {
-      recipe: first.engine.recipeId,
-      version: first.engine.version,
-      model: first.model.sha256.slice(0, 12),
-      host: first.host.macClass,
-      capBytes: limit,
-      checks,
-      pass: Object.values(checks).every((c) => c?.pass),
-    };
-  });
-}
+export {
+  parseThresholds,
+  readThresholds,
+  type ThresholdCheck,
+  type Thresholds,
+} from './report/thresholds.ts';
 
 /** A reason without the numbers it measured, so that equal causes count as one. */
 const reasonKind = (reason: string) => reason.replace(/(?<![\w.])\d+(?:\.\d+)*(?![\w.]*\w)/g, 'N');
@@ -125,12 +40,14 @@ export type ReportOptions = {
   readonly sort?: string;
   /** The files `readReportInputs` skipped, to be counted in the report. */
   readonly skipped?: readonly SkippedFile[];
+  /** Checks for the valid rows; the report then carries `thresholds.pass`. */
+  readonly thresholds?: Thresholds;
 };
 
 export function makeReport(
   records: readonly BenchRecord[],
   k1 = false,
-  { filter = {}, sort = 'id', skipped }: ReportOptions = {},
+  { filter = {}, sort = 'id', skipped, thresholds }: ReportOptions = {},
 ) {
   // The status only hides rows: the share and the reasons of INVALID rows keep their base.
   const rows = [...records]
@@ -173,7 +90,8 @@ export function makeReport(
       shown.invalid.map((r) => ({ ...fields(r), reasons: r.validity.reasons })),
       sort,
     ),
-    ...(k1 ? { k1: k1Table(valid) } : {}),
+    ...(k1 ? { k1: k1Table(valid), k1Prefill4k: k1Prefill4k(valid) } : {}),
+    ...(thresholds ? { thresholds: thresholdResults(valid, thresholds) } : {}),
   };
 }
 
@@ -264,35 +182,7 @@ export function reportMarkdown(report: ReturnType<typeof makeReport>) {
         report.invalidByReason.map((r) => [r.reason, r.rows]),
       ),
     );
-  if (report.k1)
-    parts.push(
-      '## K1 performance checks',
-      table(
-        [
-          'Recipe',
-          'Version',
-          'Model',
-          'Mac',
-          'Cap',
-          '8K median ≥15',
-          '8K min ≥13.5',
-          '32K ≥10',
-          'Cold 12K ≥100',
-          'CP6 GiB ≤8',
-          'Result',
-        ],
-        report.k1.map((r) => [
-          r.recipe,
-          r.version,
-          r.model,
-          r.host,
-          budget(r.capBytes),
-          ...Object.values(r.checks).map((c) =>
-            c ? c.value + ' ' + (c.pass ? 'PASS' : 'FAIL') + ' (' + c.id + ')' : 'missing',
-          ),
-          r.pass ? 'PASS' : 'FAIL',
-        ]),
-      ),
-    );
+  if (report.k1) parts.push(...k1Markdown(report.k1, report.k1Prefill4k ?? []));
+  if (report.thresholds) parts.push(thresholdsMarkdown(report.thresholds));
   return parts.join('\n\n') + '\n';
 }

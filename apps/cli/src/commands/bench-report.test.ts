@@ -191,6 +191,58 @@ describe('memfit bench --report (P0-55)', () => {
   });
 });
 
+describe('memfit bench --report --thresholds (P0-56)', () => {
+  const check = { workload: 'decode-8k', statistic: 'median', comparison: '>=', value: 50 };
+  const thresholds = async (content: unknown) => {
+    const path = join(dir, 'thresholds.txt');
+    await writeFile(path, typeof content === 'string' ? content : JSON.stringify(content));
+    return path;
+  };
+
+  it('AC2: exits 0 when every check passes, and 1 naming the one that fails', async () => {
+    const passing = await run('--report', small, '--thresholds', await thresholds([check]));
+    expect(passing.code).toBe(EXIT.ok);
+    expect(passing.out).toContain('## Threshold checks: PASS');
+    const file = await thresholds([check, { ...check, statistic: 'min' }]);
+    const failing = await run('--report', small, '--thresholds', file);
+    expect(failing.code).toBe(EXIT.failure);
+    expect(failing.out).toMatch(/decode-8k min ≥ 50 tok\/s \| 49 \| \w{12} \| FAIL/);
+    const json = await run('--report', small, '--thresholds', file, '--json');
+    expect(json.code).toBe(EXIT.failure);
+    expect(JSON.parse(json.out)).toMatchObject({
+      thresholds: { pass: false, configurations: [{ checks: [{ pass: true }, { pass: false }] }] },
+    });
+  });
+
+  it('AC2: exits 2 on a malformed or missing file, and without --report', async () => {
+    for (const content of ['[', [], [{ ...check, workload: 'decode-9k' }]]) {
+      const { code, out, err } = await run(
+        '--report',
+        small,
+        '--thresholds',
+        await thresholds(content),
+      );
+      expect(code).toBe(EXIT.usage);
+      expect(out).toBe('');
+      expect(err).toContain('thresholds file ');
+    }
+    expect((await run('--report', small, '--thresholds', join(dir, 'none'))).code).toBe(EXIT.usage);
+    const file = await thresholds([check]);
+    for (const args of [
+      ['--compare', small, large, '--thresholds', file],
+      ['--thresholds', file],
+    ])
+      expect((await run(...args)).code).toBe(EXIT.usage);
+    expect((await run('--help')).out).toContain('--thresholds <file>');
+  });
+
+  it('keeps the exit code of --k1, whatever its verdict', async () => {
+    const { code, out } = await run('--report', small, '--k1');
+    expect(code).toBe(EXIT.ok);
+    expect(out).toMatch(/8 GiB: not measured\n/);
+  });
+});
+
 describe('memfit bench --parity-refs and --parity-forget (P0-55)', () => {
   it('AC4: lists a stored reference and, once forgotten, no longer', async () => {
     const store = join(dir, 'parity');

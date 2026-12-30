@@ -10,6 +10,7 @@ import {
   makeReport,
   parseReportFilter,
   readReportInputs,
+  readThresholds,
   recordMarkdown,
   reportMarkdown,
 } from '@memfit/bench';
@@ -24,6 +25,10 @@ export const BENCH_REPORT_USAGE: readonly string[] = [
   '  --sort <column>    Order of the report rows, smallest first (default id); an unknown',
   '                     column lists the names',
   '  --k1               Include K1 performance thresholds in the report',
+  '  --thresholds <file>  Check the report against a JSON list of {"workload", "statistic":',
+  '                     "median"|"min", "comparison": ">="|"<=", "value"}, or against',
+  '                     {"checks": [...], "peakCapGib": 8}; exits 1 when a check fails or',
+  '                     has no row',
   '  --compare <a> <b>  Compare records or directories',
   '  --comparison <mode>  strict (default), cross-build, cross-machine or cross-budget',
   '  --tolerance <pct>  Largest change of the result, and growth of a latency, in a comparison',
@@ -67,6 +72,7 @@ export async function runBenchReport(
         comparison: { type: 'string' },
         filter: { type: 'string', multiple: true },
         sort: { type: 'string' },
+        thresholds: { type: 'string' },
       },
     });
     if (values.report && values.compare) throw new Error('choose one report mode');
@@ -76,6 +82,8 @@ export async function runBenchReport(
       throw new Error('--report does not take --memory-tolerance');
     if (!values.report && (values.filter || values.sort !== undefined))
       throw new Error('--filter and --sort require --report');
+    if (!values.report && values.thresholds !== undefined)
+      throw new Error('--thresholds requires --report');
     const filter = values.filter && parseReportFilter(values.filter.join(','));
     if (values.sort !== undefined && !REPORT_COLUMNS.includes(values.sort))
       throw new Error(`unknown column "${values.sort}": use ${REPORT_COLUMNS.join(', ')}`);
@@ -91,6 +99,8 @@ export async function runBenchReport(
       throw new Error('invalid comparison mode');
     request = {
       values,
+      thresholds:
+        values.thresholds === undefined ? undefined : await readThresholds(values.thresholds),
       filter,
       positionals,
       comparison,
@@ -109,6 +119,7 @@ export async function runBenchReport(
         skipped,
         ...(request.filter ? { filter: request.filter } : {}),
         ...(values.sort === undefined ? {} : { sort: values.sort }),
+        ...(request.thresholds ? { thresholds: request.thresholds } : {}),
       });
       const [path] = positionals;
       const single = positionals.length === 1 && path !== undefined && (await stat(path)).isFile();
@@ -116,7 +127,7 @@ export async function runBenchReport(
       const record = single && report.valid.length + report.invalid.length > 0 ? records[0] : null;
       if (values.json) io.stdout(JSON.stringify(record ? { ...report, record } : report) + '\n');
       else io.stdout(reportMarkdown(report) + (record ? '\n' + recordMarkdown(record) : ''));
-      return EXIT.ok;
+      return report.thresholds?.pass === false ? EXIT.failure : EXIT.ok;
     }
     const before = await readReportInputs([positionals[0]!]);
     const after = await readReportInputs([positionals[1]!]);
