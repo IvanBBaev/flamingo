@@ -3,20 +3,17 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import {
   LOCK_WRITE_GRACE_MS,
-  START_TIME_SLACK_MS,
   ballastRunDir,
   defaultLockPath,
   findOrphans,
+  listProcesses as listAllProcesses,
+  lockStaleness,
   parseLockHolder,
-  pidIsAlive,
   psProcessName,
-  psProcessStart,
-  systemBootTime,
   type LockHolder,
   type Orphan,
   type SweepTools,
 } from '@memfit/bench';
-import { TOOL_PATHS, runCommand } from '@memfit/footprint';
 import type { SecurityRunner } from '@memfit/gateway';
 
 /** What both commands take from the machine. */
@@ -43,17 +40,6 @@ export type LockState = {
   readonly holder: LockHolder | null;
 };
 
-/** Whether the process that wrote the lock is gone, by the rules `acquireBenchLock` goes by. */
-async function holderIsGone({ pid, startedAt }: LockHolder): Promise<boolean> {
-  const started = Date.parse(startedAt);
-  const boot = systemBootTime();
-  if (boot !== null && started < boot - START_TIME_SLACK_MS) return true;
-  if (pid === process.pid) return false;
-  if (!pidIsAlive(pid)) return true;
-  const processStart = await psProcessStart(pid);
-  return processStart !== null && processStart > started + START_TIME_SLACK_MS;
-}
-
 /** Who holds `bench.lock`. Never takes over a stale lock. */
 export async function readLock(path: string): Promise<LockState> {
   let text: string;
@@ -66,8 +52,11 @@ export async function readLock(path: string): Promise<LockState> {
     return { path, state: 'free', holder: null };
   }
   const holder = parseLockHolder(text);
+  // The rule `acquireBenchLock` goes by: a file without a holder is stale after its grace.
   const gone =
-    holder === null ? Date.now() - mtimeMs >= LOCK_WRITE_GRACE_MS : await holderIsGone(holder);
+    holder === null
+      ? Date.now() - mtimeMs >= LOCK_WRITE_GRACE_MS
+      : (await lockStaleness(holder)) !== null;
   return { path, state: gone ? 'stale' : 'held', holder };
 }
 
@@ -76,15 +65,6 @@ export async function lockHolderText({ holder }: LockState): Promise<string> {
   if (holder === null) return 'an unknown process';
   const name = await psProcessName(holder.pid);
   return `PID ${holder.pid}${name === null ? '' : ` (${name})`} since ${holder.startedAt}`;
-}
-
-async function psProcesses(): Promise<{ pid: number; command: string }[]> {
-  const result = await runCommand(TOOL_PATHS.ps, ['-A', '-ww', '-o', 'pid=', '-o', 'command=']);
-  if (result.status !== 'ok') throw new Error(`cannot list processes: ${result.detail}`);
-  return result.stdout.split('\n').flatMap((line) => {
-    const match = /^\s*(\d+)\s+(.*)$/.exec(line);
-    return match === null ? [] : [{ pid: Number(match[1]), command: match[2] ?? '' }];
-  });
 }
 
 /** The names in a directory; none when it does not exist. */
@@ -102,7 +82,9 @@ const readOnly = (): never => {
 };
 
 /** Tools for `findOrphans` alone: whatever would signal a process or remove a file throws. */
-function listingTools(listProcesses: SweepTools['listProcesses'] = psProcesses): SweepTools {
+function listingTools(
+  listProcesses: SweepTools['listProcesses'] = () => listAllProcesses(),
+): SweepTools {
   return {
     listFiles: async (dir) => {
       const files: { name: string; bytes: number }[] = [];
