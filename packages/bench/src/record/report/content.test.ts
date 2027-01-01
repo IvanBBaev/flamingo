@@ -248,6 +248,33 @@ describe('report inputs (P0-55)', () => {
     );
   });
 
+  it('keeps a record name in the stderr of a truncated failure out of its schema', async () => {
+    const file = join(dir, 'failure.json');
+    await writeFile(
+      file,
+      '{"schema":"memfit.bench-failure/0","stderrTail":"memfit.bench-record/0"',
+    );
+    expect((await readReportInputs([dir])).unreadableFailures).toEqual([file]);
+    await expect(readReportInputs([file])).rejects.toThrow(file);
+
+    await writeFile(file, '{"schema":"memfit.bench-record/0","note":"memfit.bench-failure/0"');
+    await expect(readReportInputs([dir])).rejects.toThrow(file);
+  });
+
+  it('warns about truncated and unsupported failures without using their data', async () => {
+    const clipped = join(dir, 'a.json');
+    const newer = join(dir, 'b.json');
+    const note = join(dir, 'c.json');
+    await writeFile(clipped, '{"schema" : "memfit.bench-failure/0","phase":');
+    await writeFile(newer, '{"schema":"memfit.bench-failure/7"}');
+    await writeFile(note, '{"note":"memfit.bench-failure/0"');
+    const result = await readReportInputs([dir]);
+    expect(result.unreadableFailures).toEqual([clipped, newer]);
+    expect(result.failures).toEqual([]);
+    expect(result.skipped.map((f) => f.kind)).toEqual(['failure', 'failure', 'other']);
+    await expect(readReportInputs([clipped])).rejects.toThrow(clipped);
+  });
+
   it('refuses damaged records in a subdirectory, and a named file that is not a record', async () => {
     const path = await writeRecord(join(dir, 'sub'), buildRecord(ROW));
     const text = JSON.stringify(buildRecord(ROW));

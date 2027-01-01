@@ -365,6 +365,14 @@ describe('memfit bench: runs that did not fit (P0-57)', () => {
     expect(err).toBe('');
   });
 
+  it('names a truncated failure document when reporting a directory', async () => {
+    const damaged = join(dir, 'truncated.d');
+    await mkdir(damaged);
+    const file = join(damaged, 'failure.json');
+    await writeFile(file, '{"schema":"memfit.bench-failure/0",');
+    expect((await run('--report', damaged)).err).toContain(`damaged failure document ${file}`);
+  });
+
   it('names a damaged failure document, and lists the modes in the help', async () => {
     const damaged = join(dir, 'damaged.d');
     await mkdir(damaged);

@@ -31,26 +31,35 @@ export type ReportInputs = {
 };
 
 /** The schema id without its version: a record of another version is refused, not skipped. */
-const RECORD_FAMILY = BENCH_RECORD_SCHEMA_ID.slice(0, BENCH_RECORD_SCHEMA_ID.lastIndexOf('/') + 1);
+const family = (id: string) => id.slice(0, id.lastIndexOf('/') + 1);
+const RECORD_FAMILY = family(BENCH_RECORD_SCHEMA_ID);
+const FAILURE_FAMILY = family(BENCH_FAILURE_SCHEMA_ID);
 const JOURNAL_FAMILY = 'memfit.matrix-journal/';
 
-/** `null` for a file that claims to be a bench record, else what to count it as. */
-function foreignKind(text: string): SkippedKind | null {
-  let schema: unknown;
+/** A named file must be a record. In a directory, keep damaged failures visible as warnings. */
+function readDocument(text: string, named: boolean): { kind: SkippedKind | null; value: unknown } {
+  let value: unknown;
   try {
-    schema = (JSON.parse(text) as { schema?: unknown } | null)?.schema;
-  } catch {
-    // A cut-off bench record must not disappear from a report.
-    return text.includes(RECORD_FAMILY) ? null : 'other';
+    value = JSON.parse(text);
+  } catch (error) {
+    if (named) throw error;
+    // The writer puts the schema first. A record name in stderrTail must not turn a
+    // damaged failure into a fatal record error. Stay strict for ambiguous fragments.
+    const header = /^\s*\{\s*"schema"\s*:\s*"([^"]*)/.exec(text)?.[1];
+    if (!header?.startsWith(FAILURE_FAMILY) && text.includes(RECORD_FAMILY)) throw error;
+    const schema = /"schema"\s*:\s*"([^"]*)/.exec(text)?.[1];
+    return { kind: schema?.startsWith(FAILURE_FAMILY) ? 'failure' : 'other', value: null };
   }
-  if (typeof schema !== 'string') return 'other';
-  if (schema.startsWith(RECORD_FAMILY)) return null;
-  if (schema === BENCH_FAILURE_SCHEMA_ID) return 'failure';
-  return schema.startsWith(JOURNAL_FAMILY) ? 'journal' : 'other';
+  const schema = (value as { schema?: unknown } | null)?.schema;
+  if (named) return { kind: null, value };
+  if (typeof schema !== 'string') return { kind: 'other', value };
+  if (schema.startsWith(RECORD_FAMILY)) return { kind: null, value };
+  if (schema.startsWith(FAILURE_FAMILY)) return { kind: 'failure', value };
+  return { kind: schema.startsWith(JOURNAL_FAMILY) ? 'journal' : 'other', value };
 }
 
-function parseFailure(text: string): BenchFailure | null {
-  const { success, data } = benchFailureSchema.safeParse(JSON.parse(text));
+function parseFailure(value: unknown): BenchFailure | null {
+  const { success, data } = benchFailureSchema.safeParse(value);
   if (!success) return null;
   const { hashOk, idOk } = verifySeal(data, { omit: BENCH_RECORD_ID_OMIT });
   return hashOk && idOk ? data : null;
@@ -78,17 +87,17 @@ export async function readReportInputs(inputs: readonly string[]): Promise<Repor
   for (const path of [...new Set([...found, ...named])].sort()) {
     try {
       const text = await readFile(path, 'utf8');
-      const kind = named.has(path) ? null : foreignKind(text);
+      const { kind, value } = readDocument(text, named.has(path));
       if (kind !== null) {
         skipped.push({ path, kind });
         if (kind === 'failure') {
-          const failure = parseFailure(text);
+          const failure = parseFailure(value);
           if (failure) failures.set(failure.id, failure);
           else unreadableFailures.push(path);
         }
         continue;
       }
-      const row = benchRecordSchema.parse(JSON.parse(text));
+      const row = benchRecordSchema.parse(value);
       const { hashOk, idOk } = verifySeal(row, { omit: BENCH_RECORD_ID_OMIT });
       if (!hashOk || !idOk) throw new Error('record id or hash mismatch');
       records.push(row);
