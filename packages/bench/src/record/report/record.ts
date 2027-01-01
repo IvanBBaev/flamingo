@@ -28,11 +28,18 @@ export function recordMarkdown(record: BenchRecord): string {
   ];
   const first = samples[0];
   if (first) {
-    const keys = Object.keys(first) as (keyof typeof first)[];
+    // Optional readings may first appear after startup or disappear before the run ends.
+    const columns = new Set<keyof typeof first>();
+    for (const sample of samples) {
+      for (const key of Object.keys(sample) as (keyof typeof first)[]) {
+        if (sample[key] !== undefined) columns.add(key);
+      }
+    }
+    const keys = [...columns];
     parts.push(
       table(
         keys,
-        samples.map((s) => keys.map((key) => s[key])),
+        samples.map((s) => keys.map((key) => (s[key] === undefined ? '' : s[key]))),
       ),
     );
   } else parts.push('[]');

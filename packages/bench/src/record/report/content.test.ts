@@ -382,6 +382,21 @@ describe('report filter and sort (P0-55)', () => {
   );
 });
 
+it('shows late readings in the full record and keeps missing readings blank', () => {
+  const samples = [
+    sample(0, 1, 0),
+    { ...sample(900, 2, 0), systemPurgeableBytes: 0 },
+    { ...sample(1000, 3, 0), systemPurgeableBytes: GIB },
+    { ...sample(2000, 4, 0), pressure: null },
+  ];
+  const markdown = recordMarkdown(buildRecord({ ...ROW, memory: { ...MEMORY, samples } }));
+  expect(markdown).toContain('| pressure | systemPurgeableBytes |');
+  expect(markdown).toContain('| normal | 0 |');
+  expect(markdown).toContain(`| normal | ${GIB} |`);
+  expect(markdown).toContain('| null |  |');
+  expect(markdown).not.toContain('undefined');
+});
+
 it('prints one record in full, with every sample and nothing that is not in it (P0-55)', () => {
   const record = buildRecord(ROW);
   const markdown = recordMarkdown(record);
