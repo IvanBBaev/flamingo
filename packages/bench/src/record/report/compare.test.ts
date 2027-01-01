@@ -125,6 +125,69 @@ describe('comparison of memory and latency (P0-54)', () => {
     });
   });
 
+  it('serializes finite percentage changes even when scaling the difference would overflow', () => {
+    const low = measurement(1e307);
+    const high = measurement(1.5e307);
+    const rise = compareRecords([low], [high]);
+    expect(rise.pairs[0]).toMatchObject({
+      deltaPct: 50,
+      ttftP50Ms: { deltaPct: 50, status: 'exceeded' },
+      interTokenMedianMs: { deltaPct: 50, status: 'exceeded' },
+      failed: ['speed', 'ttft', 'inter-token'],
+    });
+    expect(JSON.stringify(rise)).not.toContain('"deltaPct":null');
+    expect(compareMarkdown(rise)).toContain('(+50.00%)');
+    expect(compareRecords([low], [high], 50).pass).toBe(true);
+
+    const fall = compareRecords([high], [low]);
+    expect(fall.pairs[0]?.deltaPct).toBeCloseTo(-100 / 3, 12);
+    expect(fall.pairs[0]?.failed).toEqual(['speed']);
+    expect(JSON.stringify(fall)).not.toContain('"deltaPct":null');
+    expect(compareMarkdown(fall)).toContain('(-33.33%)');
+  });
+
+  it('reports the same subnormal decimal rates used for the verdict in both directions', () => {
+    const low = measurement(1e-321);
+    const high = measurement(1.1e-321);
+    const rise = compareRecords([low], [high], 10.1);
+    expect(rise.pairs[0]).toMatchObject({
+      pass: true,
+      deltaPct: 10,
+      ttftP50Ms: { deltaPct: 10, status: 'within' },
+      interTokenMedianMs: { deltaPct: 10, status: 'within' },
+    });
+    expect(compareMarkdown(rise)).toContain('(+10.00%)');
+    const fall = compareRecords([high], [low], 9);
+    expect(fall.pairs[0]?.deltaPct).toBeCloseTo(-100 / 11, 12);
+    expect(fall.pairs[0]?.failed).toEqual(['speed']);
+    expect(compareMarkdown(fall)).toContain('(-9.09%)');
+  });
+
+  it('keeps a finite decimal percentage on the smallest nonzero baseline', () => {
+    const rise = compareRecords([measurement(Number.MIN_VALUE)], [measurement(8.95e-18)]);
+    expect(rise.pairs[0]).toMatchObject({
+      deltaPct: 1.79e308,
+      ttftP50Ms: { deltaPct: 1.79e308, status: 'exceeded' },
+      interTokenMedianMs: { deltaPct: 1.79e308, status: 'exceeded' },
+    });
+    expect(JSON.stringify(rise)).not.toContain('"deltaPct":null');
+  });
+
+  it('distinguishes a large drop to zero from an undefined percentage on a zero base', () => {
+    const zero = measurement(0);
+    const high = measurement(1e307);
+    expect(compareRecords([high], [zero]).pairs[0]).toMatchObject({
+      deltaPct: -100,
+      ttftP50Ms: { deltaPct: -100, status: 'within' },
+      failed: ['speed'],
+    });
+    expect(compareRecords([zero], [high]).pairs[0]).toMatchObject({
+      deltaPct: null,
+      ttftP50Ms: { deltaPct: null, status: 'exceeded' },
+      failed: ['speed', 'ttft', 'inter-token'],
+    });
+  });
+
   it('AC1: equal speed with a peak 2 GiB higher fails and names memory', () => {
     const result = compare({ memory: memory(8 * GIB) });
     expect(result.pass).toBe(false);

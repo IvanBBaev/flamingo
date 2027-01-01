@@ -121,8 +121,16 @@ function change(before: number, after: number, tolerance: number) {
   const difference = b.numerator * a.denominator - base;
   const magnitude = (difference < 0n ? -difference : difference) * 100n * t.denominator;
   const limit = base * t.numerator;
-  const raw = (100 * (after - before)) / before;
-  const deltaPct = magnitude === limit ? Math.sign(after - before) * tolerance : raw;
+  const delta = after - before;
+  let raw = (100 * delta) / before;
+  // Subnormal operands lose relative precision and scaling large differences can overflow.
+  // Reuse the decimal ratio in those cases. Keep 34 decimal places so even a one-ulp
+  // relative change has room for 17 significant digits before conversion to a number.
+  if (!Number.isFinite(raw) || Math.min(before, after) < 2 ** -1022) {
+    const scaled = (difference * 100n * 10n ** 34n) / base;
+    raw = Number(`${scaled}e-34`);
+  }
+  const deltaPct = magnitude === limit ? Math.sign(delta) * tolerance : raw;
   return { deltaPct, exceeded: magnitude > limit };
 }
 
