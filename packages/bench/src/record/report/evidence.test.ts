@@ -203,6 +203,33 @@ describe('evidence block (P0-70)', () => {
     expect(text).toContain('| Cap not applied | no ballast |');
   });
 
+  it('keeps evidence with the sorted row when display IDs repeat', () => {
+    const slow = { ...buildRecord(NEW), id: 'a'.repeat(12) + 'b'.repeat(52) };
+    const fast = {
+      ...buildRecord({ ...OLD, results: { ...OLD.results, median: 70 } }),
+      id: 'a'.repeat(64),
+    };
+    const report = makeReport([fast, slow], false, { sort: 'median' });
+    expect(report.valid.map((row) => row.median)).toEqual([50, 70]);
+    expect(report.evidence.map((e) => e.peaks?.kernelMinusSampledBytes)).toEqual([
+      0.25 * GIB,
+      undefined,
+    ]);
+  });
+
+  it('never substitutes evidence from a row hidden by status', () => {
+    const shown = { ...buildRecord(NEW), id: 'a'.repeat(64) };
+    const hidden = {
+      ...buildRecord({
+        ...OLD,
+        validity: { ...OLD.validity, status: 'INVALID', reasons: ['on battery'] },
+      }),
+      id: 'a'.repeat(12) + 'b'.repeat(52),
+    };
+    const report = makeReport([shown, hidden], false, { filter: { status: 'valid' } });
+    expect(report.evidence).toEqual(makeReport([shown]).evidence);
+  });
+
   it('follows the rows of the tables: valid first, then INVALID, each in the order of --sort', () => {
     const slow = buildRecord({ ...OLD, results: { ...OLD.results, median: 10 } });
     const fast = buildRecord(OLD);

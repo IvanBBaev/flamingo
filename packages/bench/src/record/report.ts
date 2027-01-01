@@ -1,8 +1,8 @@
 import type { BenchFailure, BenchRecord } from '@memfit/contracts';
 import { distribution } from '../workloads/statistics.ts';
 import { comparisonKey } from '../phases/validity/index.ts';
-import { cells, COLUMNS, fields } from './report/columns.ts';
-import { evidence, evidenceMarkdown } from './report/evidence.ts';
+import { cells, COLUMNS, fields, type Row } from './report/columns.ts';
+import { evidence, evidenceMarkdown, type Evidence } from './report/evidence.ts';
 import { didNotFitMarkdown, failureFields } from './report/did-not-fit.ts';
 import { k1Markdown, k1Prefill4k, k1Table } from './report/k1.ts';
 import { missedPeaks, missedPeaksMarkdown } from './report/missed-peak.ts';
@@ -80,12 +80,20 @@ export function makeReport(
     )
     .map(failureFields);
   const missed = missedPeaks(shown.invalid);
-  const validRows = sortRows(shown.valid.map(fields), sort);
-  const invalidRows = sortRows(
-    shown.invalid.map((r) => ({ ...fields(r), reasons: r.validity.reasons })),
+  // Display IDs can repeat. Keep evidence attached to the row as the tables are sorted.
+  const evidenceOf = new Map<Row, Evidence>();
+  function withEvidence<T extends Row>(record: BenchRecord, row: T): T {
+    evidenceOf.set(row, evidence(record));
+    return row;
+  }
+  const validRows = sortRows(
+    shown.valid.map((r) => withEvidence(r, fields(r))),
     sort,
   );
-  const evidenceOf = new Map(rows.map((r) => [short(r), evidence(r)]));
+  const invalidRows = sortRows(
+    shown.invalid.map((r) => withEvidence(r, { ...fields(r), reasons: r.validity.reasons })),
+    sort,
+  );
   return {
     runs: [...groups(shown.valid, (r) => [comparisonKey(r)]).values()].map((group) => {
       const unique = [...new Map(group.map((r) => [r.executionId ?? r.id, r])).values()];
@@ -111,7 +119,7 @@ export function makeReport(
     valid: validRows,
     invalid: invalidRows,
     /** One block per row, in the order of the tables. */
-    evidence: [...validRows, ...invalidRows].flatMap((row) => evidenceOf.get(row.id) ?? []),
+    evidence: [...validRows, ...invalidRows].map((row) => evidenceOf.get(row)!),
     ...(didNotFit.length > 0 ? { didNotFit } : {}),
     ...(missed.length > 0 ? { missedPeaks: missed } : {}),
     ...(k1 ? { k1: k1Table(valid), k1Prefill4k: k1Prefill4k(valid) } : {}),
