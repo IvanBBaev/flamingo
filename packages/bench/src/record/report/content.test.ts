@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -273,6 +273,51 @@ describe('report inputs (P0-55)', () => {
     expect(result.failures).toEqual([]);
     expect(result.skipped.map((f) => f.kind)).toEqual(['failure', 'failure', 'other']);
     await expect(readReportInputs([clipped])).rejects.toThrow(clipped);
+  });
+
+  it('counts aliases of a path once and keeps records from distinct files', async () => {
+    const row = JSON.stringify(buildRecord(ROW));
+    const first = join(dir, 'first.json');
+    await writeFile(first, row);
+    await writeFile(join(dir, 'copy.json'), row);
+    await writeRecord(dir, buildRecord(INVALID('on battery')));
+    const { records } = await readReportInputs([dir, first, dir + '/./first.json']);
+    expect(records).toHaveLength(3);
+    expect(makeReport(records).failureRate).toBe(1 / 3);
+  });
+
+  it('keeps named-file validation when a directory includes the same path', async () => {
+    const alias = dir + '/./other.json';
+    await writeFile(join(dir, 'other.json'), '{}');
+    await expect(readReportInputs([alias, dir])).rejects.toThrow(alias);
+  });
+
+  it('counts linked directory inputs once and keeps explicit file checks', async () => {
+    const root = join(dir, 'root');
+    const link = join(dir, 'alias');
+    const record = await writeRecord(root, buildRecord(ROW));
+    await symlink(root, link, process.platform === 'win32' ? 'junction' : 'dir');
+    expect((await readReportInputs([link, root, record])).records).toHaveLength(1);
+    await writeFile(join(root, 'other.json'), '{}');
+    const named = join(link, 'other.json');
+    await expect(readReportInputs([root, named])).rejects.toThrow(named);
+    await expect(readReportInputs([named, root])).rejects.toThrow(named);
+  });
+
+  it.skipIf(process.platform === 'win32')('resolves a link before its parent segment', async () => {
+    const link = join(dir, 'link');
+    const nested = join(dir, 'other', 'sub');
+    await mkdir(nested, { recursive: true });
+    await symlink(nested, link, 'dir');
+    const first = join(dir, 'run.json');
+    const second = link + '/../run.json';
+    await writeFile(first, JSON.stringify(buildRecord(ROW)));
+    await writeFile(join(dir, 'other', 'run.json'), JSON.stringify(buildRecord(INVALID('busy'))));
+    expect((await readReportInputs([first, second])).records).toHaveLength(2);
+    const viaRoot = await readReportInputs([link + '/..']);
+    expect(makeReport(viaRoot.records).failureRate).toBe(1);
+    await writeFile(first, '{}');
+    await expect(readReportInputs([first, second])).rejects.toThrow(first);
   });
 
   it('refuses damaged records in a subdirectory, and a named file that is not a record', async () => {

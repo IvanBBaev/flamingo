@@ -1,5 +1,5 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
 import {
   BENCH_FAILURE_SCHEMA_ID,
   benchFailureSchema,
@@ -71,20 +71,29 @@ function parseFailure(value: unknown): BenchFailure | null {
  * directly that is not one, throw: reports fail closed, unlike opportunistic timing estimates.
  */
 export async function readReportInputs(inputs: readonly string[]): Promise<ReportInputs> {
-  const found = new Set<string>();
+  const paths = new Map<string, string>();
   const named = new Set<string>();
   for (const input of inputs) {
-    if ((await stat(input)).isDirectory()) {
-      for (const f of await readdir(input, { withFileTypes: true, recursive: true })) {
-        if (f.isFile() && f.name.endsWith('.json')) found.add(join(f.parentPath, f.name));
+    // Resolve links on disk before joining paths. On POSIX, link/.. is the parent of
+    // the link's target. Keep the caller's spelling for diagnostics and named-file checks.
+    const target = await realpath(input);
+    if ((await stat(target)).isDirectory()) {
+      const prefix = input.endsWith(sep) ? input : input + sep;
+      for (const f of await readdir(target, { withFileTypes: true, recursive: true })) {
+        if (!f.isFile() || !f.name.endsWith('.json')) continue;
+        const file = join(f.parentPath, f.name);
+        if (!paths.has(file)) paths.set(file, prefix + relative(target, file));
       }
-    } else named.add(input);
+    } else {
+      named.add(input);
+      paths.set(target, input);
+    }
   }
   const records: BenchRecord[] = [];
   const skipped: SkippedFile[] = [];
   const failures = new Map<string, BenchFailure>();
   const unreadableFailures: string[] = [];
-  for (const path of [...new Set([...found, ...named])].sort()) {
+  for (const path of [...paths.values()].sort()) {
     try {
       const text = await readFile(path, 'utf8');
       const { kind, value } = readDocument(text, named.has(path));
