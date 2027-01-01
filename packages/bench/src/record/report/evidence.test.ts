@@ -184,6 +184,24 @@ describe('evidence block (P0-70)', () => {
     );
   });
 
+  it('finds the purgeable peak in series longer than a function argument list', () => {
+    const row = buildRecord(NEW);
+    const sample = row.memory.samples[0]!;
+    const samples = Array.from({ length: 160_000 }, () => sample);
+    samples[75_000] = { ...sample, systemPurgeableBytes: GIB };
+    const report = makeReport([{ ...row, memory: { ...row.memory, samples } }]);
+    expect(report.evidence[0]?.systemPurgeablePeakBytes).toBe(GIB);
+  });
+
+  it('distinguishes a zero purgeable reading from missing readings', () => {
+    const row = buildRecord(OLD);
+    const absent = row.memory.samples[0]!;
+    const samples = [absent, { ...absent, systemPurgeableBytes: 0 }, absent];
+    const report = makeReport([{ ...row, memory: { ...row.memory, samples } }]);
+    expect(report.evidence[0]?.systemPurgeablePeakBytes).toBe(0);
+    expect(makeReport([row]).evidence[0]?.systemPurgeablePeakBytes).toBeUndefined();
+  });
+
   it('gives a peak nobody sampled no difference, and says why a cap was not applied', () => {
     const report = makeReport([
       buildRecord({

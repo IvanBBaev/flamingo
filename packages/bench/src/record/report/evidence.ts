@@ -13,7 +13,11 @@ export function evidence(r: BenchRecord) {
   const { memory, model, host, enforcement, requests } = r;
   // A series without samples stores a peak of 0 that nobody measured.
   const peak = memory.samples.length > 0 ? memory.peakCp6Bytes : undefined;
-  const purgeable = memory.samples.flatMap((s) => s.systemPurgeableBytes ?? []);
+  let systemPurgeablePeakBytes: number | undefined;
+  for (const { systemPurgeableBytes } of memory.samples) {
+    if (systemPurgeableBytes !== undefined)
+      systemPurgeablePeakBytes = Math.max(systemPurgeablePeakBytes ?? 0, systemPurgeableBytes);
+  }
   const enforced = enforcement.mode === 'enforced' ? enforcement : undefined;
   return {
     id: short(r),
@@ -36,7 +40,7 @@ export function evidence(r: BenchRecord) {
     paging: memory.paging,
     minFreeBytes: memory.minFreeBytes,
     treePurgeablePeakBytes: memory.treePurgeablePeakBytes,
-    systemPurgeablePeakBytes: purgeable.length > 0 ? Math.max(...purgeable) : undefined,
+    systemPurgeablePeakBytes,
     memoryNotes: memory.notes,
     requests,
     servedModel: r.engine.servedModel,
