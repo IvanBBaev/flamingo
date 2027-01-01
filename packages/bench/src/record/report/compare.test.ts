@@ -80,7 +80,51 @@ const latency = (change: Partial<NonNullable<RecordInput['latency']>>) => ({
   latency: { ...ROW.latency!, ...change },
 });
 
+function measurement(value: number) {
+  return buildRecord({
+    ...ROW,
+    results: {
+      ...ROW.results,
+      min: value,
+      median: value,
+      max: value,
+      spreadPct: 0,
+      perRep: [value, value, value],
+    },
+    ...latency({ ttftMs: { p50: value, p90: null, p95: null }, interTokenMedianMs: value }),
+  });
+}
+
 describe('comparison of memory and latency (P0-54)', () => {
+  it('accepts both decimal boundaries and reports the exact signed percentage', () => {
+    const rise = compareRecords([measurement(1)], [measurement(1.1)]);
+    expect(rise.pairs[0]).toMatchObject({
+      pass: true,
+      deltaPct: 10,
+      ttftP50Ms: { status: 'within', deltaPct: 10 },
+      interTokenMedianMs: { status: 'within', deltaPct: 10 },
+    });
+    const fall = compareRecords([measurement(0.1)], [measurement(0.09)]);
+    expect(fall.pairs[0]).toMatchObject({ pass: true, deltaPct: -10 });
+    expect(compareRecords([measurement(1e-7)], [measurement(1.025e-7)], 2.5).pass).toBe(true);
+    const base = buildRecord({ ...ROW, memory: memory(100) });
+    expect(compare({ memory: memory(102) }, base).pass).toBe(true);
+    expect(compare({ memory: memory(103) }, base).pairs[0]?.failed).toEqual(['memory']);
+  });
+
+  it('rejects adjacent values outside the boundary without relaxing zero tolerance', () => {
+    const rise = compareRecords([measurement(1)], [measurement(1.1000000000000003)]);
+    expect(rise.pairs[0]?.failed).toEqual(['speed', 'ttft', 'inter-token']);
+    const fall = compareRecords([measurement(0.1)], [measurement(0.08999999999999998)]);
+    expect(fall.pairs[0]?.failed).toEqual(['speed']);
+    expect(compareRecords([measurement(1)], [measurement(1 + Number.EPSILON)], 0).pass).toBe(false);
+    expect(compareRecords([measurement(0)], [measurement(0)], 0).pass).toBe(true);
+    expect(compareRecords([measurement(0)], [measurement(1)]).pairs[0]).toMatchObject({
+      deltaPct: null,
+      failed: ['speed', 'ttft', 'inter-token'],
+    });
+  });
+
   it('AC1: equal speed with a peak 2 GiB higher fails and names memory', () => {
     const result = compare({ memory: memory(8 * GIB) });
     expect(result.pass).toBe(false);

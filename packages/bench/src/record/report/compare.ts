@@ -98,18 +98,39 @@ const sideOf = (e: Entry | undefined): ComparedSide | null =>
       }
     : null;
 
-function changePct(before: number, after: number): number | null {
-  if (before === 0) return after === 0 ? 0 : null;
-  return (100 * (after - before)) / before;
+/** Exact ratio of the decimal value a record serializes, including exponential notation. */
+function decimal(value: number) {
+  const [mantissa, exponent] = value.toExponential().split('e');
+  const [whole, fraction = ''] = mantissa!.split('.');
+  const power = Number(exponent) - fraction.length;
+  return {
+    numerator: BigInt(whole! + fraction) * 10n ** BigInt(Math.max(0, power)),
+    denominator: 10n ** BigInt(Math.max(0, -power)),
+  };
+}
+
+function change(before: number, after: number, tolerance: number) {
+  if (before === after) return { deltaPct: 0, exceeded: false };
+  if (before === 0) return { deltaPct: null, exceeded: true };
+  // Subtraction in binary can put 1 → 1.1 just above 10%. Compare the decimal values
+  // by cross multiplication so even the next representable value outside still fails.
+  const a = decimal(before);
+  const b = decimal(after);
+  const t = decimal(tolerance);
+  const base = a.numerator * b.denominator;
+  const difference = b.numerator * a.denominator - base;
+  const magnitude = (difference < 0n ? -difference : difference) * 100n * t.denominator;
+  const limit = base * t.numerator;
+  const raw = (100 * (after - before)) / before;
+  const deltaPct = magnitude === limit ? Math.sign(after - before) * tolerance : raw;
+  return { deltaPct, exceeded: magnitude > limit };
 }
 
 function growth(before: number | null, after: number | null, tolerance: number): ComparedQuantity {
   if (before === null || after === null)
     return { before, after, deltaPct: null, status: 'not-recorded' };
-  const deltaPct = changePct(before, after);
-  // A null change is a rise from 0: above every tolerance.
-  const exceeded = deltaPct === null || deltaPct > tolerance;
-  return { before, after, deltaPct, status: exceeded ? 'exceeded' : 'within' };
+  const { deltaPct, exceeded } = change(before, after, tolerance);
+  return { before, after, deltaPct, status: after > before && exceeded ? 'exceeded' : 'within' };
 }
 
 /** A series without samples stores a peak of 0 that nobody measured. */
@@ -222,7 +243,7 @@ export function compareRecords(
       after: right && !isRecord(right) ? failureFields(right) : null,
     };
     const didNotFit = dead.before !== null || dead.after !== null;
-    const deltaPct = x && y ? changePct(x.results.median, y.results.median) : null;
+    const speed = x && y ? change(x.results.median, y.results.median, tolerance) : null;
     const pairedDelta =
       x && y && x.results.perRep.length === y.results.perRep.length
         ? distribution(y.results.perRep.map((v, index) => v - x.results.perRep[index]!))
@@ -242,7 +263,7 @@ export function compareRecords(
       : { before: null, after: null, deltaPct: null, status: 'not-applicable' };
     const failed: CompareFailure[] = [];
     if (pairedDelta === null) failed.push('unpaired');
-    if (x && y && (deltaPct === null || Math.abs(deltaPct) > tolerance)) failed.push('speed');
+    if (speed?.exceeded) failed.push('speed');
     if (peakCp6Bytes.status === 'exceeded') failed.push('memory');
     if (ttftP50Ms.status === 'exceeded') failed.push('ttft');
     if (interTokenMedianMs.status === 'exceeded') failed.push('inter-token');
@@ -259,7 +280,7 @@ export function compareRecords(
       ...(mode === 'cross-quant' && (left ?? right)?.model.arch === 'unknown'
         ? { modelUnverified: true as const }
         : {}),
-      deltaPct,
+      deltaPct: speed?.deltaPct ?? null,
       peakCp6Bytes,
       ttftP50Ms,
       interTokenMedianMs,
