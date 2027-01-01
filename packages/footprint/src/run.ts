@@ -99,10 +99,20 @@ function startTool(
     child.once('close', () => resolve());
   });
   return async () => {
-    if (child.exitCode === null && child.signalCode === null && spawnError === null) {
+    // A failed spawn can have no PID before its asynchronous error arrives.
+    // Neither the stop signal nor the fallback may target an unstarted tool.
+    const running = () =>
+      child.pid !== undefined &&
+      child.pid > 0 &&
+      child.exitCode === null &&
+      child.signalCode === null &&
+      spawnError === null;
+    if (running()) {
       child.kill(signal);
     }
-    const timer = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
+    const timer = setTimeout(() => {
+      if (running()) child.kill('SIGKILL');
+    }, STOP_GRACE_MS);
     await exited;
     clearTimeout(timer);
     const error = spawnError as NodeJS.ErrnoException | null;

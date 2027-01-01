@@ -1,6 +1,7 @@
+import { ChildProcess } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { memorySeriesSchema } from '@memfit/contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   achievedHz,
   buildSeries,
@@ -886,9 +887,15 @@ describe('P0-49: paging evidence', () => {
     },
   );
 
-  it('the real reader reports a tool that is not there', async () => {
-    const reader = await startTop('/nonexistent/memfit-top', [1], 1000);
-    expect(await reader.stop()).toMatchObject({ status: 'missing', stdout: '' });
+  it('an immediate stop reports a missing tool without signalling a child', async () => {
+    const kill = vi.spyOn(ChildProcess.prototype, 'kill').mockReturnValue(false);
+    try {
+      const reader = await startTop('/nonexistent/memfit-top', [1], 1000);
+      expect(await reader.stop()).toMatchObject({ status: 'missing', stdout: '' });
+      expect(kill).not.toHaveBeenCalled();
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it('AC3: a series written before the fields existed still validates', () => {
